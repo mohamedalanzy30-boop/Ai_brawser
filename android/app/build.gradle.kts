@@ -43,10 +43,11 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true // extracted to nativeLibraryDir, where the NPU driver looks for its DSP library
-            // NPU (Hexagon HTP) of Snapdragon 8 Gen 2 (V73), 8 Gen 3 (V75), 8 Elite / Galaxy S25 Ultra (V79) and 8 Elite Gen 5 (V81),
-            // ~4 MB each in the APK. Older chips (V68/V69, 2021) are left out to keep the APK small; the DSP / QNN-GPU backends are unused.
-            // A phone without a usable NPU falls back to the GPU path (the player tests the NPU speed first).
-            excludes += listOf("**/libQnnDsp*.so", "**/libQnnGpu.so", "**/libQnnHtpV68*.so", "**/libQnnHtpV69*.so")
+            // NPU (Hexagon HTP) runtime for the two target phones only: Snapdragon 888 (V68) and Snapdragon 8 Elite / Galaxy S25 Ultra (V79).
+            // Other chips and the DSP / QNN-GPU backends are left out to keep the APK small.
+            // If the NPU cannot run a model fast enough (the player tests it first), the GPU path takes over.
+            excludes += listOf("**/libQnnDsp*.so", "**/libQnnGpu.so", "**/libQnnHtpV69*.so",
+                "**/libQnnHtpV73*.so", "**/libQnnHtpV75*.so", "**/libQnnHtpV81*.so")
         }
     }
 }
