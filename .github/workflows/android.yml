@@ -56,7 +56,11 @@ jobs:
           { curl -fsSL https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts \
               | awk '$1=="0.0.0.0" && $2!="0.0.0.0" {print tolower($2)}'
             curl -fsSL https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt \
-              | grep -v '^#' | tr 'A-Z' 'a-z'; } | grep -E '^[a-z0-9.-]+$' | sort -u > adhosts.txt
+              | grep -v '^#' | tr 'A-Z' 'a-z'
+            # + EasyPrivacy (trackers/analytics) and Liste AR (Arabic sites): their whole-domain rules ("||domain^")
+            for L in https://easylist.to/easylist/easyprivacy.txt https://raw.githubusercontent.com/easylist/listear/master/Liste_AR.txt; do
+              curl -fsSL "$L" | tr 'A-Z' 'a-z' | sed -nE 's/^\|\|([a-z0-9.-]+\.[a-z]{2,})\^(\$third-party)?$/\1/p' || echo "::warning::$L skipped" >&2
+            done; } | grep -E '^[a-z0-9.-]+$' | sort -u > adhosts.txt
           test "$(wc -l < adhosts.txt)" -gt 10000
           # optional adult-content filter (off by default in the app): HaGeZi NSFW (GPL-3.0)
           curl -fsSL https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt \

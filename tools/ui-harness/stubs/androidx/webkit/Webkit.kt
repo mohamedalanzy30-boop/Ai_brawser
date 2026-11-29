@@ -8,6 +8,7 @@ object WebViewFeature {
     const val DOCUMENT_START_SCRIPT = "DOCUMENT_START_SCRIPT"
     const val SAFE_BROWSING_ENABLE = "SAFE_BROWSING_ENABLE"
     const val ALGORITHMIC_DARKENING = "ALGORITHMIC_DARKENING"
+    const val REQUESTED_WITH_HEADER_ALLOW_LIST = "REQUESTED_WITH_HEADER_ALLOW_LIST"
     @JvmStatic fun isFeatureSupported(f: String) = false
 }
 object WebViewCompat {
@@ -17,4 +18,5 @@ object WebViewCompat {
 object WebSettingsCompat {
     @JvmStatic fun setSafeBrowsingEnabled(s: WebSettings, b: Boolean) {}
     @JvmStatic fun setAlgorithmicDarkeningAllowed(s: WebSettings, b: Boolean) {}
+    @JvmStatic fun setRequestedWithHeaderOriginAllowList(s: WebSettings, o: Set<String>) {}
 }
