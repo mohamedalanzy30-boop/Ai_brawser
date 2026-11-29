@@ -47,6 +47,11 @@ Desktop simulation (ORT CPU, QDQ; calibration on 24 crops of project images beca
 Reading: with 16-bit activations the remaining pattern comes mostly from a per-channel mean error of the last conv; correcting its bias removes most of it.
 With 8-bit activations the error depends on brightness, so a single bias fix only halves it.
 
+Same prediction with the app's real calibration (24 Big Buck Bunny frames, CI run b73553f, `sim.txt` in release `sr-bench`):
+A16W8 MinMax 1.89, W8A8 MinMax 3.01, A16W8 + bias corr. 1.45, W8A8 + bias corr. 2.56, W8A8 Percentile 2.75, W8A8 Entropy 2.67, W8A8 Entropy + bias corr. 2.56.
+So the calibration content decides how much the bias fix helps (0.89 with photo crops vs 1.45 with the cartoon): next round calibrates on real S25 Ultra camera frames (step 2).
+Bias correction over all crops (not only flat ones) did nothing with BBB (1.89 -> 1.97), so it is measured on the flattest crops.
+
 On-device numbers: none yet (waiting for the first Termux run).
 
 ### Errors / dead ends
