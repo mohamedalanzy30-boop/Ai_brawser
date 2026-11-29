@@ -1,0 +1,123 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.aib.browser"
+4    android:versionCode="1"
+5    android:versionName="0.1.1" >
+6
+7    <uses-sdk
+7-->INJECTED
+8        android:minSdkVersion="26"
+8-->INJECTED
+9        android:targetSdkVersion="36" />
+9-->INJECTED
+10
+11    <uses-permission android:name="android.permission.INTERNET" />
+11-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:3:5-67
+11-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:3:22-64
+12    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+12-->[androidx.media3:media3-common:1.11.1] /root/.gradle/caches/9.9.3/transforms/9133718fe67cf42cfe8707e734052645/transformed/media3-common-1.11.1/AndroidManifest.xml:22:5-79
+12-->[androidx.media3:media3-common:1.11.1] /root/.gradle/caches/9.9.3/transforms/9133718fe67cf42cfe8707e734052645/transformed/media3-common-1.11.1/AndroidManifest.xml:22:22-76
+13    <uses-permission android:name="android.permission.WAKE_LOCK" />
+13-->[androidx.media3:media3-exoplayer:1.11.1] /root/.gradle/caches/9.9.3/transforms/50624cee7feffe497c60cf119d8325c9/transformed/media3-exoplayer-1.11.1/AndroidManifest.xml:23:5-68
+13-->[androidx.media3:media3-exoplayer:1.11.1] /root/.gradle/caches/9.9.3/transforms/50624cee7feffe497c60cf119d8325c9/transformed/media3-exoplayer-1.11.1/AndroidManifest.xml:23:22-65
+14
+15    <application
+15-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:4:5-41:19
+16        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+16-->[androidx.core:core:1.1.0] /root/.gradle/caches/9.9.3/transforms/4ef5607ca5293526913f3aabaa59e462/transformed/core-1.1.0/AndroidManifest.xml:24:18-86
+17        android:debuggable="true"
+18        android:enableOnBackInvokedCallback="true"
+18-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:11:9-51
+19        android:extractNativeLibs="true"
+19-->INJECTED
+20        android:icon="@mipmap/ic_launcher"
+20-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:6:9-43
+21        android:label="AI Browser"
+21-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:5:9-35
+22        android:largeHeap="true"
+22-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:9:9-33
+23        android:roundIcon="@mipmap/ic_launcher_round"
+23-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:7:9-54
+24        android:supportsRtl="true"
+24-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:10:9-35
+25        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+25-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:12:9-71
+26        android:usesCleartextTraffic="true" >
+26-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:8:9-44
+27        <activity
+27-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:13:9-32:20
+28            android:name="com.aib.browser.MainActivity"
+28-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:14:13-41
+29            android:colorMode="wideColorGamut"
+29-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:16:13-47
+30            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
+30-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:19:13-113
+31            android:exported="true"
+31-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:15:13-36
+32            android:resizeableActivity="true"
+32-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:18:13-46
+33            android:supportsPictureInPicture="true"
+33-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:17:13-52
+34            android:windowSoftInputMode="adjustResize" >
+34-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:20:13-55
+35            <intent-filter>
+35-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:21:13-24:29
+36                <action android:name="android.intent.action.MAIN" />
+36-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:22:17-69
+36-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:22:25-66
+37
+38                <category android:name="android.intent.category.LAUNCHER" />
+38-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:23:17-77
+38-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:23:27-74
+39            </intent-filter>
+40            <intent-filter>
+40-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:25:13-31:29
+41                <action android:name="android.intent.action.VIEW" />
+41-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:26:17-69
+41-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:26:25-66
+42
+43                <category android:name="android.intent.category.DEFAULT" />
+43-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:27:17-76
+43-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:27:27-73
+44                <category android:name="android.intent.category.BROWSABLE" />
+44-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:28:17-78
+44-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:28:27-75
+45
+46                <data android:scheme="https" />
+46-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:29:17-48
+46-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:29:23-45
+47                <data android:scheme="http" />
+47-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:29:17-48
+47-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:29:23-45
+48            </intent-filter>
+49        </activity>
+50        <activity
+50-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:33:9-40:116
+51            android:name="com.aib.browser.PlayerActivity"
+51-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:34:13-43
+52            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
+52-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:40:13-113
+53            android:exported="false"
+53-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:35:13-37
+54            android:resizeableActivity="true"
+54-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:37:13-46
+55            android:screenOrientation="sensorLandscape"
+55-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:38:13-56
+56            android:supportsPictureInPicture="true"
+56-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:36:13-52
+57            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
+57-->/home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:39:13-86
+58
+59        <provider
+59-->[com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:11:9-15:39
+60            android:name="ai.onnxruntime.TelemetryInitializer"
+60-->[com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:12:13-63
+61            android:authorities="com.aib.browser.onnxruntime_telemetry_initializer"
+61-->[com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:13:13-85
+62            android:exported="false"
+62-->[com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:14:13-37
+63            android:initOrder="100" />
+63-->[com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:15:13-36
+64    </application>
+65
+66</manifest>

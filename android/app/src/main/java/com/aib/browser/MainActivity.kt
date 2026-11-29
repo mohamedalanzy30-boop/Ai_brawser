@@ -309,6 +309,11 @@ class MainActivity : Activity() {
         window.statusBarColor = Ui.BG
         window.navigationBarColor = Ui.SHEET
         adblockOn = on("adblock"); adultOn = on("adult")
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+                // nothing left to step back: like the system default, the launcher copy goes to the background (keeps its tabs), a copy opened from a link closes
+                if (!goBackOnce()) { if (isTaskRoot && intent?.action == Intent.ACTION_MAIN) moveTaskToBack(false) else finish() }
+            }
 
         content = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -541,7 +546,9 @@ class MainActivity : Activity() {
         pw.webChromeClient = object : WebChromeClient() { override fun onCloseWindow(w: WebView) { dlg.dismiss() } }
         dlg.setOnDismissListener { pw.destroy() }
         // back steps back inside the sign-in pages first, then closes
-        dlg.setOnKeyListener { _, k, e -> if (k == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP && pw.canGoBack()) { pw.goBack(); true } else false }
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { if (pw.canGoBack()) pw.goBack() else dlg.dismiss() }
+        else dlg.setOnKeyListener { _, k, e -> if (k == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP && pw.canGoBack()) { pw.goBack(); true } else false }
         dlg.setContentView(col); dlg.show()
     }
 
@@ -984,11 +991,9 @@ class MainActivity : Activity() {
         web.goBackOrForward(i - cur)
         return true
     }
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK) { if ((event?.repeatCount ?: 0) > 0) return true; if (goBackOnce()) return true }
-        return super.onKeyDown(keyCode, event)
-    }
-    @Deprecated("handled through onKeyDown")
+    // Back: Android 13+ delivers it through the back dispatcher registered in onCreate (from targetSdk 36 the old key /
+    // onBackPressed path is gone there); Android 12 and older still call onBackPressed.
+    @Deprecated("Android 12 and older only")
     override fun onBackPressed() { if (!goBackOnce()) @Suppress("DEPRECATION") super.onBackPressed() }
 
     /** The browser is fully hidden (native player on top, or the app in the background but not in PiP): page timers stop,

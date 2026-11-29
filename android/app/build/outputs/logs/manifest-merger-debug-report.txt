@@ -1,0 +1,193 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:2:1-42:12
+INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:2:1-42:12
+INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:2:1-42:12
+INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:2:1-42:12
+MERGED from [androidx.webkit:webkit:1.18.0] /root/.gradle/caches/9.9.3/transforms/d018a85b7052b753561c2a26e210c1fc/transformed/webkit-1.18.0/AndroidManifest.xml:2:1-7:12
+MERGED from [androidx.swiperefreshlayout:swiperefreshlayout:1.2.0] /root/.gradle/caches/9.9.3/transforms/1bd21d5e0609d6cc0cba53682b2a25c8/transformed/swiperefreshlayout-1.2.0/AndroidManifest.xml:2:1-7:12
+MERGED from [androidx.media3:media3-extractor:1.11.1] /root/.gradle/caches/9.9.3/transforms/f7f00c7705229fc79c8ebb3e628f25a1/transformed/media3-extractor-1.11.1/AndroidManifest.xml:17:1-22:12
+MERGED from [androidx.media3:media3-container:1.11.1] /root/.gradle/caches/9.9.3/transforms/e1dde284b7bde3818d16d091e4d6c119/transformed/media3-container-1.11.1/AndroidManifest.xml:17:1-22:12
+MERGED from [androidx.media3:media3-datasource:1.11.1] /root/.gradle/caches/9.9.3/transforms/9ac45202199a2db68e2ebeebc56787ff/transformed/media3-datasource-1.11.1/AndroidManifest.xml:17:1-22:12
+MERGED from [androidx.media3:media3-decoder:1.11.1] /root/.gradle/caches/9.9.3/transforms/757339f1c2012eb802764825367ad482/transformed/media3-decoder-1.11.1/AndroidManifest.xml:17:1-22:12
+MERGED from [androidx.media3:media3-database:1.11.1] /root/.gradle/caches/9.9.3/transforms/d27cbf43409bf133c26ace7b1fcb7d58/transformed/media3-database-1.11.1/AndroidManifest.xml:17:1-22:12
+MERGED from [androidx.media3:media3-common:1.11.1] /root/.gradle/caches/9.9.3/transforms/9133718fe67cf42cfe8707e734052645/transformed/media3-common-1.11.1/AndroidManifest.xml:17:1-24:12
+MERGED from [androidx.media3:media3-exoplayer-hls:1.11.1] /root/.gradle/caches/9.9.3/transforms/f27b520f61edb10bbcf8acd78b4582bd/transformed/media3-exoplayer-hls-1.11.1/AndroidManifest.xml:17:1-22:12
+MERGED from [androidx.media3:media3-exoplayer:1.11.1] /root/.gradle/caches/9.9.3/transforms/50624cee7feffe497c60cf119d8325c9/transformed/media3-exoplayer-1.11.1/AndroidManifest.xml:17:1-25:12
+MERGED from [androidx.core:core:1.1.0] /root/.gradle/caches/9.9.3/transforms/4ef5607ca5293526913f3aabaa59e462/transformed/core-1.1.0/AndroidManifest.xml:17:1-26:12
+MERGED from [androidx.interpolator:interpolator:1.0.0] /root/.gradle/caches/9.9.3/transforms/e34e5db5bd0126dbd5379a13c0732a10/transformed/interpolator-1.0.0/AndroidManifest.xml:17:1-22:12
+MERGED from [androidx.exifinterface:exifinterface:1.3.6] /root/.gradle/caches/9.9.3/transforms/e84eecddd64635c455c3763633feb4c3/transformed/exifinterface-1.3.6/AndroidManifest.xml:17:1-24:12
+MERGED from [androidx.versionedparcelable:versionedparcelable:1.1.0] /root/.gradle/caches/9.9.3/transforms/756383dafb76b1c501097cb446bfd615/transformed/versionedparcelable-1.1.0/AndroidManifest.xml:17:1-27:12
+MERGED from [androidx.annotation:annotation-experimental:1.3.1] /root/.gradle/caches/9.9.3/transforms/d19fde3b61f829d35e30320fc7f67368/transformed/annotation-experimental-1.3.1/AndroidManifest.xml:17:1-22:12
+MERGED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:2:1-18:12
+MERGED from [com.qualcomm.qti:qnn-runtime:2.42.0] /root/.gradle/caches/9.9.3/transforms/975c205a5848e5bc02a2fbaca5573414/transformed/qnn-runtime-2.42.0/AndroidManifest.xml:7:1-14:12
+MERGED from [androidx.lifecycle:lifecycle-runtime:2.0.0] /root/.gradle/caches/9.9.3/transforms/a5cf0473573789015fa0f76906522f7c/transformed/lifecycle-runtime-2.0.0/AndroidManifest.xml:17:1-22:12
+	package
+		INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml
+	android:versionName
+		INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml
+	android:versionCode
+		INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml
+	xmlns:android
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:2:11-69
+uses-permission#android.permission.INTERNET
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:3:5-67
+MERGED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:8:5-67
+MERGED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:8:5-67
+	android:name
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:3:22-64
+application
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:4:5-41:19
+INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:4:5-41:19
+MERGED from [androidx.core:core:1.1.0] /root/.gradle/caches/9.9.3/transforms/4ef5607ca5293526913f3aabaa59e462/transformed/core-1.1.0/AndroidManifest.xml:24:5-89
+MERGED from [androidx.core:core:1.1.0] /root/.gradle/caches/9.9.3/transforms/4ef5607ca5293526913f3aabaa59e462/transformed/core-1.1.0/AndroidManifest.xml:24:5-89
+MERGED from [androidx.versionedparcelable:versionedparcelable:1.1.0] /root/.gradle/caches/9.9.3/transforms/756383dafb76b1c501097cb446bfd615/transformed/versionedparcelable-1.1.0/AndroidManifest.xml:24:5-25:19
+MERGED from [androidx.versionedparcelable:versionedparcelable:1.1.0] /root/.gradle/caches/9.9.3/transforms/756383dafb76b1c501097cb446bfd615/transformed/versionedparcelable-1.1.0/AndroidManifest.xml:24:5-25:19
+MERGED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:10:5-16:19
+MERGED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:10:5-16:19
+	android:extractNativeLibs
+		INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml
+	android:appComponentFactory
+		ADDED from [androidx.core:core:1.1.0] /root/.gradle/caches/9.9.3/transforms/4ef5607ca5293526913f3aabaa59e462/transformed/core-1.1.0/AndroidManifest.xml:24:18-86
+	android:supportsRtl
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:10:9-35
+	android:label
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:5:9-35
+	android:roundIcon
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:7:9-54
+	android:largeHeap
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:9:9-33
+	android:icon
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:6:9-43
+	android:theme
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:12:9-71
+	android:enableOnBackInvokedCallback
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:11:9-51
+	android:usesCleartextTraffic
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:8:9-44
+activity#com.aib.browser.MainActivity
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:13:9-32:20
+	android:colorMode
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:16:13-47
+	android:windowSoftInputMode
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:20:13-55
+	android:exported
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:15:13-36
+	android:supportsPictureInPicture
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:17:13-52
+	android:resizeableActivity
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:18:13-46
+	android:configChanges
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:19:13-113
+	android:name
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:14:13-41
+intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.LAUNCHER
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:21:13-24:29
+action#android.intent.action.MAIN
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:22:17-69
+	android:name
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:22:25-66
+category#android.intent.category.LAUNCHER
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:23:17-77
+	android:name
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:23:27-74
+intent-filter#action:name:android.intent.action.VIEW+category:name:android.intent.category.BROWSABLE+category:name:android.intent.category.DEFAULT+data:scheme:http+data:scheme:https
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:25:13-31:29
+action#android.intent.action.VIEW
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:26:17-69
+	android:name
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:26:25-66
+category#android.intent.category.DEFAULT
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:27:17-76
+	android:name
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:27:27-73
+category#android.intent.category.BROWSABLE
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:28:17-78
+	android:name
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:28:27-75
+data
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:29:17-48
+	android:scheme
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:29:23-45
+activity#com.aib.browser.PlayerActivity
+ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:33:9-40:116
+	android:screenOrientation
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:38:13-56
+	android:exported
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:35:13-37
+	android:supportsPictureInPicture
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:36:13-52
+	android:resizeableActivity
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:37:13-46
+	android:configChanges
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:40:13-113
+	android:theme
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:39:13-86
+	android:name
+		ADDED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml:34:13-43
+uses-sdk
+INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml
+INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml
+MERGED from [androidx.webkit:webkit:1.18.0] /root/.gradle/caches/9.9.3/transforms/d018a85b7052b753561c2a26e210c1fc/transformed/webkit-1.18.0/AndroidManifest.xml:5:5-44
+MERGED from [androidx.webkit:webkit:1.18.0] /root/.gradle/caches/9.9.3/transforms/d018a85b7052b753561c2a26e210c1fc/transformed/webkit-1.18.0/AndroidManifest.xml:5:5-44
+MERGED from [androidx.swiperefreshlayout:swiperefreshlayout:1.2.0] /root/.gradle/caches/9.9.3/transforms/1bd21d5e0609d6cc0cba53682b2a25c8/transformed/swiperefreshlayout-1.2.0/AndroidManifest.xml:5:5-44
+MERGED from [androidx.swiperefreshlayout:swiperefreshlayout:1.2.0] /root/.gradle/caches/9.9.3/transforms/1bd21d5e0609d6cc0cba53682b2a25c8/transformed/swiperefreshlayout-1.2.0/AndroidManifest.xml:5:5-44
+MERGED from [androidx.media3:media3-extractor:1.11.1] /root/.gradle/caches/9.9.3/transforms/f7f00c7705229fc79c8ebb3e628f25a1/transformed/media3-extractor-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-extractor:1.11.1] /root/.gradle/caches/9.9.3/transforms/f7f00c7705229fc79c8ebb3e628f25a1/transformed/media3-extractor-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-container:1.11.1] /root/.gradle/caches/9.9.3/transforms/e1dde284b7bde3818d16d091e4d6c119/transformed/media3-container-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-container:1.11.1] /root/.gradle/caches/9.9.3/transforms/e1dde284b7bde3818d16d091e4d6c119/transformed/media3-container-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-datasource:1.11.1] /root/.gradle/caches/9.9.3/transforms/9ac45202199a2db68e2ebeebc56787ff/transformed/media3-datasource-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-datasource:1.11.1] /root/.gradle/caches/9.9.3/transforms/9ac45202199a2db68e2ebeebc56787ff/transformed/media3-datasource-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-decoder:1.11.1] /root/.gradle/caches/9.9.3/transforms/757339f1c2012eb802764825367ad482/transformed/media3-decoder-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-decoder:1.11.1] /root/.gradle/caches/9.9.3/transforms/757339f1c2012eb802764825367ad482/transformed/media3-decoder-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-database:1.11.1] /root/.gradle/caches/9.9.3/transforms/d27cbf43409bf133c26ace7b1fcb7d58/transformed/media3-database-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-database:1.11.1] /root/.gradle/caches/9.9.3/transforms/d27cbf43409bf133c26ace7b1fcb7d58/transformed/media3-database-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-common:1.11.1] /root/.gradle/caches/9.9.3/transforms/9133718fe67cf42cfe8707e734052645/transformed/media3-common-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-common:1.11.1] /root/.gradle/caches/9.9.3/transforms/9133718fe67cf42cfe8707e734052645/transformed/media3-common-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-exoplayer-hls:1.11.1] /root/.gradle/caches/9.9.3/transforms/f27b520f61edb10bbcf8acd78b4582bd/transformed/media3-exoplayer-hls-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-exoplayer-hls:1.11.1] /root/.gradle/caches/9.9.3/transforms/f27b520f61edb10bbcf8acd78b4582bd/transformed/media3-exoplayer-hls-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-exoplayer:1.11.1] /root/.gradle/caches/9.9.3/transforms/50624cee7feffe497c60cf119d8325c9/transformed/media3-exoplayer-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.media3:media3-exoplayer:1.11.1] /root/.gradle/caches/9.9.3/transforms/50624cee7feffe497c60cf119d8325c9/transformed/media3-exoplayer-1.11.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.core:core:1.1.0] /root/.gradle/caches/9.9.3/transforms/4ef5607ca5293526913f3aabaa59e462/transformed/core-1.1.0/AndroidManifest.xml:20:5-22:41
+MERGED from [androidx.core:core:1.1.0] /root/.gradle/caches/9.9.3/transforms/4ef5607ca5293526913f3aabaa59e462/transformed/core-1.1.0/AndroidManifest.xml:20:5-22:41
+MERGED from [androidx.interpolator:interpolator:1.0.0] /root/.gradle/caches/9.9.3/transforms/e34e5db5bd0126dbd5379a13c0732a10/transformed/interpolator-1.0.0/AndroidManifest.xml:20:5-44
+MERGED from [androidx.interpolator:interpolator:1.0.0] /root/.gradle/caches/9.9.3/transforms/e34e5db5bd0126dbd5379a13c0732a10/transformed/interpolator-1.0.0/AndroidManifest.xml:20:5-44
+MERGED from [androidx.exifinterface:exifinterface:1.3.6] /root/.gradle/caches/9.9.3/transforms/e84eecddd64635c455c3763633feb4c3/transformed/exifinterface-1.3.6/AndroidManifest.xml:20:5-22:41
+MERGED from [androidx.exifinterface:exifinterface:1.3.6] /root/.gradle/caches/9.9.3/transforms/e84eecddd64635c455c3763633feb4c3/transformed/exifinterface-1.3.6/AndroidManifest.xml:20:5-22:41
+MERGED from [androidx.versionedparcelable:versionedparcelable:1.1.0] /root/.gradle/caches/9.9.3/transforms/756383dafb76b1c501097cb446bfd615/transformed/versionedparcelable-1.1.0/AndroidManifest.xml:20:5-22:41
+MERGED from [androidx.versionedparcelable:versionedparcelable:1.1.0] /root/.gradle/caches/9.9.3/transforms/756383dafb76b1c501097cb446bfd615/transformed/versionedparcelable-1.1.0/AndroidManifest.xml:20:5-22:41
+MERGED from [androidx.annotation:annotation-experimental:1.3.1] /root/.gradle/caches/9.9.3/transforms/d19fde3b61f829d35e30320fc7f67368/transformed/annotation-experimental-1.3.1/AndroidManifest.xml:20:5-44
+MERGED from [androidx.annotation:annotation-experimental:1.3.1] /root/.gradle/caches/9.9.3/transforms/d19fde3b61f829d35e30320fc7f67368/transformed/annotation-experimental-1.3.1/AndroidManifest.xml:20:5-44
+MERGED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:5:5-44
+MERGED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:5:5-44
+MERGED from [com.qualcomm.qti:qnn-runtime:2.42.0] /root/.gradle/caches/9.9.3/transforms/975c205a5848e5bc02a2fbaca5573414/transformed/qnn-runtime-2.42.0/AndroidManifest.xml:10:5-12:41
+MERGED from [com.qualcomm.qti:qnn-runtime:2.42.0] /root/.gradle/caches/9.9.3/transforms/975c205a5848e5bc02a2fbaca5573414/transformed/qnn-runtime-2.42.0/AndroidManifest.xml:10:5-12:41
+MERGED from [androidx.lifecycle:lifecycle-runtime:2.0.0] /root/.gradle/caches/9.9.3/transforms/a5cf0473573789015fa0f76906522f7c/transformed/lifecycle-runtime-2.0.0/AndroidManifest.xml:20:5-44
+MERGED from [androidx.lifecycle:lifecycle-runtime:2.0.0] /root/.gradle/caches/9.9.3/transforms/a5cf0473573789015fa0f76906522f7c/transformed/lifecycle-runtime-2.0.0/AndroidManifest.xml:20:5-44
+	android:targetSdkVersion
+		INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from /home/user/ai_brawser/android/app/src/main/AndroidManifest.xml
+uses-permission#android.permission.ACCESS_NETWORK_STATE
+ADDED from [androidx.media3:media3-common:1.11.1] /root/.gradle/caches/9.9.3/transforms/9133718fe67cf42cfe8707e734052645/transformed/media3-common-1.11.1/AndroidManifest.xml:22:5-79
+MERGED from [androidx.media3:media3-exoplayer:1.11.1] /root/.gradle/caches/9.9.3/transforms/50624cee7feffe497c60cf119d8325c9/transformed/media3-exoplayer-1.11.1/AndroidManifest.xml:22:5-79
+MERGED from [androidx.media3:media3-exoplayer:1.11.1] /root/.gradle/caches/9.9.3/transforms/50624cee7feffe497c60cf119d8325c9/transformed/media3-exoplayer-1.11.1/AndroidManifest.xml:22:5-79
+MERGED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:7:5-79
+MERGED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:7:5-79
+	android:name
+		ADDED from [androidx.media3:media3-common:1.11.1] /root/.gradle/caches/9.9.3/transforms/9133718fe67cf42cfe8707e734052645/transformed/media3-common-1.11.1/AndroidManifest.xml:22:22-76
+uses-permission#android.permission.WAKE_LOCK
+ADDED from [androidx.media3:media3-exoplayer:1.11.1] /root/.gradle/caches/9.9.3/transforms/50624cee7feffe497c60cf119d8325c9/transformed/media3-exoplayer-1.11.1/AndroidManifest.xml:23:5-68
+	android:name
+		ADDED from [androidx.media3:media3-exoplayer:1.11.1] /root/.gradle/caches/9.9.3/transforms/50624cee7feffe497c60cf119d8325c9/transformed/media3-exoplayer-1.11.1/AndroidManifest.xml:23:22-65
+provider#ai.onnxruntime.TelemetryInitializer
+ADDED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:11:9-15:39
+	android:authorities
+		ADDED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:13:13-85
+	android:exported
+		ADDED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:14:13-37
+	android:initOrder
+		ADDED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:15:13-36
+	android:name
+		ADDED from [com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0] /root/.gradle/caches/9.9.3/transforms/f2663b6b6975d82da61f34ea536434f6/transformed/onnxruntime-android-qnn-1.29.0/AndroidManifest.xml:12:13-63

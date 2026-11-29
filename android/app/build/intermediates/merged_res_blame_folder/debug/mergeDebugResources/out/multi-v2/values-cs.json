@@ -1,0 +1,36 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.aib.browser.app-mergeDebugResources-1:/values-cs/values-cs.xml",
+            "map": [
+                {
+                    "source": "/root/.gradle/caches/9.9.3/transforms/50624cee7feffe497c60cf119d8325c9/transformed/media3-exoplayer-1.11.1/res/values-cs/values-cs.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9,10",
+                        "startColumns": "4,4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,131,193,256,325,402,472,554,634",
+                        "endColumns": "75,61,62,68,76,69,81,79,79",
+                        "endOffsets": "126,188,251,320,397,467,549,629,709"
+                    }
+                },
+                {
+                    "source": "/root/.gradle/caches/9.9.3/transforms/4ef5607ca5293526913f3aabaa59e462/transformed/core-1.1.0/res/values-cs/values-cs.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "100",
+                        "endOffsets": "151"
+                    },
+                    "to": {
+                        "startLines": "11",
+                        "startColumns": "4",
+                        "startOffsets": "714",
+                        "endColumns": "100",
+                        "endOffsets": "810"
+                    }
+                }
+            ]
+        }
+    ]
+}

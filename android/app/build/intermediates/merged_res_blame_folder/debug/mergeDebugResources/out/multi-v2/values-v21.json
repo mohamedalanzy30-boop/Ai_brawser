@@ -1,0 +1,20 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.aib.browser.app-mergeDebugResources-1:/values-v21/values-v21.xml",
+            "map": [
+                {
+                    "source": "/root/.gradle/caches/9.9.3/transforms/4ef5607ca5293526913f3aabaa59e462/transformed/core-1.1.0/res/values-v21/values-v21.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9,10,13",
+                        "startColumns": "4,4,4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,159,223,290,354,470,596,722,850,1022",
+                        "endLines": "2,3,4,5,6,7,8,9,12,17",
+                        "endColumns": "103,63,66,63,115,125,125,127,12,12",
+                        "endOffsets": "154,218,285,349,465,591,717,845,1017,1355"
+                    }
+                }
+            ]
+        }
+    ]
+}
