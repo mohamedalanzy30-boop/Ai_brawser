@@ -61,6 +61,11 @@ class MainActivity : Activity() {
     private lateinit var refresher: SwipeRefreshLayout
     private lateinit var content: FrameLayout
     private lateinit var bottomBar: LinearLayout
+    private lateinit var column: LinearLayout
+    /** Glass look only: the small floating address capsule shown while the bar is tucked away. */
+    private var miniBar: TextView? = null
+    private var barCollapsed = false
+    private var insetBottom = 0
     private lateinit var addressPill: FrameLayout
     private lateinit var addressText: TextView
     private lateinit var lock: ImageView
@@ -225,7 +230,7 @@ class MainActivity : Activity() {
         @android.webkit.JavascriptInterface fun playing(playing: Boolean, w: Int, h: Int) {
             videoPlaying = playing
             if (w > 0 && h > 0) { val r = w.toDouble() / h; videoAspect = if (r > 2.39) android.util.Rational(239, 100) else if (r < 0.42) android.util.Rational(42, 100) else android.util.Rational(w, h) }
-            ui.post { keepScreenOn(playing); updatePipParams() }
+            ui.post { keepScreenOn(playing); updatePipParams(); if (playing) setBarCollapsed(true) } // the glass bar steps aside for the film
         }
         @android.webkit.JavascriptInterface fun brightness(delta: Float): Float {
             val lp = window.attributes
@@ -264,7 +269,8 @@ class MainActivity : Activity() {
     override fun onUserLeaveHint() { super.onUserLeaveHint(); if (android.os.Build.VERSION.SDK_INT < 31 && videoPlaying) enterPip() }
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, newConfig)
-        bottomBar.visibility = if (inPip) View.GONE else View.VISIBLE
+        bottomBar.visibility = if (inPip || barCollapsed) View.GONE else View.VISIBLE
+        miniBar?.visibility = if (!inPip && barCollapsed) View.VISIBLE else View.GONE
         if (inPip) content.setPadding(0, 0, 0, 0) else content.requestApplyInsets()
         web.evaluateJavascript("window.__aibPip&&window.__aibPip($inPip)", null)
     }
@@ -306,24 +312,33 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Ui.glass = prefs.getString("theme", "glass") == "glass"
         window.statusBarColor = Ui.BG
-        window.navigationBarColor = Ui.SHEET
+        window.navigationBarColor = if (Ui.glass) Color.TRANSPARENT else Ui.SHEET
         adblockOn = on("adblock"); adultOn = on("adult")
 
         content = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         web = WebView(this).apply { setBackgroundColor(Ui.BG) }
+        // glass look: a steady scroll down tucks the bar away, a scroll up (or the top of the page) brings it back
+        var run = 0
+        web.setOnScrollChangeListener { _, _, y, _, oy ->
+            if (miniBar == null) return@setOnScrollChangeListener
+            val dy = y - oy
+            run = if ((dy > 0) == (run > 0)) run + dy else dy
+            if (y <= 0 || run < -dp(40)) setBarCollapsed(false) else if (run > dp(56) && y > dp(120)) setBarCollapsed(true)
+        }
         refresher = SwipeRefreshLayout(this).apply {
             addView(web)
-            setColorSchemeColors(Ui.BLUE); setProgressBackgroundColorSchemeColor(Ui.CARD)
+            setColorSchemeColors(Ui.BLUE); setProgressBackgroundColorSchemeColor(0xFF2C2C2E.toInt()) // opaque in both looks
             setOnRefreshListener { web.reload() }
             // only when the page itself is scrolled to the top (pages with their own scrolling area keep working)
             setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 || customView != null || !pullOk }
         }
         column.addView(refresher, LinearLayout.LayoutParams(-1, 0, 1f))
-        bottomBar = buildBottomBar()
-        column.addView(bottomBar, LinearLayout.LayoutParams(-1, -2))
         content.addView(column, FrameLayout.LayoutParams(-1, -1))
+        bottomBar = buildBottomBar()
+        attachBar()
         setContentView(content)
 
         // Android 15 draws edge-to-edge: keep content clear of the system bars; the bar colour runs under the nav bar
@@ -331,7 +346,7 @@ class MainActivity : Activity() {
             // the camera cutout counts too: in landscape the page and the bar must not slide under it
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
             v.setPadding(b.left, b.top, b.right, 0)
-            bottomBar.setPadding(dp(12), dp(8), dp(12), b.bottom + dp(2))
+            insetBottom = b.bottom; placeBar()
             WindowInsets.CONSUMED
         }
 
@@ -347,16 +362,18 @@ class MainActivity : Activity() {
     }
 
     private fun buildBottomBar(): LinearLayout {
+        val g = Ui.glass
         val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.SHEET)
-            setPadding(dp(12), dp(8), dp(12), dp(2)) // same as in the insets listener, so the first frame is already right
+            orientation = LinearLayout.VERTICAL
+            // glass: one floating slab over the page; classic: a docked opaque bar with a hairline on top
+            if (g) { background = Ui.glass(this@MainActivity, 30); setPadding(dp(8), dp(8), dp(8), dp(4)) }
+            else { setBackgroundColor(Ui.SHEET); setPadding(dp(12), dp(8), dp(12), dp(2)) } // same as placeBar(), so the first frame is already right
         }
-        // hairline on top
-        bar.addView(View(this).apply { setBackgroundColor(Ui.SEPARATOR) }, LinearLayout.LayoutParams(-1, 1).apply { bottomMargin = dp(8); marginStart = -dp(12); marginEnd = -dp(12) })
+        if (!g) bar.addView(View(this).apply { setBackgroundColor(Ui.SEPARATOR) }, LinearLayout.LayoutParams(-1, 1).apply { bottomMargin = dp(8); marginStart = -dp(12); marginEnd = -dp(12) })
 
         // address pill: lock + domain (centered, like Safari); tap = edit; swipe toward the back button = back, the other way = forward
         addressPill = FrameLayout(this).apply {
-            background = Ui.round(this@MainActivity, Ui.FIELD, 12); clipToOutline = true // the loading line follows the rounded corners
+            background = Ui.round(this@MainActivity, Ui.FIELD, if (g) 24 else 12, if (g) 0x1AFFFFFF else 0); clipToOutline = true // the loading line follows the rounded corners
             contentDescription = "شريط العنوان"; isClickable = true
             setOnClickListener { startEdit() } // TalkBack double-tap; touches are handled below
         }
@@ -406,14 +423,74 @@ class MainActivity : Activity() {
 
         // toolbar: back · forward · AI · history · reload (48dp touch targets)
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        backBtn = Ui.icon(this, R.drawable.ic_back, Ui.BLUE, "رجوع") { goBackOnce() }.apply { setOnLongClickListener { showHistory(); true } }
-        fwdBtn = Ui.icon(this, R.drawable.ic_forward, Ui.BLUE, "تقدّم") { if (web.canGoForward()) web.goForward() }
-        aiBtn = Ui.icon(this, R.drawable.ic_sparkle, Ui.BLUE, "الإعدادات") { showSettings() }
-        val hist = Ui.icon(this, R.drawable.ic_history, Ui.BLUE, "السجل") { showHistory() }
-        val reload = Ui.icon(this, R.drawable.ic_reload, Ui.BLUE, "إعادة التحميل") { web.reload() }
+        backBtn = Ui.icon(this, R.drawable.ic_back, Ui.ACTION, "رجوع") { goBackOnce() }.apply { setOnLongClickListener { showHistory(); true } }
+        fwdBtn = Ui.icon(this, R.drawable.ic_forward, Ui.ACTION, "تقدّم") { if (web.canGoForward()) web.goForward() }
+        aiBtn = Ui.icon(this, R.drawable.ic_sparkle, Ui.ACTION, "الإعدادات") { showSettings() }
+        val hist = Ui.icon(this, R.drawable.ic_history, Ui.ACTION, "السجل") { showHistory() }
+        val reload = Ui.icon(this, R.drawable.ic_reload, Ui.ACTION, "إعادة التحميل") { web.reload() }
         for (v in listOf(backBtn, fwdBtn, aiBtn, hist, reload)) tools.addView(v, LinearLayout.LayoutParams(0, dp(48), 1f))
         bar.addView(tools, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         return bar
+    }
+
+    /** Puts the bar where the current look wants it: floating over the page (glass) or docked under it (classic). */
+    private fun attachBar() {
+        (bottomBar.parent as? ViewGroup)?.removeView(bottomBar)
+        miniBar?.let { (it.parent as? ViewGroup)?.removeView(it) }; miniBar = null
+        barCollapsed = false; bottomBar.translationY = 0f; bottomBar.alpha = 1f
+        if (Ui.glass) {
+            // right above the page (a fullscreen video added later still covers it)
+            val at = content.indexOfChild(column) + 1
+            content.addView(bottomBar, at, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            miniBar = Ui.text(this, "", 13f).apply {
+                setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(220); gravity = Gravity.CENTER
+                textDirection = View.TEXT_DIRECTION_FIRST_STRONG; setPadding(dp(18), 0, dp(18), 0); minWidth = dp(96)
+                background = Ui.glass(this@MainActivity, 18); visibility = View.GONE
+                contentDescription = "إظهار شريط العنوان"; setOnClickListener { setBarCollapsed(false) }
+                Ui.liquidPress(this)
+            }
+            content.addView(miniBar, at + 1, FrameLayout.LayoutParams(-2, dp(36), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        } else column.addView(bottomBar, LinearLayout.LayoutParams(-1, -2))
+        placeBar()
+    }
+    private fun placeBar() {
+        if (Ui.glass) {
+            bottomBar.setPadding(dp(8), dp(8), dp(8), dp(4))
+            (bottomBar.layoutParams as? FrameLayout.LayoutParams)?.let { it.setMargins(dp(10), 0, dp(10), insetBottom + dp(8)); bottomBar.layoutParams = it }
+            miniBar?.let { m -> (m.layoutParams as FrameLayout.LayoutParams).let { it.bottomMargin = insetBottom + dp(6); m.layoutParams = it } }
+        } else bottomBar.setPadding(dp(12), dp(8), dp(12), insetBottom + dp(2))
+    }
+    /**
+     * Glass look: scrolling down tucks the bar away and leaves a small address capsule (more page, nothing over a
+     * film's controls); scrolling up, a new page or a tap on the capsule brings it back. One short property
+     * animation (translation/alpha on the GPU), so it costs nothing while video plays.
+     */
+    private fun setBarCollapsed(c: Boolean) {
+        val mini = miniBar ?: return
+        if (c == barCollapsed || (c && (urlEdit.visibility == View.VISIBLE || isInPictureInPictureMode))) return
+        barCollapsed = c
+        bottomBar.animate().cancel(); mini.animate().cancel()
+        if (c) {
+            bottomBar.animate().translationY((bottomBar.height + dp(24)).toFloat()).alpha(0f).setDuration(240)
+                .setInterpolator(android.view.animation.AccelerateInterpolator()).withEndAction { if (barCollapsed) bottomBar.visibility = View.GONE }.start()
+            mini.visibility = View.VISIBLE; mini.alpha = 0f; mini.scaleX = 0.6f; mini.scaleY = 0.6f
+            mini.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(90).setDuration(320).setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
+        } else {
+            bottomBar.visibility = View.VISIBLE
+            bottomBar.animate().translationY(0f).alpha(1f).setDuration(320).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).withEndAction(null).start()
+            mini.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setStartDelay(0).setDuration(160).withEndAction { if (!barCollapsed) mini.visibility = View.GONE }.start()
+        }
+    }
+    /** Switches between the glass and the classic look in place (the page keeps playing). */
+    private fun applyTheme(glass: Boolean) {
+        prefs.edit().putString("theme", if (glass) "glass" else "classic").apply()
+        Ui.glass = glass
+        window.navigationBarColor = if (glass) Color.TRANSPARENT else Ui.SHEET
+        (bottomBar.parent as? ViewGroup)?.removeView(bottomBar)
+        bottomBar = buildBottomBar()
+        attachBar()
+        showAddress(web.url)
+        pollBadge()
     }
     private fun startEdit() {
         urlEdit.setText(web.url ?: ""); urlEdit.visibility = View.VISIBLE; addressText.parent.let { (it as View).visibility = View.INVISIBLE }
@@ -434,6 +511,7 @@ class MainActivity : Activity() {
             else -> u.host!!.removePrefix("www.")
         }
         lock.visibility = if (u.scheme == "https") View.VISIBLE else View.GONE
+        miniBar?.text = addressText.text
         backBtn.alpha = if (web.canGoBack()) 1f else 0.35f; backBtn.isEnabled = web.canGoBack() || customView != null
         fwdBtn.alpha = if (web.canGoForward()) 1f else 0.35f; fwdBtn.isEnabled = web.canGoForward()
     }
@@ -529,7 +607,7 @@ class MainActivity : Activity() {
     /** A real pop-up window (sign-in with Google/Apple/...): shown as a sheet, closes itself when the page calls window.close(). */
     private fun showPopup(pw: WebView) {
         val dlg = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.SHEET) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF1C1C1E.toInt()) /* full-screen page: opaque */ }
         // full-screen window on Android 15 is edge-to-edge: keep the header below the status bar
         col.setOnApplyWindowInsetsListener { v, i -> val b = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime()); v.setPadding(b.left, b.top, b.right, b.bottom); WindowInsets.CONSUMED }
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPaddingRelative(dp(16), 0, dp(4), 0) }
@@ -625,6 +703,7 @@ class MainActivity : Activity() {
             pageHost = host
             if (!url.startsWith("file:")) view.settings.allowFileAccess = false
             if (!urlEdit.hasFocus()) showAddress(url)
+            setBarCollapsed(false) // a new page starts with the bar in view
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) injectFallback()
         }
         override fun onPageFinished(view: WebView, url: String) {
@@ -732,7 +811,7 @@ class MainActivity : Activity() {
     private fun pollBadge() {
         web.evaluateJavascript("(function(){var s=window.__minEnhance&&window.__minEnhance.state.stats;return JSON.stringify({a:(s&&s.active)||0})})()") { raw ->
             val j = try { JSONObject(org.json.JSONTokener(raw).nextValue() as String) } catch (e: Exception) { JSONObject() }
-            aiBtn.imageTintList = ColorStateList.valueOf(if (j.optInt("a") > 0) Ui.AI else Ui.BLUE)
+            aiBtn.imageTintList = ColorStateList.valueOf(if (j.optInt("a") > 0) Ui.AI else Ui.ACTION)
         }
         ui.removeCallbacks(badgeTick); ui.postDelayed(badgeTick, 2000)
     }
@@ -792,6 +871,8 @@ class MainActivity : Activity() {
             Ui.Group(this, col, "حجم النص في المواقع").segmented(zoomLabels, zooms.indexOf(prefs.getInt("textZoom", 0)).coerceAtLeast(0)) { i ->
                 prefs.edit().putInt("textZoom", zooms[i]).apply(); web.settings.textZoom = textZoomNow()
             }
+            Ui.Group(this, col, "المظهر", "الزجاج السائل: شريط عائم شفاف ينزوي عند التمرير وأثناء تشغيل الفيديو، ويعود بلمسة.")
+                .segmented(arrayOf("زجاج سائل", "كلاسيكي"), if (Ui.glass) 0 else 1) { i -> applyTheme(i == 0); dlg.dismiss(); showSettings() }
             Ui.Group(this, col, "عام").apply {
                 toggle("الوضع الداكن لكل المواقع", on("dark")) { set("dark", it); applyDark(); web.reload() }
                 toggle("إخفاء نوافذ الكوكيز", on("cookies")) { set("cookies", it); registerScript(); web.reload() }
@@ -907,7 +988,7 @@ class MainActivity : Activity() {
             val search = EditText(this).apply {
                 hint = "بحث في السجل"; setHintTextColor(Ui.SECONDARY); setTextColor(Ui.LABEL); textSize = 16f; setSingleLine()
                 textDirection = View.TEXT_DIRECTION_FIRST_STRONG; imeOptions = EditorInfo.IME_ACTION_SEARCH
-                background = Ui.round(this@MainActivity, Ui.CARD, 12); setPaddingRelative(dp(16), 0, dp(16), 0)
+                background = Ui.round(this@MainActivity, Ui.CARD, if (Ui.glass) 20 else 12); setPaddingRelative(dp(16), 0, dp(16), 0)
             }
             col.addView(search, LinearLayout.LayoutParams(-1, dp(44)))
             val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
