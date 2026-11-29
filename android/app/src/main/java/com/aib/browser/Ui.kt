@@ -67,7 +67,7 @@ object Ui {
     }
 
     /** Grouped inset list ("Settings" style). */
-    class Group(private val a: Activity, parent: LinearLayout, private val header: String?, footer: String? = null) {
+    class Group(private val a: Activity, parent: LinearLayout, header: String?, footer: String? = null) {
         val card = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; background = round(a, CARD, 12) }
         private var rows = 0
         init {
@@ -119,6 +119,7 @@ object Ui {
             pressable(r, title, onClick)
             return r
         }
+        private val header = header // names the choice in the problems log
         fun segmented(labels: Array<String>, selected: Int, onPick: (Int) -> Unit) {
             val r = row()
             r.addView(segmentedControl(a, labels, selected) { i -> ActionLog.run(listOfNotNull(header, labels[i]).joinToString(": ")) { onPick(i) } }, LinearLayout.LayoutParams(-1, dp(a, 36)))

@@ -93,19 +93,21 @@ class Shots {
         call(a, "startEdit")
         shot(a, "${lang}_02_edit")
         call(a, "endEdit")
-        for ((i, s) in listOf("showSettings", "showHistory", "showDownloads", "showSaved", "showContinue", "showLog", "showProblems").withIndex()) {
+        for ((i, s) in listOf("showSettings", "showHistory", "showDownloads", "showSaved", "showContinue", "showLog").withIndex()) {
             call(a, s)
             val d = ShadowDialog.getLatestDialog()
-            shot(a, "${lang}_${"%02d".format(i + 3)}_$s", d)
+            shot(a, "${lang}_0${i + 3}_$s", d)
             // the whole sheet content, unclipped (to read every row)
             val sv = findScroll(d.window!!.decorView)
             if (sv != null) { val col = sv.getChildAt(0); val w = a.resources.displayMetrics.widthPixels - sv.paddingLeft
                 col.measure(View.MeasureSpec.makeMeasureSpec(sv.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
                 val full = Bitmap.createBitmap(sv.width.coerceAtLeast(1), col.measuredHeight.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                 col.layout(0, 0, col.measuredWidth, col.measuredHeight); val c = Canvas(full); c.drawColor(0xFF1C1C1E.toInt()); col.draw(c)
-                save(full, "${lang}_${"%02d".format(i + 3)}_${s}_full") }
+                save(full, "${lang}_0${i + 3}_${s}_full") }
             d.dismiss(); ShadowLooper.idleMainLooper()
         }
+        call(a, "showProblems")
+        ShadowDialog.getLatestDialog().let { d -> shot(a, "${lang}_10_showProblems", d); d.dismiss(); ShadowLooper.idleMainLooper() }
     }
     private fun findScroll(v: View): android.widget.ScrollView? {
         if (v is android.widget.ScrollView) return v

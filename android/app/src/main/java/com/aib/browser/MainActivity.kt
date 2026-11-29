@@ -305,8 +305,8 @@ class MainActivity : Activity() {
     /* ======================= UI ======================= */
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
+        ActionLog.init(this) // first, so a crash while the screen is built is logged too
         super.onCreate(savedInstanceState)
-        ActionLog.init(this)
         window.statusBarColor = Ui.BG
         window.navigationBarColor = Ui.SHEET
         adblockOn = on("adblock"); adultOn = on("adult")
@@ -317,7 +317,7 @@ class MainActivity : Activity() {
         refresher = SwipeRefreshLayout(this).apply {
             addView(web)
             setColorSchemeColors(Ui.BLUE); setProgressBackgroundColorSchemeColor(Ui.CARD)
-            setOnRefreshListener { ActionLog.run("سحب للتحديث") { web.reload() } }
+            setOnRefreshListener { web.reload() }
             // only when the page itself is scrolled to the top (pages with their own scrolling area keep working)
             setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 || customView != null || !pullOk }
         }
@@ -407,7 +407,7 @@ class MainActivity : Activity() {
 
         // toolbar: back · forward · AI · history · reload (48dp touch targets)
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        backBtn = Ui.icon(this, R.drawable.ic_back, Ui.BLUE, "رجوع") { goBackOnce() }.apply { setOnLongClickListener { ActionLog.run("رجوع (ضغط مطوّل)") { showHistory() }; true } }
+        backBtn = Ui.icon(this, R.drawable.ic_back, Ui.BLUE, "رجوع") { goBackOnce() }.apply { setOnLongClickListener { showHistory(); true } }
         fwdBtn = Ui.icon(this, R.drawable.ic_forward, Ui.BLUE, "تقدّم") { if (web.canGoForward()) web.goForward() }
         aiBtn = Ui.icon(this, R.drawable.ic_sparkle, Ui.BLUE, "الإعدادات") { showSettings() }
         val hist = Ui.icon(this, R.drawable.ic_history, Ui.BLUE, "السجل") { showHistory() }
