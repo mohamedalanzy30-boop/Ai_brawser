@@ -50,5 +50,7 @@ for s in ['640x360', '854x480', '960x540', '1174x660']:
 json.dump({'build': os.environ.get('GITHUB_SHA', 'local')[:7] + ' ' + time.strftime('%Y-%m-%d'), 'candidates': cands, 'timing': tim},
           open(os.path.join(out, 'manifest.json'), 'w'), indent=1)
 PY
+# desktop prediction for the same models (ORT CPU on the QDQ graphs); the phone numbers are the ones that count
+python3 "$HERE/sim_eval.py" "$A/float.onnx" $(for c in a16w8_mm a8w8_mm a16w8_mm_bc a8w8_mm_bc a8w8_pct a8w8_ent a8w8_ent_bc; do echo "$A/$c.onnx"; done) | tee "$OUT/sim.txt" | grep -E "MAX|model"
 cp "$HERE/metrics.py" "$HERE/testset.py" "$HERE/phone/bench.py" "$HERE/phone/srrun.c" "$OUT/"
 rm -rf "$W"; ls -la "$OUT" "$OUT/models/acc" "$OUT/models/time"

@@ -39,5 +39,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete sr-bench --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
-          gh release create sr-bench "$RUNNER_TEMP/srq-bench.zip" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release create sr-bench "$RUNNER_TEMP/srq-bench.zip" "$RUNNER_TEMP/calib.rgb" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "SR bench models (phone test)" --notes "Candidate x4v3 models for tools/srq/phone/termux.sh. Not the app." --prerelease
