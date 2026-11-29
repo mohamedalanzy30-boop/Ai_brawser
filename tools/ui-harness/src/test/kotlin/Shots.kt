@@ -67,6 +67,17 @@ class Shots {
         com.aib.browser.Resume.save(app, "https://example.com/movie1", "فيلم الرحلة الطويلة", 40 * 60_000L, 120 * 60_000L)
         com.aib.browser.Resume.save(app, "https://example.com/ep2", "", 10 * 60_000L, 45 * 60_000L)
         java.io.File(app.filesDir, "saved").mkdirs(); java.io.File(app.filesDir, "saved/مقالة محفوظة عن رفع الدقة_1700000000000.mht").writeText("x")
+        com.aib.browser.ActionLog.init(app)
+        if (com.aib.browser.ActionLog.count() == 0) {
+            val K = com.aib.browser.ActionLog.Kind::class.java.enumConstants
+            fun k(n: String) = K.first { it.name == n }
+            com.aib.browser.ActionLog.problem(k("FALLBACK"), "رفع الدقة بالمعالج العصبي", "المعالج العصبي أبطأ من الفيلم، انتقل لحجم أصغر أو كرت الشاشة\n[player] SR 854x480 too slow (51ms > 41ms)")
+            com.aib.browser.ActionLog.problem(k("NOOP"), "حفظ هذه الصفحة", "لا توجد صفحة ويب مفتوحة للحفظ (about)")
+            com.aib.browser.ActionLog.problem(k("FAIL"), "تحميل الفيديو الحالي", "SecurityException: Unsupported path /storage/emulated/0/Download/movie.mp4\n  at MainActivity.download (MainActivity.kt:712)")
+            com.aib.browser.ActionLog.problem(k("FAIL"), "تحميل الفيديو الحالي", "SecurityException: Unsupported path /storage/emulated/0/Download/movie.mp4\n  at MainActivity.download (MainActivity.kt:712)")
+            com.aib.browser.ActionLog.problem(k("ERROR"), "إخفاء نوافذ الكوكيز", "IllegalStateException: WebView was destroyed\n  at MainActivity.registerScript (MainActivity.kt:290)\n  at MainActivity.showSettings (MainActivity.kt:795)")
+            com.aib.browser.ActionLog.problem(k("SLOW"), "فتح العنوان", "الصفحة لم تكتمل خلال 45 ثانية (62%)\nexample.com")
+        }
     }
     private fun run(lang: String) {
         seed()
@@ -82,17 +93,17 @@ class Shots {
         call(a, "startEdit")
         shot(a, "${lang}_02_edit")
         call(a, "endEdit")
-        for ((i, s) in listOf("showSettings", "showHistory", "showDownloads", "showSaved", "showContinue", "showLog").withIndex()) {
+        for ((i, s) in listOf("showSettings", "showHistory", "showDownloads", "showSaved", "showContinue", "showLog", "showProblems").withIndex()) {
             call(a, s)
             val d = ShadowDialog.getLatestDialog()
-            shot(a, "${lang}_0${i + 3}_$s", d)
+            shot(a, "${lang}_${"%02d".format(i + 3)}_$s", d)
             // the whole sheet content, unclipped (to read every row)
             val sv = findScroll(d.window!!.decorView)
             if (sv != null) { val col = sv.getChildAt(0); val w = a.resources.displayMetrics.widthPixels - sv.paddingLeft
                 col.measure(View.MeasureSpec.makeMeasureSpec(sv.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
                 val full = Bitmap.createBitmap(sv.width.coerceAtLeast(1), col.measuredHeight.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                 col.layout(0, 0, col.measuredWidth, col.measuredHeight); val c = Canvas(full); c.drawColor(0xFF1C1C1E.toInt()); col.draw(c)
-                save(full, "${lang}_0${i + 3}_${s}_full") }
+                save(full, "${lang}_${"%02d".format(i + 3)}_${s}_full") }
             d.dismiss(); ShadowLooper.idleMainLooper()
         }
     }
