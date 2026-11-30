@@ -11,20 +11,29 @@
     tone: true, images: true, gestures: false, autoNative: true
   }
   Object.assign(cfg, window.__minCfg0 || {})
-  /* Read-ahead for site players: hls.js and video.js normally fetch only ~30 s ahead; ask them to keep loading
-     up to 10 minutes ahead (capped at ~200 MB), so a slow or dropping connection does not stall the movie. */
-  ;(function bufferAhead () {
-    const tuneHls = (H) => { try { const c = H && H.DefaultConfig; if (c && !c.__aib) { c.__aib = 1; c.maxBufferLength = 600; c.maxMaxBufferLength = 600; c.maxBufferSize = 200 * 1000 * 1000; c.backBufferLength = 120 } } catch (e) { /* ignore */ } }
-    const tuneVjs = (V) => { try { const v = V && (V.Vhs || V.Hls); if (v && !v.__aib) { v.__aib = 1; v.GOAL_BUFFER_LENGTH = 600; v.MAX_GOAL_BUFFER_LENGTH = 600; v.GOAL_BUFFER_LENGTH_RATE = 1 } } catch (e) { /* ignore */ } }
-    const trap = (name, tune) => {
-      if (window[name]) { tune(window[name]); return }
-      let val
-      try { Object.defineProperty(window, name, { configurable: true, enumerable: true, get () { return val }, set (v) { val = v; tune(v) } }) } catch (e) { /* ignore */ }
+  /* Read-ahead for site players: hls.js and video.js normally fetch only ~30 s ahead; the video the user chose
+     keeps loading up to 10 minutes ahead (capped at ~200 MB), so a slow or dropping connection does not stall the
+     movie. Only that video: muted previews/thumbnails keep the player's default, or a page full of previews would
+     download hundreds of MB at once and stall everything (see boostBuffer, called when a video is chosen). */
+  const tuneHlsInst = (h) => { try { const c = h && h.config; if (c && !c.__aib) { c.__aib = 1; c.maxBufferLength = 600; c.maxMaxBufferLength = 600; c.maxBufferSize = 200 * 1000 * 1000; c.backBufferLength = 120 } } catch (e) { /* ignore */ } }
+  const tuneVjs = (V) => { try { const v = V && (V.Vhs || V.Hls); if (v && !v.__aib) { v.__aib = 1; v.GOAL_BUFFER_LENGTH = 600; v.MAX_GOAL_BUFFER_LENGTH = 600; v.GOAL_BUFFER_LENGTH_RATE = 1 } } catch (e) { /* ignore */ } }
+  ;(function hookHls () { // remember which hls.js instance feeds which <video> (also gives the real .m3u8 address)
+    const hook = (H) => {
+      try {
+        const p = H && H.prototype; if (!p || !p.attachMedia || p.__aib) return
+        p.__aib = 1; const orig = p.attachMedia
+        p.attachMedia = function (m) { try { if (m) { m.__aibHls = this; if (m.__aibChosen) tuneHlsInst(this) } } catch (e) { /* ignore */ } return orig.apply(this, arguments) }
+      } catch (e) { /* ignore */ }
     }
-    trap('Hls', tuneHls); trap('videojs', tuneVjs)
-    // players that load later through a bundler: check again once the page has loaded
-    window.addEventListener('load', () => { tuneHls(window.Hls); tuneVjs(window.videojs) })
+    if (window.Hls) hook(window.Hls)
+    else {
+      let val
+      try { Object.defineProperty(window, 'Hls', { configurable: true, enumerable: true, get () { return val }, set (v) { val = v; hook(v) } }) } catch (e) { /* ignore */ }
+    }
+    window.addEventListener('load', () => hook(window.Hls)) // players that load later through a bundler
   })()
+  function boostBuffer (v) { if (v.__aibHls) tuneHlsInst(v.__aibHls); tuneVjs(window.videojs) }
+  const srcOf = (v) => { try { const u = v.__aibHls && v.__aibHls.url; if (u && /^https?:/.test(u)) return u } catch (e) { /* ignore */ } return v.currentSrc || v.src || '' }
   const nativeShort = () => Math.round(Math.min(screen.width, screen.height) * (window.devicePixelRatio || 1))
   const effTarget = () => cfg.target || nativeShort()
   try { // WebView: screen.orientation.lock() rejects, which breaks many players' fullscreen; native code rotates instead
@@ -281,7 +290,7 @@ void main(){
       else setTimeout(() => requestAnimationFrame(cb), video.paused ? 250 : 16)
     }
     const tick = (now, meta) => {
-      if (video.mediaKeys) { detach(video); st.running = false; return }
+      if (video.mediaKeys || !video.isConnected || !video.__aibChosen) { detach(video); st.running = false; return } // removed / replaced: free its WebGL context
       if (!state.videos.has(video) || !cfg.enabled) { st.running = false; return }
       const rect = video.getBoundingClientRect(); const vw = video.videoWidth; const vh = video.videoHeight; const dpr = window.devicePixelRatio || 1
       const wantH = Math.min(effTarget(), fitRect(video, rect, vw, vh).height * dpr)
@@ -382,7 +391,7 @@ void main(){
   const pipBtn = mkBtn('⧉', 'picture in picture', () => { if (NATIVE && NATIVE.pip) NATIVE.pip(); else if (fsTarget && fsTarget.requestPictureInPicture) fsTarget.requestPictureInPicture().catch(() => {}) })
   const lockBtn = mkBtn('🔒', 'lock', () => lockScreen(true))
   // native player: hardware decoding + neural upscaling on the phone's NPU
-  const nativeBtn = mkBtn('AI ▶', 'native AI player', () => { if (!fsTarget || !NATIVE || !NATIVE.openNative) return; const v = fsTarget; NATIVE.openNative(v.currentSrc || v.src || '', v.currentTime || 0); try { v.pause() } catch (e) { /* ignore */ } })
+  const nativeBtn = mkBtn('AI ▶', 'native AI player', () => { if (!fsTarget || !NATIVE || !NATIVE.openNative) return; const v = fsTarget; NATIVE.openNative(srcOf(v), v.currentTime || 0); try { v.pause() } catch (e) { /* ignore */ } })
   nativeBtn.style.background = 'rgba(124,92,255,.85)'
   ctl.append(fsBtn, pipBtn, speedBtn, lockBtn, nativeBtn)
 
@@ -457,9 +466,11 @@ void main(){
     const t = e.touches[0]; const dx = t.clientX - swipe.x0; const dy = t.clientY - swipe.y0
     if (!swipe.on) {
       if (Math.abs(dy) < 22 || Math.abs(dy) < 2 * Math.abs(dx)) return
+      if (!e.cancelable) { swipe.v = null; return } // the page is already scrolling: leave it alone
       const r = swipe.v.getBoundingClientRect(); swipe.on = true; swipe.kind = swipe.x0 < r.left + r.width / 2 ? 'b' : 'v'; swipe.y0 = t.clientY
     }
-    e.preventDefault(); e.stopPropagation()
+    if (e.cancelable) e.preventDefault()
+    e.stopPropagation()
     const r = swipe.v.getBoundingClientRect(); const total = -(t.clientY - swipe.y0) / (r.height * 0.8)
     const step = total - swipe.sent; if (Math.abs(step) < 0.03) return
     swipe.sent = total
@@ -487,24 +498,24 @@ void main(){
       if (f) { pipOn(f); if (window.parent !== window) window.parent.postMessage({ __aibPipFrame: true }, '*') }
     }
   })
-  // auto: a real movie (>= 10 min) that starts playing moves to the native AI player (once per video)
-  document.addEventListener('play', (e) => {
-    const v = e.target
-    if (!(v instanceof HTMLVideoElement) || v.__aibAuto || !cfg.autoNative || !NATIVE || !NATIVE.autoNative || v.mediaKeys) return
+  // auto: a real movie (>= 10 min) the user chose to play moves to the native AI player (once per video).
+  // Called only for chosen videos, so a muted preview of a long film never opens the player by itself.
+  function autoNative (v) {
+    if (v.__aibAuto || !cfg.autoNative || !NATIVE || !NATIVE.autoNative || v.mediaKeys) return
     const go = () => {
-      if (v.__aibAuto || v.paused) return
+      if (v.__aibAuto || v.paused || !v.__aibChosen) return
       const r = v.getBoundingClientRect()
       if (!(v.duration >= 600) || r.width < 200) return
       v.__aibAuto = true
-      try { if (NATIVE.autoNative(v.currentSrc || v.src || '', v.currentTime || 0)) v.pause() } catch (err) { /* ignore */ }
+      try { if (NATIVE.autoNative(srcOf(v), v.currentTime || 0)) v.pause() } catch (err) { /* ignore */ }
     }
     if (v.duration >= 600) go(); else v.addEventListener('durationchange', go, { once: true })
-  }, true)
+  }
   // tell the app when a video plays here (enables PiP on Home and the ad-redirect guard)
   let reported = false
   setInterval(() => {
     if (!NATIVE) return
-    const v = Array.from(document.querySelectorAll('video')).find(x => !x.paused && !x.ended && x.readyState >= 2 && x.videoWidth > 0)
+    const v = Array.from(document.querySelectorAll('video')).find(x => x.__aibChosen && !x.paused && !x.ended && x.readyState >= 2 && x.videoWidth > 0)
     if (v) { NATIVE.playing(true, v.videoWidth, v.videoHeight); reported = true } else if (reported) { NATIVE.playing(false, 0, 0); reported = false }
     // where the film is, so reopening the browser after Android closed it continues from there
     if (v && v.duration >= 120 && NATIVE.position) try { NATIVE.position(v.currentTime, v.duration) } catch (err) { /* ignore */ }
@@ -515,7 +526,7 @@ void main(){
     let best = null; let area = 0
     document.querySelectorAll('video').forEach(v => {
       const r = v.getBoundingClientRect()
-      if (r.width < 200 || r.height < 110 || r.bottom <= 0 || r.top >= window.innerHeight || v.readyState < 2 || v.ended) return
+      if (!v.__aibChosen || r.width < 200 || r.height < 110 || r.bottom <= 0 || r.top >= window.innerHeight || v.readyState < 2 || v.ended) return
       if (r.width * r.height > area) { best = v; area = r.width * r.height }
     })
     const inFs = !!(document.fullscreenElement || document.webkitFullscreenElement)
@@ -528,7 +539,10 @@ void main(){
     const extra = cfg.gestures === true // the site's own player controls are used; our extra buttons only if switched on
     speedBtn.style.display = pipBtn.style.display = extra ? 'block' : 'none'
     lockBtn.style.display = extra && inFs ? 'block' : 'none'
-    nativeBtn.style.display = NATIVE && NATIVE.openNative ? 'block' : 'none'
+    // AI ▶ only when the app knows a real address for this video (YouTube's blob: streams have none: the button only failed there)
+    let canNative = !!(NATIVE && NATIVE.openNative)
+    if (canNative && NATIVE.canNative) try { canNative = NATIVE.canNative(srcOf(best)) } catch (e) { /* old app */ }
+    nativeBtn.style.display = canNative ? 'block' : 'none'
     speedBtn.textContent = best.playbackRate + '×'
     fsBtn.style.display = extra ? 'block' : 'none'; ctl.style.display = 'flex'
     ctl.style.right = (window.innerWidth - right) + 'px'; ctl.style.top = top + 'px'
@@ -536,10 +550,55 @@ void main(){
   }
   setInterval(updateFsButton, 400)
 
+  /* ---------------- which video did the user choose? ----------------
+     Pages full of small previews (thumbnails that play muted on hover/scroll) must not wake the AI by themselves:
+     no WebGL overlay or neural model on them (that stalled the page and lost WebGL contexts), no "video playing"
+     report to the app (bar collapse, keep-screen-on, PiP, pop-up guard), no AI buttons, no native-player hand-off
+     and no 10-minute read-ahead. A video counts as chosen once it plays AND it has sound, or it is in fullscreen,
+     or it started right after the user tapped (in this frame or in the page around it) and is big on screen. */
+  let lastGesture = -1e9 // (0 would count as "just tapped" during the first 2.5 s of a page)
+  function gesture (t) {
+    lastGesture = Math.max(lastGesture, t || performance.now())
+    for (let i = 0; i < window.frames.length; i++) { try { window.frames[i].postMessage({ __aibTap: 1 }, '*') } catch (e) { /* ignore */ } }
+  }
+  const tap0 = { x: 0, y: 0, t: 0 }
+  document.addEventListener('touchstart', (e) => { const t = e.touches[0]; if (t) { tap0.x = t.clientX; tap0.y = t.clientY; tap0.t = performance.now() } }, { capture: true, passive: true })
+  document.addEventListener('touchend', (e) => { // a tap, not a scroll
+    const t = e.changedTouches[0]
+    if (t && Math.abs(t.clientX - tap0.x) < 14 && Math.abs(t.clientY - tap0.y) < 14 && performance.now() - tap0.t < 800) gesture(tap0.t)
+  }, { capture: true, passive: true })
+  ;['click', 'keydown'].forEach(ev => document.addEventListener(ev, (e) => { if (e.isTrusted) gesture() }, { capture: true, passive: true }))
+  window.addEventListener('message', (e) => { if (e.source === window.parent && e.data && e.data.__aibTap) gesture() })
+  const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement
+  function qualifies (v) {
+    if (v.paused || v.ended || v.mediaKeys || !v.isConnected) return false
+    const f = fsEl(); if (f && (f === v || f.contains(v))) return true
+    const r = v.getBoundingClientRect(); if (r.width < 120 || r.height < 68) return false
+    if (!v.muted && v.volume > 0.01) return true
+    // muted: only if its playback STARTED right after the tap (a preview that was already looping does not count)
+    const at = v.__aibPlayAt || 0
+    return at >= lastGesture - 50 && at - lastGesture < 2500 && r.width >= Math.min(screen.width, screen.height) * 0.45
+  }
+  function check (v) {
+    if (!(v instanceof HTMLVideoElement) || v.__aibChosen || !qualifies(v)) return
+    v.__aibChosen = true
+    log('video chosen', v.videoWidth + 'x' + v.videoHeight, v.muted ? 'muted' : 'sound', 'frame=' + (window.top === window ? 'TOP' : 'FRAME'))
+    boostBuffer(v)
+    if (cfg.enabled && !state.failed) attach(v)
+    autoNative(v)
+  }
+  document.addEventListener('play', (e) => { if (e.target instanceof HTMLVideoElement) e.target.__aibPlayAt = performance.now() }, true)
+  ;['play', 'playing', 'volumechange'].forEach(ev => document.addEventListener(ev, (e) => check(e.target), true))
+  const recheck = () => document.querySelectorAll('video').forEach(check)
+  document.addEventListener('fullscreenchange', recheck); document.addEventListener('webkitfullscreenchange', recheck)
+  // the same <video> element reused for another clip (single-page sites): it must be chosen again
+  document.addEventListener('emptied', (e) => { const v = e.target; if (v instanceof HTMLVideoElement && v.__aibChosen) { v.__aibChosen = false; v.__aibAuto = false; detach(v) } }, true)
+
   /* ---------------- orchestration ---------------- */
   function scan () {
+    state.videos.forEach((_, v) => { if (!v.isConnected) detach(v) }) // removed players: free their WebGL contexts
     if (!cfg.enabled || state.failed) return
-    document.querySelectorAll('video').forEach(attach)
+    document.querySelectorAll('video').forEach(v => { if (v.__aibChosen) attach(v); else check(v) })
     if (cfg.images) document.querySelectorAll('img').forEach(i => { if (!imgQueue.includes(i)) imgQueue.push(i) })
     pumpImages()
   }

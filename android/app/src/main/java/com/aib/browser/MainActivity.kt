@@ -284,6 +284,8 @@ class MainActivity : Activity() {
             ui.post { this@MainActivity.openNative(src, pos) }
             return true
         }
+        /** true when openNative would find a real address for this video (an http source, or a stream the page loaded) */
+        @android.webkit.JavascriptInterface fun canNative(src: String): Boolean = src.startsWith("http") || media.isNotEmpty()
         @android.webkit.JavascriptInterface fun playing(playing: Boolean, w: Int, h: Int) {
             videoPlaying = playing
             if (w > 0 && h > 0) { val r = w.toDouble() / h; videoAspect = if (r > 2.39) android.util.Rational(239, 100) else if (r < 0.42) android.util.Rational(42, 100) else android.util.Rational(w, h) }

@@ -5,7 +5,7 @@ const ENGINE = fs.readFileSync(path.resolve(__dirname, '../android/app/src/main/
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] })
   const page = await browser.newPage({ viewport: { width: 800, height: 500 } })
   page.on('console', m => { if (m.text().includes('[AIB]')) console.log('  ', m.text().slice(0, 150)) })
-  const inner = '<body style="margin:0"><video id=v muted autoplay style="width:640px;height:360px"></video><script>const c=document.createElement("canvas");c.width=160;c.height=90;const x=c.getContext("2d");setInterval(()=>{x.fillStyle="#345";x.fillRect(0,0,160,90)},33);v.srcObject=c.captureStream(30);v.play()</script>'
+  const inner = '<body style="margin:0"><video id=v autoplay style="width:640px;height:360px"></video><script>const c=document.createElement("canvas");c.width=160;c.height=90;const x=c.getContext("2d");setInterval(()=>{x.fillStyle="#345";x.fillRect(0,0,160,90)},33);v.srcObject=c.captureStream(30);v.play()</script>'
   await page.route('https://player.local/', r => r.fulfill({ contentType: 'text/html', body: inner }))
   await page.route('https://site.local/', r => r.fulfill({ contentType: 'text/html', body: '<body style="margin:0"><iframe src="https://player.local/" style="width:660px;height:380px;border:0"></iframe>' }))
   // simulate document-start injection with enabled=false

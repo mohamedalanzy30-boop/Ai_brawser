@@ -1,10 +1,11 @@
 // A long video (>= 10 min) that starts playing is handed to the native player once; a short one is not.
+// (videos play with sound here: muted autoplay previews are ignored by design, see previews.js)
 const { chromium } = require('playwright'); const fs = require('fs'); const path = require('path')
 const ENGINE = path.resolve(__dirname, '../android/app/src/main/assets/engine.js')
 ;(async () => {
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
   const page = await browser.newPage()
-  await page.route('https://test.local/', r => r.fulfill({ contentType: 'text/html', body: '<body><video id=s muted src="/short.webm" style="width:400px;height:225px"></video><video id=l muted src="/long.webm" style="width:400px;height:225px"></video></body>' }))
+  await page.route('https://test.local/', r => r.fulfill({ contentType: 'text/html', body: '<body><video id=s src="/short.webm" style="width:400px;height:225px"></video><video id=l src="/long.webm" style="width:400px;height:225px"></video></body>' }))
   await page.route('https://test.local/short.webm', r => r.fulfill({ contentType: 'video/webm', body: fs.readFileSync('/tmp/claude-0/t.webm') }))
   await page.route('https://test.local/long.webm', r => r.fulfill({ contentType: 'video/webm', body: fs.readFileSync('/tmp/claude-0/long.webm') }))
   await page.addInitScript(() => { window.__calls = []; window.AIBNative = { playing () {}, autoNative: (s, t) => { window.__calls.push(s.split('/').pop()); return true }, openNative () {} } })
