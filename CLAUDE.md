@@ -117,6 +117,17 @@ Real data = public sample clips (jellyfish, samplelib); held-out = samplelib sam
 | **C** | real+BBB, 1500 st, lr 5e-5 | **0.44** | **0.43** | **35.9 / 31.5 / 33.6** (best overall) |
 | F | real only, 70% flat synthetic | 0.61 | 0.81 | 34.0 / 28.8 / 31.8 (lowest real-crop amp) |
 B, C, F go to the phone as `qat_mix`, `qat_mix_long`, `qat_real`; A replaces the in-build QAT as `a8w8_qat` (sr-bench build 2026-11-30 ~22:00).
+**On-device, models 6500a65 (S25 Ultra, SR Bench, 2026-11-30 23:19 local) — accuracy target MET on the phone:**
+| candidate | max amp | min PSNR | camera crop (sky, std 19.5) amp/PSNR |
+|---|---|---|---|
+| **qat_mix_long (sweep C)** | **0.42** | **42.3** | 0.38 / 42.9 |
+| a8w8_qat (A) | 0.47 | 41.0 | 0.47 / 42.2 |
+| qat_mix (B) | 0.82 | 41.9 | 0.66 / 43.0 |
+| qat_real (F) | 0.93 | 41.9 | 0.93 / 43.0 |
+| a16w8_mm (browser today) | 1.99 | 48.8 | 1.99 / 48.8 |
+| float (CPU) | 0.31 | - | 0.31 |
+Timing a8w8 (same graph as every QAT model): 360p 24.7 ms (fits 24 and 30 fps), 480p 63.5, 540p 61.5, 660p 82.4 (do not fit).
+=> Chosen: **W8A8 QAT, sweep C** (step 4). Not yet done: in-app test (needs a browser build: W8A8 QAT video models + libcdsprpc manifest line), v68 phone check.
 The fastrpc "open_shell ... Permission denied" lines in the placement log are benign (compile > 0 s, ms per frame, "all NPU").
 
 ### Errors / dead ends
