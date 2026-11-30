@@ -77,11 +77,23 @@ class Shots {
         ctl.setup()
         println("LAYOUTDIR $lang " + ctl.get().resources.configuration.layoutDirection)
         val a = ctl.get()
+        // WebView draws nothing here: PAGE_BG=<png> paints a stand-in page behind the bars (shows how glass sits on content)
+        System.getenv("PAGE_BG")?.let { path ->
+            fun field(n: String) = a.javaClass.getDeclaredField(n).let { it.isAccessible = true; it.get(a) as View }
+            field("web").setBackgroundColor(0)
+            field("refresher").background = android.graphics.drawable.BitmapDrawable(a.resources, android.graphics.BitmapFactory.decodeFile(path))
+        }
+        System.getenv("THEME")?.let { a.getSharedPreferences("enhance", 0).edit().putString("theme", it).commit(); call(a, "applyTheme", it == "glass") }
         call(a, "showAddress", "https://en.wikipedia.org/wiki/Video_super-resolution")
         shot(a, "${lang}_01_page")
         call(a, "startEdit")
         shot(a, "${lang}_02_edit")
         call(a, "endEdit")
+        if (a.javaClass.declaredMethods.any { it.name == "setBarCollapsed" }) {
+            call(a, "setBarCollapsed", true); org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
+            shot(a, "${lang}_02b_collapsed")
+            call(a, "setBarCollapsed", false); org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
+        }
         for ((i, s) in listOf("showSettings", "showHistory", "showDownloads", "showSaved", "showContinue", "showLog").withIndex()) {
             call(a, s)
             val d = ShadowDialog.getLatestDialog()
