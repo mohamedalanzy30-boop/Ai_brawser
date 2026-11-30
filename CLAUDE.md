@@ -94,6 +94,17 @@ W8A8 fits only 360p. The HTP simulator (below) predicted 1.95 / 2.03 / 1.37 for 
 - QAT speed: the first 128x128 run is ~5 s/step on the 4-core sandbox (200 steps did not finish in 25 min); use QAT_CROP=64 locally, long runs in CI.
 - Camera data: Basil's video (HDR10 720p, sky + power pylon) tonemapped to SDR, 48 frames 640x360 = `cam.rgb` (calibration / QAT data / flat test crops).
 
+### On-device, models c9efdb6 (S25 Ultra, SR Bench, 2026-11-30 18:10 local)
+Synthetic max amp / min PSNR: a8w8_qat **0.51 / 41.3** (greys 0.18-0.36, colour 0.20, ramp 0.51) — first W8A8 that passes on the phone on synthetic inputs;
+a16w8_adaround 0.43-0.59 / 56.9; a16w8_mm 1.96; a8w8_mm 2.17; others as before.
+Camera crops (1 small sky photo, crops NOT flat: std 42 / 56): float itself 0.66 / 0.68 (content leaks into the metric); a8w8_qat 1.10 / 0.97, PSNR **32.0** / 34.2;
+every W8A8 is 32.8-35.0 dB there, A16W8 37.0, a16w8_adaround 44.8. => QAT fails PSNR >= 37 on real texture: next round weights L1 on real frames more.
+Timing (ms, median): a8w8 360p 22.7 (fits 30 fps), 480p 63.8, 540p 61.3, 660p 84.0 (too slow for 24 fps); a16w8 53 / 140 / 190 / 382 (660p compile 1912 s!); float 73 / 147 / 194 / 309.
+HTP sim on 64x64 crops of cam.rgb (flat std<1 / medium std 5 / textured std 73), PSNR vs float: a8w8_mm 37.2 / 36 / 30.7, a16w8_mm 49 / 43 / 33,
+CI a8w8_qat (BBB-trained) 42 / 38 / 28.3 (textured amp 3.2, worse), cam-trained qatc600 42 / 36 / 30.2 (textured amp 1.3-2.0).
+=> PSNR >= 37 on heavily textured crops is not reached even by the app's A16W8; QAT data must include real texture (training on BBB only hurt it).
+The fastrpc "open_shell ... Permission denied" lines in the placement log are benign (compile > 0 s, ms per frame, "all NPU").
+
 ### Errors / dead ends
 - **Termux cannot use the NPU**: `/dev/fastrpc-cdsp: Permission denied` (SELinux), QNN silently falls back to the CPU. Use the SR Bench app (`tools/srq/benchapp`, release `sr-bench-apk`).
 - **An app needs `<uses-native-library android:name="libcdsprpc.so" android:required="false"/>`** (targetSdk 31+), otherwise fastrpc is refused
