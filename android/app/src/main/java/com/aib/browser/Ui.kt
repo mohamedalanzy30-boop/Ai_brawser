@@ -110,7 +110,7 @@ object Ui {
         if (desc != null) { contentDescription = desc; if (Build.VERSION.SDK_INT >= 26) tooltipText = desc }
         else importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         if (onClick != null) {
-            setOnClickListener { onClick() }
+            setOnClickListener { ActionLog.run(desc ?: "زر") { onClick() } } // only problems are logged, not taps
             background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(RIPPLE), null, round(a, Color.WHITE, 24))
             liquidPress(this)
         }
@@ -147,18 +147,18 @@ object Ui {
             val r = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(a, 48); setPaddingRelative(dp(a, 16), dp(a, 6), dp(a, 12), dp(a, 6)) }
             card.addView(r, LinearLayout.LayoutParams(-1, -2)); return r
         }
-        private fun pressable(r: LinearLayout, onClick: () -> Unit) {
-            r.setOnClickListener { onClick() }
+        private fun pressable(r: LinearLayout, title: String, onClick: () -> Unit) {
+            r.setOnClickListener { ActionLog.run(title) { onClick() } }
             r.background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(RIPPLE), null, null)
         }
         /** The whole row toggles (not only the small switch), and TalkBack reads it as one switch with its title. */
         fun toggle(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
             val r = row()
             r.addView(text(a, title, 16f).apply { maxLines = 2; textAlignment = View.TEXT_ALIGNMENT_VIEW_START }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(a, 12) })
-            val sw = switch(a, on, onChange)
+            val sw = switch(a, on) { v -> ActionLog.run(title) { onChange(v) } }
             sw.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             r.addView(sw)
-            pressable(r) { sw.toggle() }
+            pressable(r, title) { sw.toggle() }
             r.accessibilityDelegate = object : View.AccessibilityDelegate() {
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
@@ -172,7 +172,7 @@ object Ui {
             r.addView(text(a, title, 16f, color).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START }, LinearLayout.LayoutParams(0, -2, 1f))
             if (value.isNotEmpty()) r.addView(text(a, value, 15f, SECONDARY).apply { setSingleLine(); setPaddingRelative(dp(a, 12), 0, dp(a, 4), 0) })
             r.addView(icon(a, R.drawable.ic_chevron, CHEVRON), LinearLayout.LayoutParams(dp(a, 16), dp(a, 16)))
-            pressable(r, onClick)
+            pressable(r, title, onClick)
             return r
         }
         /** Row that does something right away (copy, clear...): centred coloured title, no chevron, as in iOS. */
@@ -180,12 +180,13 @@ object Ui {
             val r = row()
             r.gravity = Gravity.CENTER
             r.addView(text(a, title, 16f, color).apply { gravity = Gravity.CENTER })
-            pressable(r, onClick)
+            pressable(r, title, onClick)
             return r
         }
+        private val header = header // names the choice in the problems log
         fun segmented(labels: Array<String>, selected: Int, onPick: (Int) -> Unit) {
             val r = row()
-            r.addView(segmentedControl(a, labels, selected, onPick), LinearLayout.LayoutParams(-1, dp(a, 36)))
+            r.addView(segmentedControl(a, labels, selected) { i -> ActionLog.run(listOfNotNull(header, labels[i]).joinToString(": ")) { onPick(i) } }, LinearLayout.LayoutParams(-1, dp(a, 36)))
         }
     }
 

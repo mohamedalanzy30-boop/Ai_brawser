@@ -322,7 +322,7 @@ class MainActivity : Activity() {
         return b.build()
     }
     private fun updatePipParams() { try { setPictureInPictureParams(pipParams()) } catch (e: Exception) { } }
-    private fun enterPip() { if (videoPlaying) try { enterPictureInPictureMode(pipParams()) } catch (e: Exception) { addLog("[AIB] PiP failed: $e") } }
+    private fun enterPip() { if (videoPlaying) try { enterPictureInPictureMode(pipParams()) } catch (e: Exception) { addLog("[AIB] PiP failed: $e"); ActionLog.problem(ActionLog.Kind.FAIL, "صورة داخل صورة", ActionLog.describe(e)) } }
     override fun onUserLeaveHint() { super.onUserLeaveHint(); if (android.os.Build.VERSION.SDK_INT < 31 && videoPlaying) enterPip() }
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, newConfig)
@@ -396,6 +396,7 @@ class MainActivity : Activity() {
     /* ======================= UI ======================= */
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
+        ActionLog.init(this) // first, so a crash while the screen is built is logged too
         super.onCreate(savedInstanceState)
         Ui.glass = prefs.getString("theme", "glass") == "glass"
         window.statusBarColor = Ui.BG
@@ -478,7 +479,7 @@ class MainActivity : Activity() {
             // direction follows what is typed: addresses run left-to-right, Arabic searches (and the empty field) right-to-left
             imeOptions = EditorInfo.IME_ACTION_GO; textDirection = View.TEXT_DIRECTION_FIRST_STRONG
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-            setOnEditorActionListener { _, _, _ -> go(text.toString()); endEdit(); true }
+            setOnEditorActionListener { _, _, _ -> ActionLog.run("فتح العنوان") { go(text.toString()); endEdit() }; true }
             setOnFocusChangeListener { _, f -> if (!f) endEdit() }
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun afterTextChanged(e: android.text.Editable?) { if (visibility == View.VISIBLE) clearBtn.visibility = if (e.isNullOrEmpty()) View.GONE else View.VISIBLE }
@@ -748,6 +749,8 @@ class MainActivity : Activity() {
         }
         override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
             if (req.isForMainFrame || req.url.host == ASSET_HOST) addLog("[LOAD ERROR] ${req.url} -> ${err.description}")
+            // a page that a button opened and that failed is that button's problem (pages failing on their own are not logged)
+            if (req.isForMainFrame) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, it, "الصفحة لم تفتح: ${err.description} (${err.errorCode})\n${req.url.host}") }
             // the site has no working https: open its plain http page (old sites, some movie mirrors)
             val host = req.url.host
             if (req.isForMainFrame && req.url.scheme == "https" && host != null && host in upgraded) {
@@ -758,9 +761,11 @@ class MainActivity : Activity() {
         }
         override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, resp: WebResourceResponse) {
             if (req.url.host == ASSET_HOST || req.isForMainFrame) addLog("[HTTP ${resp.statusCode}] ${req.url}")
+            if (req.isForMainFrame && resp.statusCode >= 400) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, it, "الموقع ردّ بخطأ ${resp.statusCode}\n${req.url.host}") }
         }
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             addLog("[CRASH] WebView renderer gone, didCrash=${detail.didCrash()}")
+            ActionLog.problem(ActionLog.Kind.CRASH, ActionLog.recentAction(5_000) ?: "محرك الصفحة", (if (detail.didCrash()) "محرك الصفحة انهار" else "أغلق Android محرك الصفحة لنقص الذاكرة") + ", أُعيد فتح الصفحة\n${view.url?.let { Uri.parse(it).host }}")
             // the page engine died (out of memory or a crash): reopen the same page in a fresh screen instead of staying blank
             // a page that kills the renderer again right after a restore is not reopened (no endless crash loop)
             val again = System.currentTimeMillis() - prefs.getLong("restoreAt", 0) < 15_000
@@ -803,8 +808,11 @@ class MainActivity : Activity() {
             if (!urlEdit.hasFocus()) showAddress(url)
             setBarCollapsed(false) // a new page starts with the bar in view
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) injectFallback()
+            ui.removeCallbacks(loadTimeout)
+            ActionLog.recentAction(3_000)?.let { loadBy = it; loadHost = host; ui.postDelayed(loadTimeout, 45_000) } // only loads a button started
         }
         override fun onPageFinished(view: WebView, url: String) {
+            ui.removeCallbacks(loadTimeout)
             refresher.isRefreshing = false
             Uri.parse(url).host?.let { upgraded.remove(it) } // https worked: no http fallback needed for this site
             if (!urlEdit.hasFocus()) showAddress(url)
@@ -870,9 +878,13 @@ class MainActivity : Activity() {
             mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "public, max-age=31536000"), c.inputStream)
     } catch (e: Exception) { null }
 
+    /** A page opened by a button that is still loading after 45 s: that button "did not respond". */
+    private var loadBy = ""; private var loadHost: String? = null
+    private val loadTimeout = Runnable { ActionLog.problem(ActionLog.Kind.SLOW, loadBy, "الصفحة لم تكتمل خلال 45 ثانية (${web.progress}%)\n$loadHost") }
+
     /* ======================= downloads & uploads ======================= */
     private fun download(url: String, ua: String, disposition: String?, mime: String?) {
-        if (!url.startsWith("http")) { Toast.makeText(this, "لا يمكن تحميل هذا الملف", Toast.LENGTH_SHORT).show(); return }
+        if (!url.startsWith("http")) { ActionLog.problem(ActionLog.Kind.NOOP, "تحميل", "رابط لا يمكن تحميله: ${url.substringBefore(':')}:"); Toast.makeText(this, "لا يمكن تحميل هذا الملف", Toast.LENGTH_SHORT).show(); return }
         try {
             val name = android.webkit.URLUtil.guessFileName(url, disposition, mime)
             val r = android.app.DownloadManager.Request(Uri.parse(url))
@@ -883,7 +895,7 @@ class MainActivity : Activity() {
                 .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name)
             (getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).enqueue(r)
             Toast.makeText(this, "بدأ التحميل: $name", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) { addLog("[AIB] download failed: $e"); Toast.makeText(this, "فشل التحميل", Toast.LENGTH_SHORT).show() }
+        } catch (e: Exception) { addLog("[AIB] download failed: $e"); ActionLog.problem(ActionLog.Kind.FAIL, "تحميل", ActionLog.describe(e)); Toast.makeText(this, "فشل التحميل", Toast.LENGTH_SHORT).show() }
     }
     @Deprecated("plain Activity API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -893,6 +905,7 @@ class MainActivity : Activity() {
             val pos = (data?.getLongExtra("pos", 0L) ?: 0L) / 1000.0
             if (failed) {
                 noNative.add(nativeHost)
+                ActionLog.problem(ActionLog.Kind.FALLBACK, "المشغّل الأصلي", "لم يستطع تشغيل الفيديو، أُكمل في مشغّل الموقع\n$nativeHost\n" + synchronized(PlayerActivity.log) { PlayerActivity.log.takeLast(3).joinToString("\n") })
                 Toast.makeText(this, "المشغّل الأصلي لم يستطع تشغيل هذا الفيديو، أكملته هنا", Toast.LENGTH_LONG).show()
             }
             // the page video continues from where the native player stopped (it plays again only if the native player failed)
@@ -991,6 +1004,7 @@ class MainActivity : Activity() {
                 toggle("إخفاء نوافذ الكوكيز", on("cookies")) { set("cookies", it); registerScript(); web.reload() }
                 toggle("لا تشغّل الفيديو تلقائياً (توفير البيانات)", on("noAutoplay")) { set("noAutoplay", it); web.settings.mediaPlaybackRequiresUserGesture = it }
                 link("السجل") { dlg.dismiss(); showHistory() }
+                link("سجل المشاكل", ActionLog.count().let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showProblems() }
                 link("سجل الأخطاء (للنسخ)") { dlg.dismiss(); showLog() }
             }
         }.show()
@@ -1016,7 +1030,7 @@ class MainActivity : Activity() {
                     val iZ = c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
                     while (c.moveToNext()) items.add(D(c.getLong(iId), c.getString(iT) ?: "", c.getInt(iS), c.getLong(iD), c.getLong(iZ)))
                 }
-            } catch (e: Exception) { addLog("[AIB] downloads query failed: $e") }
+            } catch (e: Exception) { addLog("[AIB] downloads query failed: $e"); ActionLog.problem(ActionLog.Kind.FAIL, "التحميلات", "تعذّرت قراءة قائمة التحميلات\n" + ActionLog.describe(e)) }
             items.sortByDescending { it.id }
             if (items.isEmpty()) { Ui.empty(this, col, "ما تحمّله من المواقع يظهر هنا."); return@sheet }
             val g = Ui.Group(this, col, null, "اضغط لفتح الملف، ومطولاً لإلغائه أو حذفه من القائمة.")
@@ -1030,10 +1044,10 @@ class MainActivity : Activity() {
                 }
                 g.link(d.name, state) {
                     if (d.status != android.app.DownloadManager.STATUS_SUCCESSFUL) return@link
-                    val uri = dm.getUriForDownloadedFile(d.id) ?: return@link
+                    val uri = dm.getUriForDownloadedFile(d.id) ?: run { ActionLog.problem(ActionLog.Kind.FAIL, d.name, "الملف المحمّل لم يعد موجوداً"); Toast.makeText(this, "الملف غير موجود", Toast.LENGTH_SHORT).show(); return@link }
                     try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, dm.getMimeTypeForDownloadedFile(d.id)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
-                    catch (e: Exception) { Toast.makeText(this, "لا يوجد تطبيق يفتح هذا الملف", Toast.LENGTH_SHORT).show() }
-                }.setOnLongClickListener { dm.remove(d.id); sheet?.refresh(); true }
+                    catch (e: Exception) { ActionLog.problem(ActionLog.Kind.FAIL, d.name, "لا يوجد تطبيق يفتح هذا الملف (${dm.getMimeTypeForDownloadedFile(d.id)})"); Toast.makeText(this, "لا يوجد تطبيق يفتح هذا الملف", Toast.LENGTH_SHORT).show() }
+                }.setOnLongClickListener { ActionLog.run("${d.name} (ضغط مطوّل)") { dm.remove(d.id); sheet?.refresh() }; true }
             }
             // live progress while the sheet is open: the rows are redrawn in place (no close/reopen flicker)
             ui.removeCallbacks(tick)
@@ -1046,10 +1060,14 @@ class MainActivity : Activity() {
     /* ======================= offline pages (web archives on the phone) ======================= */
     private val savedDir by lazy { java.io.File(filesDir, "saved").apply { mkdirs() } }
     private fun savePage() {
-        val url = web.url ?: return
-        if (!url.startsWith("http")) return
+        val url = web.url
+        if (url == null || !url.startsWith("http")) {
+            ActionLog.problem(ActionLog.Kind.NOOP, "حفظ هذه الصفحة", "لا توجد صفحة ويب مفتوحة للحفظ (${url?.substringBefore(':') ?: "فارغة"})")
+            Toast.makeText(this, "لا توجد صفحة لحفظها", Toast.LENGTH_SHORT).show(); return
+        }
         val name = (web.title ?: Uri.parse(url).host ?: "page").replace(Regex("[\\/:*?\"<>|\n]"), " ").trim().take(60) + "_" + System.currentTimeMillis() + ".mht"
         web.saveWebArchive(java.io.File(savedDir, name).absolutePath, false) { path ->
+            if (path == null) ActionLog.problem(ActionLog.Kind.FAIL, "حفظ هذه الصفحة", "WebView لم يحفظ الصفحة\n${Uri.parse(url).host}")
             Toast.makeText(this, if (path != null) "حُفظت الصفحة، تفتحها بدون إنترنت" else "تعذّر حفظ الصفحة", Toast.LENGTH_SHORT).show()
         }
     }
@@ -1064,7 +1082,7 @@ class MainActivity : Activity() {
                     dlg.dismiss()
                     web.settings.allowFileAccess = true // only for saved pages; switched off again on the next web page
                     web.loadUrl(Uri.fromFile(f).toString())
-                }.setOnLongClickListener { f.delete(); sheet?.refresh(); true } // long press = delete
+                }.setOnLongClickListener { ActionLog.run("حذف صفحة محفوظة") { if (!f.delete()) ActionLog.problem(ActionLog.Kind.FAIL, "حذف صفحة محفوظة", "تعذّر حذف الملف ${f.name}"); sheet?.refresh() }; true } // long press = delete
             }
         }
         sheet.show()
@@ -1126,7 +1144,7 @@ class MainActivity : Activity() {
                     android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setTitle("مسح السجل؟").setMessage("ستُحذف كل الصفحات المحفوظة في السجل من هذا الجوال.")
                         .setNegativeButton("إلغاء", null)
-                        .setPositiveButton("مسح") { _, _ -> while (history.length() > 0) history.remove(0); saveHistory(); fill("") }
+                        .setPositiveButton("مسح") { _, _ -> ActionLog.run("مسح السجل") { while (history.length() > 0) history.remove(0); saveHistory(); fill("") } }
                         .show()
                 }
             }
@@ -1151,6 +1169,85 @@ class MainActivity : Activity() {
             }
             col.addView(txt, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         }.show()
+    }
+
+    /* ======================= problems log (buttons and actions that failed; never ordinary taps) ======================= */
+    private val problemFilters = arrayOf("الكل", "أخطاء", "فشل", "لم يستجب")
+    private fun problemMatch(f: Int, k: ActionLog.Kind) = when (f) {
+        1 -> k == ActionLog.Kind.ERROR || k == ActionLog.Kind.CRASH
+        2 -> k == ActionLog.Kind.FAIL || k == ActionLog.Kind.FALLBACK
+        3 -> k == ActionLog.Kind.NOOP || k == ActionLog.Kind.SLOW
+        else -> true
+    }
+    private fun problemsHeader() = "AI Browser ${try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }} | " +
+        "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})\n\n"
+    private fun showProblems() {
+        var filter = 0; var query = ""
+        var sheet: Ui.Sheet? = null
+        val fmt = java.text.SimpleDateFormat("d/M  HH:mm:ss", java.util.Locale.US)
+        val refresh: () -> Unit = { if (sheet?.dialog?.isShowing == true) sheet?.refresh() } // a problem logged while the sheet is open shows at once
+        sheet = Ui.sheet(this, "سجل المشاكل", full = true) { col, _ ->
+            val all = ActionLog.list()
+            val items = all.filter { problemMatch(filter, it.kind) && (query.isEmpty() || it.action.contains(query, true) || it.detail.contains(query, true)) }
+            Ui.Group(this, col, null, "يُسجَّل هنا فقط ما فشل أو لم يستجب أو أغلق التطبيق، لا كل ضغطة. محفوظ على جوالك فقط ولا يُرسل لأي جهة (آخر ${ActionLog.MAX} مشكلة).")
+                .segmented(problemFilters.mapIndexed { i, l -> val n = all.count { problemMatch(i, it.kind) }; if (n > 0) "$l $n" else l }.toTypedArray(), filter) { i -> filter = i; ui.post(refresh) }
+            if (all.isEmpty()) { Ui.empty(this, col, "لا توجد مشاكل مسجّلة.\nإذا ضغطت زراً ولم يعمل، يظهر هنا سببه."); return@sheet }
+            val search = EditText(this).apply {
+                hint = "بحث باسم الزر أو الخطأ"; setHintTextColor(Ui.SECONDARY); setTextColor(Ui.LABEL); textSize = 16f; setSingleLine()
+                textDirection = View.TEXT_DIRECTION_FIRST_STRONG; imeOptions = EditorInfo.IME_ACTION_SEARCH; setText(query)
+                background = Ui.round(this@MainActivity, Ui.CARD, 12); setPaddingRelative(dp(16), 0, dp(16), 0)
+                setOnEditorActionListener { v, _, _ -> query = v.text.toString().trim(); ui.post(refresh); true }
+            }
+            col.addView(search, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(16) })
+            Ui.Group(this, col, null).apply {
+                action("نسخ ${if (filter == 0 && query.isEmpty()) "الكل" else "المعروض"}") {
+                    (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("AI Browser problems", ActionLog.text(items, problemsHeader())))
+                    Toast.makeText(this@MainActivity, "تم النسخ", Toast.LENGTH_SHORT).show()
+                }
+                action("مشاركة") {
+                    // the person picks where it goes; the app itself never sends it
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "AI Browser: سجل المشاكل")
+                        .putExtra(Intent.EXTRA_TEXT, ActionLog.text(items, problemsHeader())), "مشاركة سجل المشاكل"))
+                }
+                action("مسح السجل", Ui.RED) {
+                    android.app.AlertDialog.Builder(this@MainActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("مسح سجل المشاكل؟").setMessage("ستُحذف كل المشاكل المسجّلة من هذا الجوال.")
+                        .setNegativeButton("إلغاء", null)
+                        .setPositiveButton("مسح") { _, _ -> ActionLog.run("مسح سجل المشاكل") { ActionLog.clear() } }
+                        .show()
+                }
+            }
+            if (items.isEmpty()) { Ui.empty(this, col, "لا نتائج لهذا الاختيار."); return@sheet }
+            for (e in items.asReversed()) {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(16), dp(10), dp(16), dp(12))
+                    isClickable = true
+                    background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), Ui.round(this@MainActivity, Ui.CARD, 12), null)
+                    setOnClickListener { // tap = copy this one problem
+                        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("AI Browser problem", ActionLog.text(listOf(e), problemsHeader())))
+                        Toast.makeText(this@MainActivity, "نُسخت المشكلة", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                top.addView(Ui.text(this, e.kind.ar, 12f, Color.BLACK, bold = true).apply {
+                    background = Ui.round(this@MainActivity, e.kind.color, 6); setPadding(dp(8), dp(2), dp(8), dp(2))
+                })
+                top.addView(Ui.text(this, e.action, 16f, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPaddingRelative(dp(10), 0, dp(8), 0) },
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                top.addView(Ui.text(this, (if (e.count > 1) "×${e.count}  " else "") + fmt.format(java.util.Date(e.last)), 12f, Ui.SECONDARY).apply { textDirection = View.TEXT_DIRECTION_LTR })
+                card.addView(top)
+                // the reason in Arabic stays right-to-left; technical lines (exception, stack) read left-to-right
+                card.addView(Ui.text(this, e.detail, 13f, 0xFFD0D0D0.toInt()).apply {
+                    textDirection = View.TEXT_DIRECTION_FIRST_STRONG; textAlignment = View.TEXT_ALIGNMENT_TEXT_START; setPadding(0, dp(6), 0, 0)
+                    if (e.detail.contains("\n  at ")) typeface = android.graphics.Typeface.MONOSPACE
+                })
+                card.contentDescription = "${e.kind.ar}: ${e.action}. ${e.detail.substringBefore('\n')}. ${if (e.count > 1) "تكرر ${e.count} مرات" else ""}"
+                col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            }
+        }
+        ActionLog.listen(refresh)
+        sheet.dialog.setOnDismissListener { ActionLog.unlisten(refresh) }
+        sheet.show()
     }
 
     /* ======================= back navigation ======================= */
@@ -1194,7 +1291,7 @@ class MainActivity : Activity() {
             val e = prefs.edit().putString("sessUrl", web.url)
             if (sessPage != null && sessPage == web.url && sessPos > 0) e.putString("sessSeek", "${sessPos}|$sessPage") else e.remove("sessSeek")
             e.apply()
-        } catch (x: Exception) { addLog("[AIB] session save failed: $x") }
+        } catch (x: Exception) { addLog("[AIB] session save failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "حفظ الجلسة", ActionLog.describe(x)) }
     }
     private fun restoreSession(): Boolean {
         val seek = prefs.getString("sessSeek", null)?.split("|", limit = 2)
@@ -1208,7 +1305,7 @@ class MainActivity : Activity() {
                     if (web.restoreState(b) != null && web.copyBackForwardList().size > 0) { addLog("[AIB] session restored: ${web.url}"); return true }
                 } finally { p.recycle() }
             }
-        } catch (x: Exception) { addLog("[AIB] session restore failed: $x") }
+        } catch (x: Exception) { addLog("[AIB] session restore failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "استعادة الجلسة", ActionLog.describe(x)) }
         val u = prefs.getString("sessUrl", null) ?: return false
         go(u); return true
     }

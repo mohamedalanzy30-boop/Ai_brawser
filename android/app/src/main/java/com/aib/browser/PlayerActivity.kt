@@ -58,7 +58,21 @@ class PlayerActivity : Activity() {
         val SOC: String by lazy { (if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else android.os.Build.HARDWARE).replace(Regex("[^A-Za-z0-9]"), "").ifEmpty { "soc" } }
         const val MAX_IN_W = 1174; const val MAX_IN_H = 660
         val log = ArrayDeque<String>()
-        fun addLog(s: String) = synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }
+        fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; problemOf(s) }
+        private val srSlowTest = Regex("SR (\\d+x\\d+) test run on (\\S+): (\\d+)ms")
+        /** The player's own diagnostics that are real problems also go to the problems log (AI fallbacks, playback errors). */
+        private fun problemOf(s: String) {
+            val k = ActionLog.Kind.FALLBACK; val sr = "رفع الدقة بالمعالج العصبي"
+            when {
+                s.contains("SR init error") -> ActionLog.problem(k, sr, "تعذّر تشغيل المعالج العصبي، يعمل التحسين على كرت الشاشة\n$s")
+                s.contains("too slow") -> ActionLog.problem(k, sr, "المعالج العصبي أبطأ من الفيلم، انتقل لحجم أصغر أو كرت الشاشة\n$s")
+                s.startsWith("[player] SR ") && s.contains(" failed: ") -> ActionLog.problem(k, sr, "النموذج رُفض على هذا المسار، جُرّب البديل\n$s")
+                s.contains("render error") -> ActionLog.problem(ActionLog.Kind.ERROR, "عرض الفيديو", s)
+                s.startsWith("[player] error ") -> ActionLog.problem(ActionLog.Kind.FAIL, "تشغيل الفيديو", s)
+                s.contains("sound mode failed") -> ActionLog.problem(ActionLog.Kind.FAIL, "وضع الصوت", s)
+                else -> srSlowTest.find(s)?.let { m -> if (m.groupValues[3].toLong() > 55) ActionLog.problem(k, sr, "حجم ${m.groupValues[1]} أبطأ من 55ms للإطار على ${m.groupValues[2]}، لم يُستخدم\n$s") }
+            }
+        }
     }
 
     private lateinit var player: ExoPlayer
@@ -96,11 +110,12 @@ class PlayerActivity : Activity() {
     private fun pill(c: Int, r: Int = 22) = GradientDrawable().apply { setColor(c); cornerRadius = dp(r).toFloat() }
     private fun btn(t: String, f: () -> Unit) = TextView(this).apply {
         text = t; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; background = pill(0xAA141414.toInt())
-        setPadding(dp(12), 0, dp(12), 0); setOnClickListener { f(); showControls() }
+        setPadding(dp(12), 0, dp(12), 0); setOnClickListener { ActionLog.run("المشغّل: $text") { f() }; showControls() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ActionLog.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
