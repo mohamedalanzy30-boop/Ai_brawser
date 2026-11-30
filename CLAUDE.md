@@ -78,6 +78,16 @@ NPU time per frame, output 2560x1440 (median of 20; includes input Q / output DQ
 => Step 0 confirmed (1.96 > 1.0). 16-bit activations on the whole network never fit a 24 fps budget (step 3 full w8a16 is out on speed);
 W8A8 fits only 360p. The HTP simulator (below) predicted 1.95 / 2.03 / 1.37 for the first three: close enough to iterate on the desktop.
 
+### HTP simulator diagnosis and step 2/3 attempts (2026-11-30, predictions until measured on the phone)
+- Where the pattern comes from on the HTP: A16W16 0.24, A16W8 1.95, W8A8 2.03 => 8-bit **weight** rounding, mostly layers 17-33
+  (16-bit weights on 17-33 -> 1.01, on 0-16 -> 1.66, on the first 4 -> 1.84). W8A16 (int16 weights, uint8 act) is refused by the HTP (layout error).
+- Bias correction measured on the HTP output: W8A8 2.70 (worse), A16W8 1.44.
+- AdaRound (`adaround.py`, CI 300 iters, build 5011558): **A16W8 0.57 / PSNR 56.8** (passes accuracy, but A16W8 is too slow above 360p), W8A8 2.36 (8-bit activations undo it).
+  AdaRound with W8A8 activation fake-quant in the loop (30 iters): 3.13, worse.
+- Mixed precision: AdaRound(300) + uint16 activations on the last 17 layers, rest W8A8: **1.02** / PSNR 44.3; last 8 layers: 1.99. Phone timing not measured yet.
+- QAT (`qat.py`, step 4): the first 128x128 run is ~5 s/step on the 4-core sandbox (200 steps did not finish in 25 min); use QAT_CROP=64 locally, long runs in CI.
+- Camera data: Basil's video (HDR10 720p, sky + power pylon) tonemapped to SDR, 48 frames 640x360 = `cam.rgb` (calibration / QAT data / flat test crops).
+
 ### Errors / dead ends
 - **Termux cannot use the NPU**: `/dev/fastrpc-cdsp: Permission denied` (SELinux), QNN silently falls back to the CPU. Use the SR Bench app (`tools/srq/benchapp`, release `sr-bench-apk`).
 - **An app needs `<uses-native-library android:name="libcdsprpc.so" android:required="false"/>`** (targetSdk 31+), otherwise fastrpc is refused
