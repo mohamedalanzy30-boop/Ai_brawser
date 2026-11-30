@@ -9,6 +9,8 @@
         android:largeHeap="true"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- targetSdk 31+: without this the NPU driver (fastrpc) is refused and ONNX Runtime silently runs the SR model on the CPU -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

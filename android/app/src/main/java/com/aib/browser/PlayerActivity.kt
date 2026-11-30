@@ -530,8 +530,10 @@ class PlayerActivity : Activity() {
         private fun load(b: Bucket) {
             val e = env ?: return
             fun model(n: String) = try { ctx.assets.open("model/$n").use { it.readBytes() } } catch (x: Exception) { null }
-            // 16-bit activations / 8-bit weights on the NPU first, then the float model on the NPU (fp16). No CPU: seconds per frame.
-            val tries = listOf("npu-a16w8" to "realesr-x4v3-${b.w}x${b.h}-a16w8.onnx", "npu" to "realesr-x4v3-${b.w}x${b.h}.onnx")
+            // 8-bit QAT model first (no 4x4 squares, fastest: 25 ms at 360p on the S25 Ultra), then 16-bit activations / 8-bit weights,
+            // then the float model on the NPU (fp16). No CPU: seconds per frame.
+            val tries = listOf("npu-w8a8" to "realesr-x4v3-${b.w}x${b.h}-w8a8qat.onnx", "npu-a16w8" to "realesr-x4v3-${b.w}x${b.h}-a16w8.onnx",
+                "npu" to "realesr-x4v3-${b.w}x${b.h}.onnx")
             for ((t, file) in tries) {
                 val bytes = model(file) ?: continue
                 val tag = "sr_ctx_${t}_${b.w}x${b.h}_"
@@ -663,7 +665,7 @@ class PlayerActivity : Activity() {
         }
 
         private fun statusText(vw: Int, vh: Int, b: Bucket?): String {
-            val be = when (b?.backend) { "npu-a16w8" -> "NPU"; "npu" -> "NPU fp16"; else -> "" }
+            val be = when (b?.backend) { "npu-w8a8" -> "NPU 8bit"; "npu-a16w8" -> "NPU"; "npu" -> "NPU fp16"; else -> "" }
             return when {
                 !aiWanted -> "${vw}×${vh}  AI مطفأ"
                 b == null && buckets.any { it.state == "slow" } && vh <= 660 -> "${vw}×${vh}  العصبي أبطأ من الفيديو على هذا الحجم → تحسين GPU"

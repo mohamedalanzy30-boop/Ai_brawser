@@ -51,6 +51,14 @@ jobs:
             for S in $SIZES; do
               python3 "$GITHUB_WORKSPACE/tools/quantize_qnn.py" model/realesr-x4v3-$S.onnx "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S-a16w8.onnx 640x360 || exit 1; done &&
             rm -f model/*.pre.onnx ) || { echo "::warning::quantized models skipped"; rm -f model/*-a16w8.onnx model/*.pre.onnx; }
+          # W8A8 QAT copies (no 4x4 squares, measured on the S25 Ultra NPU: amplitude 0.42, PSNR 42.3 dB, 25 ms at 360p):
+          # quantize each size to W8A8, then put in the integers + encodings trained and measured with the 64x64 model (tools/srq)
+          ( pip install --quiet --only-binary=:all: onnxruntime==1.29.0 numpy && [ -s "$RUNNER_TEMP/calib.rgb" ] &&
+            for S in $SIZES; do
+              python3 "$GITHUB_WORKSPACE/tools/srq/quantize.py" --act 8 --frames "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S.onnx:"$RUNNER_TEMP/w8-$S.onnx" &&
+              python3 "$GITHUB_WORKSPACE/tools/srq/transplant.py" "$GITHUB_WORKSPACE/tools/srq/models/x4v3-w8a8-qat-64.onnx" "$RUNNER_TEMP/w8-$S.onnx" model/realesr-x4v3-$S-w8a8qat.onnx || exit 1; done
+          ) || { echo "::warning::W8A8 QAT models skipped"; rm -f model/*-w8a8qat.onnx; }
+          ls -la model/
           # ad/tracker host list (StevenBlack/hosts, MIT), bundled so blocking needs no network at runtime
           # + HaGeZi Pro (GPL-3.0): covers the pop-under / redirect ad networks used by movie sites
           { curl -fsSL https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts \
