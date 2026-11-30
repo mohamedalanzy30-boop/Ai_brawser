@@ -9,6 +9,7 @@
 #   a8w8_pct      W8A8, Percentile 99.999 (64x64 crops, histogram methods need it for memory)
 #   a8w8_ent      W8A8, Entropy (KL)
 #   a8w8_ent_bc   + bias correction
+#   a8w8_qat      W8A8 MinMax encodings, weights fine-tuned by QAT (QAT_STEPS set)
 set -euo pipefail
 SRC=$1; CAL=$2; OUT=$3
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
@@ -34,6 +35,10 @@ if [ -n "${ADAROUND_ITERS:-}" ]; then
   $Q --act 8  --calib-model "$W/ar360.onnx" "$W/ar64.onnx:$A/a8w8_adaround.onnx"
   $Q --act 16 --calib-model "$W/ar360.onnx" "$W/ar64.onnx:$A/a16w8_adaround.onnx"
 fi
+# QAT (step 4): self-distillation with the device's fake-quant, exported with the SAME encodings as a8w8_mm (tools/srq/qat.py)
+if [ -n "${QAT_STEPS:-}" ]; then
+  QAT_STEPS=$QAT_STEPS QAT_CROP=${QAT_CROP:-64} QAT_LR=${QAT_LR:-1e-4} python3 -u "$HERE/qat.py" "$W/f64.onnx" "$A/a8w8_mm.onnx" "$CAL" "$A/a8w8_qat.onnx" | grep -E "step|wrote"
+fi
 # timing models: exactly the app's video models (input size -> 2560x1440); NPU time depends only on the precision
 T=$OUT/models/time
 for S in 640x360 854x480 960x540 1174x660; do w=${S%x*}; h=${S#*x}
@@ -46,7 +51,7 @@ import json, sys, os, time
 out = sys.argv[1]
 desc = {'a16w8_mm': 'A16W8 MinMax (app today)', 'a8w8_mm': 'W8A8 MinMax', 'a16w8_mm_bc': 'A16W8 MinMax + bias corr.',
         'a8w8_mm_bc': 'W8A8 MinMax + bias corr.', 'a8w8_pct': 'W8A8 Percentile 99.999', 'a8w8_ent': 'W8A8 Entropy',
-        'a8w8_ent_bc': 'W8A8 Entropy + bias corr.', 'a8w8_adaround': 'W8A8 AdaRound', 'a16w8_adaround': 'A16W8 AdaRound'}
+        'a8w8_ent_bc': 'W8A8 Entropy + bias corr.', 'a8w8_adaround': 'W8A8 AdaRound', 'a16w8_adaround': 'A16W8 AdaRound', 'a8w8_qat': 'W8A8 QAT (same encodings as W8A8 MinMax)'}
 desc = {k: v for k, v in desc.items() if os.path.exists(os.path.join(out, 'models', 'acc', k + '.onnx'))}
 cands = [{'id': k, 'desc': v} for k, v in desc.items()] + [{'id': 'float', 'desc': 'float on NPU fp16 (app fallback)', 'backend': 'htp16'}]
 tim = []
@@ -60,6 +65,7 @@ PY
 # desktop prediction for the same models (ORT CPU on the QDQ graphs); the phone numbers are the ones that count
 python3 "$HERE/sim_eval.py" "$A/float.onnx" $(ls "$A"/*.onnx | grep -v float.onnx) | tee "$OUT/sim.txt" | grep -E "MAX|model"
 # HTP simulator (onnxruntime-qnn, separate venv): within ~0.1 of the phone
-if [ -n "${HTP_PY:-}" ]; then "$HTP_PY" "$HERE/htp_eval.py" "$A/float.onnx" $(ls "$A"/*.onnx | grep -v float.onnx) 2>&1 | grep -E "max|rror" | tee "$OUT/htp_sim.txt"; fi
+if [ -n "${HTP_PY:-}" ]; then for AR in 79 68; do echo "HTP v$AR"
+  HTP_ARCH=$AR "$HTP_PY" "$HERE/htp_eval.py" "$A/float.onnx" $(ls "$A"/*.onnx | grep -v float.onnx) 2>&1 | grep -E "max|rror"; done | tee "$OUT/htp_sim.txt"; fi
 cp "$HERE/metrics.py" "$HERE/testset.py" "$HERE/phone/bench.py" "$HERE/phone/srrun.c" "$OUT/"
 rm -rf "$W"; ls -la "$OUT" "$OUT/models/acc" "$OUT/models/time"

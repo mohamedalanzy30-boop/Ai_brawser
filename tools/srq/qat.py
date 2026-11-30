@@ -22,6 +22,10 @@ f64, qdq64, frames_arg, out64 = sys.argv[1:5]
 extra = sys.argv[5:]
 STEPS = int(os.environ.get('QAT_STEPS', '2000')); LR = float(os.environ.get('QAT_LR', '5e-5'))
 PHASE_W = float(os.environ.get('QAT_PHASE', '1.0')); FLAT = float(os.environ.get('QAT_FLAT', '0.5'))
+# The HTP fuses Conv+PReLU: the conv output before a PReLU is not requantized (checked 2026-11-30: with this the torch
+# fake-quant reproduces the HTP simulator's amplitudes 1.75-1.94 vs 1.71-1.93; without it, ORT CPU's 2.1-3.0).
+# HTP v68 (SD 888) does NOT fuse (matches ORT CPU). QAT_FUSE: 1 = v79 only, 0 = v68 only, both (default) = mean loss of the two.
+FUSE_MODES = {'1': [True], '0': [False], 'both': [True, False]}[os.environ.get('QAT_FUSE', 'both')]
 CROP = int(os.environ.get('QAT_CROP', '128')); BATCH = int(os.environ.get('QAT_BATCH', '8'))
 
 fm = onnx.load(f64)
@@ -60,7 +64,7 @@ for c in convs:
 W0 = [w.detach().clone() for w in W]; B0 = [b.detach().clone() for b in B]
 
 
-def net(x, quant):
+def net(x, quant, fuse=True):
     up = F.interpolate(x, scale_factor=4, mode='nearest')
     h = fq(x, in_name) if quant else x
     for w, b, sl, ws, nm in zip(W if quant else W0, B if quant else B0, SL, WS, NM):
@@ -68,7 +72,7 @@ def net(x, quant):
             q = torch.clamp(w / ws, -127, 127)
             w = (q + (torch.round(q) - q).detach()) * ws
         h = F.conv2d(h, w, b, padding=1)
-        if quant: h = fq(h, nm[0])
+        if quant and not (fuse and sl is not None): h = fq(h, nm[0])
         if sl is not None:
             h = torch.where(h >= 0, h, h * sl)
             if quant: h = fq(h, nm[1])
@@ -96,7 +100,7 @@ def batch(n=BATCH, S=CROP):
         out.append(c)
     for _ in range(nf):
         base = torch.rand(3, 1, 1, generator=g) * 0.9 + 0.05
-        gy, gx = (torch.rand(2, generator=g) - 0.5) * 0.2
+        gy, gx = (torch.rand(2, generator=g) - 0.5) * (0.2 if torch.rand(1, generator=g).item() < 0.5 else 1.2)  # gentle or steep ramp
         ramp = gy * torch.linspace(-0.5, 0.5, S).view(1, S, 1) + gx * torch.linspace(-0.5, 0.5, S).view(1, 1, S)
         c = base + ramp + torch.randn(3, S, S, generator=g) * 2 / 255
         out.append(torch.round(c.clamp(0, 1) * 255) / 255)
@@ -120,9 +124,11 @@ for it in range(STEPS + 1):
     x, nf = batch()
     with torch.no_grad():
         t = net(x, False)
-    s = net(x, True)
-    l1 = (s - t).abs().mean() * 255
-    ps = phase_spread((s - t)[len(x) - nf:]) if nf else torch.zeros(())
+    l1 = ps = 0
+    for fu in FUSE_MODES:
+        s = net(x, True, fu)
+        l1 = l1 + (s - t).abs().mean() * 255 / len(FUSE_MODES)
+        ps = ps + (phase_spread((s - t)[len(x) - nf:]) if nf else torch.zeros(())) / len(FUSE_MODES)
     loss = l1 + PHASE_W * ps
     opt.zero_grad(); loss.backward(); opt.step()
     if it % 100 == 0:

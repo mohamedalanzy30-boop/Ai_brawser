@@ -8,7 +8,7 @@ ort.register_execution_provider_library(q.EP_NAME, q.get_library_path())
 _dev = [d for d in ort.get_ep_devices() if d.ep_name == q.EP_NAME][:1]
 
 
-def session(model, htp=True, arch='79'):
+def session(model, htp=True, arch=__import__('os').environ.get('HTP_ARCH', '79')):
     so = ort.SessionOptions(); so.log_severity_level = 3
     if htp:
         so.add_provider_for_devices(_dev, {'backend_path': q.get_qnn_htp_path(), 'htp_arch': arch})
