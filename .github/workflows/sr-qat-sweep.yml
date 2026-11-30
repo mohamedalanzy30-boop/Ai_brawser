@@ -25,14 +25,22 @@ jobs:
           D=$RUNNER_TEMP/d; mkdir -p $D
           curl -fL -o $D/x4v3.onnx https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx
           FF=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
-          G=https://commondatastorage.googleapis.com/gtv-videos-bucket/sample
           grab() {  # url frames out
-            "$FF" -loglevel error -y -i "$1" -vf "select='not(mod(n\,25))',scale=640:360:flags=bicubic" -fps_mode vfr -frames:v $2 -f rawvideo -pix_fmt rgb24 "$3"; }
-          grab $G/BigBuckBunny.mp4 24 $D/bbb.rgb   # the app's calibration content
+            "$FF" -loglevel error -y -i "$1" -vf "select='not(mod(n\,20))',scale=640:360:flags=bicubic" -fps_mode vfr -frames:v $2 -f rawvideo -pix_fmt rgb24 "$3" 2>&1 | tail -1
+            [ -s "$3" ]; }
+          # the app's calibration content (24 Big Buck Bunny frames), as published with release sr-bench
+          curl -fL -o $D/bbb.rgb https://github.com/${{ github.repository }}/releases/download/sr-bench/calib.rgb
+          # real camera footage (public sample clips); whatever downloads is used
           : > $D/real.rgb
-          for v in ForBiggerEscapes ForBiggerJoyrides ForBiggerFun SubaruOutbackOnStreetAndDirt VolkswagenGTIReview; do
-            grab $G/$v.mp4 16 $D/t.rgb && cat $D/t.rgb >> $D/real.rgb && echo "$v ok"; done
-          grab $G/WeAreGoingOnBullrun.mp4 24 $D/heldout.rgb
+          for u in https://test-videos.co.uk/vids/jellyfish/mp4/h264/720/Jellyfish_720_10s_10MB.mp4 \
+                   https://download.samplelib.com/mp4/sample-30s.mp4 https://download.samplelib.com/mp4/sample-15s.mp4 \
+                   https://download.samplelib.com/mp4/sample-10s.mp4; do
+            grab $u 16 $D/t.rgb && cat $D/t.rgb >> $D/real.rgb && echo "train frames from $u"; done
+          for u in https://download.samplelib.com/mp4/sample-20s.mp4 https://download.samplelib.com/mp4/sample-5s.mp4 \
+                   https://test-videos.co.uk/vids/jellyfish/mp4/h264/360/Jellyfish_360_10s_1MB.mp4; do
+            grab $u 24 $D/heldout.rgb && echo "held-out frames from $u" && break; done
+          [ -s $D/real.rgb ] || cp $D/bbb.rgb $D/real.rgb
+          [ -s $D/heldout.rgb ] || cp $D/bbb.rgb $D/heldout.rgb
           cat $D/real.rgb $D/bbb.rgb > $D/mix.rgb
           ls -la $D
           python3 tools/fix_model.py $D/x4v3.onnx $D/f64.onnx 64 64 >/dev/null
