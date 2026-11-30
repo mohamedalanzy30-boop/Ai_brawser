@@ -11,7 +11,9 @@ Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapd
 - Models: fixed sizes 640x360, 854x480, 960x540, 1174x660 (`tools/fix_model.py`); the NPU returns 2560x1440 directly (AvgPool + Resize appended). Whole frame, no tiles.
 - Quantization (CI, `tools/quantize_qnn.py`): **A16W8** (uint16 activations, int8 per-channel weights), QDQ, ORT `quantize_static`, MinMax,
   24 Big Buck Bunny frames at 640x360, ranges measured on a 640x360 proxy of each model. Resize scales kept exact (quantized scales gave a colour cast).
-  The app does NOT ship a W8A8 model. If the A16W8 model fails it uses the float model on the HTP in fp16.
+  **Since 2026-11-30 (release `latest` 20:50 UTC, run 46508190606, branch claude/project-thread-vr6re8):** the app also ships `*-w8a8qat.onnx` per size
+  (CI: `tools/srq/quantize.py --act 8`, then `tools/srq/transplant.py` copies the integers + encodings of `tools/srq/models/x4v3-w8a8-qat-64.onnx`),
+  tried first (backend "npu-w8a8", status "NPU 8bit"), then A16W8, then fp16. The manifest now declares `libcdsprpc.so`. Not yet on main (PR #8).
 - Speed gate: blank-frame test > 55 ms => model not used. While playing: budget = 1000/fps of the video, +15 %, AI off after 1 s over.
 - Frame-time budget for this work (Basil, 2026-11-29): **per video, 1000/fps** as in the code; report every method against 24 fps (41.7 ms) and 30 fps (33.3 ms).
 - Image path (x4plus) is separate: do not touch it.
