@@ -90,6 +90,7 @@ W8A8 fits only 360p. The HTP simulator (below) predicted 1.95 / 2.03 / 1.37 for 
   without the fusion model (= ORT CPU) QAT fixed the CPU prediction (2.42 -> 0.59) but not the HTP (1.56).
   600 steps, 64x64 crops of Basil's camera video + flat synthetic crops (gentle and steep ramps), lr 1e-4, phase weight 3, same encodings as W8A8 MinMax:
   **HTP sim v79 0.58 / PSNR 40.6, v68 0.89 / PSNR 39.3** (W8A8 MinMax: 2.03 / 2.89). Speed = W8A8 (same graph). To be confirmed on the phone.
+- CI build c9efdb6 (QAT 600 steps on the 24 BBB frames, release `sr-bench`, candidate `a8w8_qat`): **HTP sim v79 0.50 / PSNR 41.4, v68 0.66 / 39.5.** Waiting for the phone run.
 - QAT speed: the first 128x128 run is ~5 s/step on the 4-core sandbox (200 steps did not finish in 25 min); use QAT_CROP=64 locally, long runs in CI.
 - Camera data: Basil's video (HDR10 720p, sky + power pylon) tonemapped to SDR, 48 frames 640x360 = `cam.rgb` (calibration / QAT data / flat test crops).
 
