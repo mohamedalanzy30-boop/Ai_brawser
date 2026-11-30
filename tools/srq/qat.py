@@ -7,7 +7,7 @@ Export = the QDQ model with only its integer weights / biases replaced: activati
 the numerics the student was trained with.
 
   python qat.py float64.onnx qdq64.onnx calib.rgb[:WxH] out_qdq64.onnx [qdq_video.onnx:out.onnx ...]
-env: QAT_STEPS (2000), QAT_LR (5e-5), QAT_PHASE (1.0), QAT_FLAT (0.5 = share of flat synthetic crops per batch),
+env: QAT_STEPS (2000), QAT_LR (5e-5), QAT_PHASE (3.0), QAT_FLAT (0.5 = share of flat synthetic crops per batch),
      QAT_CROP (128), QAT_BATCH (8)
 """
 import os, sys
@@ -21,7 +21,7 @@ torch.manual_seed(0); torch.set_num_threads(4)
 f64, qdq64, frames_arg, out64 = sys.argv[1:5]
 extra = sys.argv[5:]
 STEPS = int(os.environ.get('QAT_STEPS', '2000')); LR = float(os.environ.get('QAT_LR', '5e-5'))
-PHASE_W = float(os.environ.get('QAT_PHASE', '1.0')); FLAT = float(os.environ.get('QAT_FLAT', '0.5'))
+PHASE_W = float(os.environ.get('QAT_PHASE', '3.0')); FLAT = float(os.environ.get('QAT_FLAT', '0.5'))
 # The HTP fuses Conv+PReLU: the conv output before a PReLU is not requantized (checked 2026-11-30: with this the torch
 # fake-quant reproduces the HTP simulator's amplitudes 1.75-1.94 vs 1.71-1.93; without it, ORT CPU's 2.1-3.0).
 # HTP v68 (SD 888) does NOT fuse (matches ORT CPU). QAT_FUSE: 1 = v79 only, 0 = v68 only, both (default) = mean loss of the two.
@@ -100,7 +100,7 @@ def batch(n=BATCH, S=CROP):
         out.append(c)
     for _ in range(nf):
         base = torch.rand(3, 1, 1, generator=g) * 0.9 + 0.05
-        gy, gx = (torch.rand(2, generator=g) - 0.5) * (0.2 if torch.rand(1, generator=g).item() < 0.5 else 1.2)  # gentle or steep ramp
+        gy, gx = (torch.rand(2, generator=g) - 0.5) * (0.2 if torch.rand(1, generator=g).item() < 0.4 else float(os.environ.get("QAT_RAMP", "1.6")))  # gentle or steep ramp
         ramp = gy * torch.linspace(-0.5, 0.5, S).view(1, S, 1) + gx * torch.linspace(-0.5, 0.5, S).view(1, 1, S)
         c = base + ramp + torch.randn(3, S, S, generator=g) * 2 / 255
         out.append(torch.round(c.clamp(0, 1) * 255) / 255)

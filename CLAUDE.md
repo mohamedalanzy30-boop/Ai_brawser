@@ -85,7 +85,12 @@ W8A8 fits only 360p. The HTP simulator (below) predicted 1.95 / 2.03 / 1.37 for 
 - AdaRound (`adaround.py`, CI 300 iters, build 5011558): **A16W8 0.57 / PSNR 56.8** (passes accuracy, but A16W8 is too slow above 360p), W8A8 2.36 (8-bit activations undo it).
   AdaRound with W8A8 activation fake-quant in the loop (30 iters): 3.13, worse.
 - Mixed precision: AdaRound(300) + uint16 activations on the last 17 layers, rest W8A8: **1.02** / PSNR 44.3; last 8 layers: 1.99. Phone timing not measured yet.
-- QAT (`qat.py`, step 4): the first 128x128 run is ~5 s/step on the 4-core sandbox (200 steps did not finish in 25 min); use QAT_CROP=64 locally, long runs in CI.
+- **QAT (`qat.py`, step 4) — first method that passes in the simulator.** Key finding: HTP v79 fuses Conv+PReLU (the conv output before a PReLU is not
+  requantized), v68 does not (same numerics as ORT CPU); the student must model both (QAT_FUSE=both). With fused-only fake-quant: v79 0.89 but v68 1.31;
+  without the fusion model (= ORT CPU) QAT fixed the CPU prediction (2.42 -> 0.59) but not the HTP (1.56).
+  600 steps, 64x64 crops of Basil's camera video + flat synthetic crops (gentle and steep ramps), lr 1e-4, phase weight 3, same encodings as W8A8 MinMax:
+  **HTP sim v79 0.58 / PSNR 40.6, v68 0.89 / PSNR 39.3** (W8A8 MinMax: 2.03 / 2.89). Speed = W8A8 (same graph). To be confirmed on the phone.
+- QAT speed: the first 128x128 run is ~5 s/step on the 4-core sandbox (200 steps did not finish in 25 min); use QAT_CROP=64 locally, long runs in CI.
 - Camera data: Basil's video (HDR10 720p, sky + power pylon) tonemapped to SDR, 48 frames 640x360 = `cam.rgb` (calibration / QAT data / flat test crops).
 
 ### Errors / dead ends
