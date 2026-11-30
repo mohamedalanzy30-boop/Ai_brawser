@@ -114,8 +114,9 @@ Real data = public sample clips (jellyfish, samplelib); held-out = samplelib sam
 | **B** | real+BBB, 1000 st | 0.81 | 0.51 | **36.1 / 30.4 / 32.4** |
 | D | real+BBB, phase weight 1 | 1.02 | 0.95 | 34.9 / 29.0 / 31.4 |
 | E | real+BBB, encodings calibrated on real+BBB | 0.84 | 0.73 | 34.6 / 29.2 / 32.1 |
+| **C** | real+BBB, 1500 st, lr 5e-5 | **0.44** | **0.43** | **35.9 / 31.5 / 33.6** (best overall) |
 | F | real only, 70% flat synthetic | 0.61 | 0.81 | 34.0 / 28.8 / 31.8 (lowest real-crop amp) |
-B and F go to the phone as `qat_mix` / `qat_real` (sr-bench build after 2026-11-30 20:45).
+B, C, F go to the phone as `qat_mix`, `qat_mix_long`, `qat_real`; A replaces the in-build QAT as `a8w8_qat` (sr-bench build 2026-11-30 ~22:00).
 The fastrpc "open_shell ... Permission denied" lines in the placement log are benign (compile > 0 s, ms per frame, "all NPU").
 
 ### Errors / dead ends

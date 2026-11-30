@@ -54,7 +54,8 @@ out = sys.argv[1]
 desc = {'a16w8_mm': 'A16W8 MinMax (app today)', 'a8w8_mm': 'W8A8 MinMax', 'a16w8_mm_bc': 'A16W8 MinMax + bias corr.',
         'a8w8_mm_bc': 'W8A8 MinMax + bias corr.', 'a8w8_pct': 'W8A8 Percentile 99.999', 'a8w8_ent': 'W8A8 Entropy',
         'a8w8_ent_bc': 'W8A8 Entropy + bias corr.', 'a8w8_adaround': 'W8A8 AdaRound', 'a16w8_adaround': 'A16W8 AdaRound', 'a8w8_qat': 'W8A8 QAT (same encodings as W8A8 MinMax)'}
-desc.update({'qat_mix': 'W8A8 QAT, real + cartoon frames, 1000 steps (sweep B)', 'qat_real': 'W8A8 QAT, real frames, 70% flat crops (sweep F)'})
+desc.update({'qat_mix': 'W8A8 QAT, real + cartoon frames, 1000 steps (sweep B)', 'qat_real': 'W8A8 QAT, real frames, 70% flat crops (sweep F)',
+             'qat_mix_long': 'W8A8 QAT, real + cartoon, 1500 steps lr 5e-5 (sweep C)'})
 desc = {k: v for k, v in desc.items() if os.path.exists(os.path.join(out, 'models', 'acc', k + '.onnx'))}
 cands = [{'id': k, 'desc': v} for k, v in desc.items()] + [{'id': 'float', 'desc': 'float on NPU fp16 (app fallback)', 'backend': 'htp16'}]
 tim = []
