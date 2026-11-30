@@ -103,6 +103,9 @@ Timing (ms, median): a8w8 360p 22.7 (fits 30 fps), 480p 63.8, 540p 61.3, 660p 84
 HTP sim on 64x64 crops of cam.rgb (flat std<1 / medium std 5 / textured std 73), PSNR vs float: a8w8_mm 37.2 / 36 / 30.7, a16w8_mm 49 / 43 / 33,
 CI a8w8_qat (BBB-trained) 42 / 38 / 28.3 (textured amp 3.2, worse), cam-trained qatc600 42 / 36 / 30.2 (textured amp 1.3-2.0).
 => PSNR >= 37 on heavily textured crops is not reached even by the app's A16W8; QAT data must include real texture (training on BBB only hurt it).
+QAT on cam+BBB frames, QAT_FLAT 0.3, 800 steps (local): worse (sim v79 1.89, v68 1.68, textured PSNR 25.8) — dropped; c9efdb6 a8w8_qat stays the best.
+The torch fake-quant matches the HTP amplitudes but not pixel for pixel (mean |diff| 2-4.5 grey levels), so textured-PSNR gains in training do not transfer reliably.
+Asked Basil (2026-11-30 19:30) whether PSNR >= 37 applies only to flat / near-flat inputs (recommended) or to all images.
 The fastrpc "open_shell ... Permission denied" lines in the placement log are benign (compile > 0 s, ms per frame, "all NPU").
 
 ### Errors / dead ends
