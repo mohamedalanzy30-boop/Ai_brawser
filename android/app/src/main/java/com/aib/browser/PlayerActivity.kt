@@ -54,9 +54,25 @@ import java.nio.FloatBuffer
 class PlayerActivity : Activity() {
     companion object {
         const val OUT_W = 2560; const val OUT_H = 1440 // every SR model returns the picture at the screen's height
+        /** Chip name (e.g. SM8350 = Snapdragon 888, SM8750 = 8 Elite): an NPU-compiled model only runs on the chip it was compiled for */
+        val SOC: String by lazy { (if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else android.os.Build.HARDWARE).replace(Regex("[^A-Za-z0-9]"), "").ifEmpty { "soc" } }
         const val MAX_IN_W = 1174; const val MAX_IN_H = 660
         val log = ArrayDeque<String>()
-        fun addLog(s: String) = synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }
+        fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; problemOf(s) }
+        private val srSlowTest = Regex("SR (\\d+x\\d+) test run on (\\S+): (\\d+)ms")
+        /** The player's own diagnostics that are real problems also go to the problems log (AI fallbacks, playback errors). */
+        private fun problemOf(s: String) {
+            val k = ActionLog.Kind.FALLBACK; val sr = "رفع الدقة بالمعالج العصبي"
+            when {
+                s.contains("SR init error") -> ActionLog.problem(k, sr, "تعذّر تشغيل المعالج العصبي، يعمل التحسين على كرت الشاشة\n$s")
+                s.contains("too slow") -> ActionLog.problem(k, sr, "المعالج العصبي أبطأ من الفيلم، انتقل لحجم أصغر أو كرت الشاشة\n$s")
+                s.startsWith("[player] SR ") && s.contains(" failed: ") -> ActionLog.problem(k, sr, "النموذج رُفض على هذا المسار، جُرّب البديل\n$s")
+                s.contains("render error") -> ActionLog.problem(ActionLog.Kind.ERROR, "عرض الفيديو", s)
+                s.startsWith("[player] error ") -> ActionLog.problem(ActionLog.Kind.FAIL, "تشغيل الفيديو", s)
+                s.contains("sound mode failed") -> ActionLog.problem(ActionLog.Kind.FAIL, "وضع الصوت", s)
+                else -> srSlowTest.find(s)?.let { m -> if (m.groupValues[3].toLong() > 55) ActionLog.problem(k, sr, "حجم ${m.groupValues[1]} أبطأ من 55ms للإطار على ${m.groupValues[2]}، لم يُستخدم\n$s") }
+            }
+        }
     }
 
     private lateinit var player: ExoPlayer
@@ -94,11 +110,12 @@ class PlayerActivity : Activity() {
     private fun pill(c: Int, r: Int = 22) = GradientDrawable().apply { setColor(c); cornerRadius = dp(r).toFloat() }
     private fun btn(t: String, f: () -> Unit) = TextView(this).apply {
         text = t; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; background = pill(0xAA141414.toInt())
-        setPadding(dp(12), 0, dp(12), 0); setOnClickListener { f(); showControls() }
+        setPadding(dp(12), 0, dp(12), 0); setOnClickListener { ActionLog.run("المشغّل: $text") { f() }; showControls() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ActionLog.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
@@ -515,6 +532,8 @@ class PlayerActivity : Activity() {
                 outTensor = OnnxTensor.createTensor(e, ob, longArrayOf(1, 3, OUT_H.toLong(), OUT_W.toLong())); outBuf = ob
                 // compiled copies from older app versions (one name per model before the size classes)
                 ctx.filesDir.listFiles { f -> Regex("sr_ctx_(npu|npu-a16w8)(_\\d+)?\\.onnx").matches(f.name) }?.forEach { it.delete() }
+                // compiled copies made for another chip (restored from a backup of the other phone) or before the chip was in the name
+                ctx.filesDir.listFiles { f -> f.name.startsWith("sr_ctx_") && !f.name.contains("_${SOC}_") }?.forEach { it.delete() }
             } catch (x: Throwable) { addLog("[player] SR init error: ${x.message?.take(200)}") }
         }
 
@@ -530,11 +549,13 @@ class PlayerActivity : Activity() {
         private fun load(b: Bucket) {
             val e = env ?: return
             fun model(n: String) = try { ctx.assets.open("model/$n").use { it.readBytes() } } catch (x: Exception) { null }
-            // 16-bit activations / 8-bit weights on the NPU first, then the float model on the NPU (fp16). No CPU: seconds per frame.
-            val tries = listOf("npu-a16w8" to "realesr-x4v3-${b.w}x${b.h}-a16w8.onnx", "npu" to "realesr-x4v3-${b.w}x${b.h}.onnx")
+            // 8-bit QAT model first (no 4x4 squares, fastest: 25 ms at 360p on the S25 Ultra), then 16-bit activations / 8-bit weights,
+            // then the float model on the NPU (fp16). No CPU: seconds per frame.
+            val tries = listOf("npu-w8a8" to "realesr-x4v3-${b.w}x${b.h}-w8a8qat.onnx", "npu-a16w8" to "realesr-x4v3-${b.w}x${b.h}-a16w8.onnx",
+                "npu" to "realesr-x4v3-${b.w}x${b.h}.onnx")
             for ((t, file) in tries) {
                 val bytes = model(file) ?: continue
-                val tag = "sr_ctx_${t}_${b.w}x${b.h}_"
+                val tag = "sr_ctx_${t}_${b.w}x${b.h}_${SOC}_" // compiled for this chip only (Snapdragon 888 and 8 Elite differ)
                 val ctxFile = java.io.File(ctx.filesDir, "$tag${bytes.size}.onnx") // new model in an update = new compiled copy
                 ctx.filesDir.listFiles { f -> f.name.startsWith(tag) && f.name != ctxFile.name }?.forEach { it.delete() }
                 try {
@@ -663,7 +684,7 @@ class PlayerActivity : Activity() {
         }
 
         private fun statusText(vw: Int, vh: Int, b: Bucket?): String {
-            val be = when (b?.backend) { "npu-a16w8" -> "NPU"; "npu" -> "NPU fp16"; else -> "" }
+            val be = when (b?.backend) { "npu-w8a8" -> "NPU 8bit"; "npu-a16w8" -> "NPU"; "npu" -> "NPU fp16"; else -> "" }
             return when {
                 !aiWanted -> "${vw}×${vh}  AI مطفأ"
                 b == null && buckets.any { it.state == "slow" } && vh <= 660 -> "${vw}×${vh}  العصبي أبطأ من الفيديو على هذا الحجم → تحسين GPU"

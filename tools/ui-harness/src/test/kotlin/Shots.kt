@@ -67,6 +67,17 @@ class Shots {
         com.aib.browser.Resume.save(app, "https://example.com/movie1", "فيلم الرحلة الطويلة", 40 * 60_000L, 120 * 60_000L)
         com.aib.browser.Resume.save(app, "https://example.com/ep2", "", 10 * 60_000L, 45 * 60_000L)
         java.io.File(app.filesDir, "saved").mkdirs(); java.io.File(app.filesDir, "saved/مقالة محفوظة عن رفع الدقة_1700000000000.mht").writeText("x")
+        com.aib.browser.ActionLog.init(app)
+        if (com.aib.browser.ActionLog.count() == 0) {
+            val K = com.aib.browser.ActionLog.Kind::class.java.enumConstants
+            fun k(n: String) = K.first { it.name == n }
+            com.aib.browser.ActionLog.problem(k("FALLBACK"), "رفع الدقة بالمعالج العصبي", "المعالج العصبي أبطأ من الفيلم، انتقل لحجم أصغر أو كرت الشاشة\n[player] SR 854x480 too slow (51ms > 41ms)")
+            com.aib.browser.ActionLog.problem(k("NOOP"), "حفظ هذه الصفحة", "لا توجد صفحة ويب مفتوحة للحفظ (about)")
+            com.aib.browser.ActionLog.problem(k("FAIL"), "تحميل الفيديو الحالي", "SecurityException: Unsupported path /storage/emulated/0/Download/movie.mp4\n  at MainActivity.download (MainActivity.kt:712)")
+            com.aib.browser.ActionLog.problem(k("FAIL"), "تحميل الفيديو الحالي", "SecurityException: Unsupported path /storage/emulated/0/Download/movie.mp4\n  at MainActivity.download (MainActivity.kt:712)")
+            com.aib.browser.ActionLog.problem(k("ERROR"), "إخفاء نوافذ الكوكيز", "IllegalStateException: WebView was destroyed\n  at MainActivity.registerScript (MainActivity.kt:290)\n  at MainActivity.showSettings (MainActivity.kt:795)")
+            com.aib.browser.ActionLog.problem(k("SLOW"), "فتح العنوان", "الصفحة لم تكتمل خلال 45 ثانية (62%)\nexample.com")
+        }
     }
     private fun run(lang: String) {
         seed()
@@ -77,11 +88,23 @@ class Shots {
         ctl.setup()
         println("LAYOUTDIR $lang " + ctl.get().resources.configuration.layoutDirection)
         val a = ctl.get()
+        // WebView draws nothing here: PAGE_BG=<png> paints a stand-in page behind the bars (shows how glass sits on content)
+        System.getenv("PAGE_BG")?.let { path ->
+            fun field(n: String) = a.javaClass.getDeclaredField(n).let { it.isAccessible = true; it.get(a) as View }
+            field("web").setBackgroundColor(0)
+            field("refresher").background = android.graphics.drawable.BitmapDrawable(a.resources, android.graphics.BitmapFactory.decodeFile(path))
+        }
+        System.getenv("THEME")?.let { a.getSharedPreferences("enhance", 0).edit().putString("theme", it).commit(); call(a, "applyTheme", it == "glass") }
         call(a, "showAddress", "https://en.wikipedia.org/wiki/Video_super-resolution")
         shot(a, "${lang}_01_page")
         call(a, "startEdit")
         shot(a, "${lang}_02_edit")
         call(a, "endEdit")
+        if (a.javaClass.declaredMethods.any { it.name == "setBarCollapsed" }) {
+            call(a, "setBarCollapsed", true); org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
+            shot(a, "${lang}_02b_collapsed")
+            call(a, "setBarCollapsed", false); org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
+        }
         for ((i, s) in listOf("showSettings", "showHistory", "showDownloads", "showSaved", "showContinue", "showLog").withIndex()) {
             call(a, s)
             val d = ShadowDialog.getLatestDialog()
@@ -95,6 +118,8 @@ class Shots {
                 save(full, "${lang}_0${i + 3}_${s}_full") }
             d.dismiss(); ShadowLooper.idleMainLooper()
         }
+        call(a, "showProblems")
+        ShadowDialog.getLatestDialog().let { d -> shot(a, "${lang}_10_showProblems", d); d.dismiss(); ShadowLooper.idleMainLooper() }
     }
     private fun findScroll(v: View): android.widget.ScrollView? {
         if (v is android.widget.ScrollView) return v

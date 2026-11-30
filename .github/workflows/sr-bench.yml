@@ -1,0 +1,56 @@
+name: SR bench package (phone test, no APK)
+# Builds the candidate x4v3 models for tools/srq/phone/termux.sh and publishes them as release "sr-bench".
+# Does not build or publish the app (release "latest" is untouched).
+on:
+  push:
+    branches: [claude/project-thread-vr6re8]
+    paths: ['tools/srq/**', '!tools/srq/phone/**', '!tools/srq/benchapp/**', '!tools/srq/texture_eval.py', 'tools/fix_model.py', '.github/workflows/sr-bench.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: sr-bench
+  cancel-in-progress: true
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: '3.12' }
+      - uses: actions/download-artifact@v4   # QAT sweep winners (run 46463483066)
+        with: { run-id: '46463483066', github-token: '${{ github.token }}', pattern: '{A_bbb_ref,B_mix_1000,C_mix_lr5e5,F_real_flat07}', path: '${{ runner.temp }}/sweep' }
+      - name: Sweep candidates
+        run: |
+          mkdir -p $RUNNER_TEMP/extra
+          cp $RUNNER_TEMP/sweep/B_mix_1000/B_mix_1000.onnx $RUNNER_TEMP/extra/qat_mix.onnx
+          cp $RUNNER_TEMP/sweep/F_real_flat07/F_real_flat07.onnx $RUNNER_TEMP/extra/qat_real.onnx
+          cp $RUNNER_TEMP/sweep/C_mix_lr5e5/C_mix_lr5e5.onnx $RUNNER_TEMP/extra/qat_mix_long.onnx
+          cp $RUNNER_TEMP/sweep/A_bbb_ref/A_bbb_ref.onnx $RUNNER_TEMP/extra/a8w8_qat.onnx   # same recipe as the phone-tested a8w8_qat
+      - name: Model, calibration frames (same as the app build), candidates
+        run: |
+          set -e
+          pip install --quiet --only-binary=:all: onnx onnxruntime==1.29.0 imageio-ffmpeg pillow numpy
+          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          python3 -m venv "$RUNNER_TEMP/qv" && "$RUNNER_TEMP/qv/bin/pip" install --quiet onnxruntime-qnn numpy && export HTP_PY="$RUNNER_TEMP/qv/bin/python"
+          export EXTRA_ACC=$RUNNER_TEMP/extra  # AdaRound already measured on the phone (c9efdb6)
+          curl -fL -o "$RUNNER_TEMP/x4v3.onnx" https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx
+          FFMPEG=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
+          for SRC in https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4 \
+                     https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_5MB.mp4 \
+                     https://download.blender.org/peach/bigbuckbunny_movies/big_buck_bunny_480p_h264.mov; do
+            "$FFMPEG" -loglevel error -y -i "$SRC" -t 600 \
+              -vf "select='not(mod(n\,10))',scale=640:360:flags=bicubic" -fps_mode vfr -frames:v 24 -f rawvideo -pix_fmt rgb24 "$RUNNER_TEMP/calib.rgb" \
+              && [ -s "$RUNNER_TEMP/calib.rgb" ] && echo "calibration frames from $SRC" && break
+          done
+          [ -s "$RUNNER_TEMP/calib.rgb" ]
+          bash tools/srq/build_bench.sh "$RUNNER_TEMP/x4v3.onnx" "$RUNNER_TEMP/calib.rgb" "$RUNNER_TEMP/bench"
+          cd "$RUNNER_TEMP/bench" && zip -qr "$RUNNER_TEMP/srq-bench.zip" . && ls -la "$RUNNER_TEMP/srq-bench.zip"
+      - name: Publish release sr-bench
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete sr-bench --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
+          gh release create sr-bench "$RUNNER_TEMP/srq-bench.zip" "$RUNNER_TEMP/calib.rgb" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "SR bench models (phone test)" --notes "Candidate x4v3 models for tools/srq/phone/termux.sh. Not the app." --prerelease

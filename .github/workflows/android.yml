@@ -3,11 +3,14 @@ on:
   push:
     branches: [main]
     paths: ['android/**', '.github/workflows/android.yml']
+  # pull requests only check that the app builds (nothing is published)
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml', 'tools/**']
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: apk-build
+  group: apk-build-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   build:
@@ -51,12 +54,24 @@ jobs:
             for S in $SIZES; do
               python3 "$GITHUB_WORKSPACE/tools/quantize_qnn.py" model/realesr-x4v3-$S.onnx "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S-a16w8.onnx 640x360 || exit 1; done &&
             rm -f model/*.pre.onnx ) || { echo "::warning::quantized models skipped"; rm -f model/*-a16w8.onnx model/*.pre.onnx; }
+          # W8A8 QAT copies (no 4x4 squares, measured on the S25 Ultra NPU: amplitude 0.42, PSNR 42.3 dB, 25 ms at 360p):
+          # quantize each size to W8A8, then put in the integers + encodings trained and measured with the 64x64 model (tools/srq)
+          ( pip install --quiet --only-binary=:all: onnxruntime==1.29.0 numpy && [ -s "$RUNNER_TEMP/calib.rgb" ] &&
+            for S in $SIZES; do
+              python3 "$GITHUB_WORKSPACE/tools/srq/quantize.py" --act 8 --frames "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S.onnx:"$RUNNER_TEMP/w8-$S.onnx" &&
+              python3 "$GITHUB_WORKSPACE/tools/srq/transplant.py" "$GITHUB_WORKSPACE/tools/srq/models/x4v3-w8a8-qat-64.onnx" "$RUNNER_TEMP/w8-$S.onnx" model/realesr-x4v3-$S-w8a8qat.onnx || exit 1; done
+          ) || { echo "::warning::W8A8 QAT models skipped"; rm -f model/*-w8a8qat.onnx; }
+          ls -la model/
           # ad/tracker host list (StevenBlack/hosts, MIT), bundled so blocking needs no network at runtime
           # + HaGeZi Pro (GPL-3.0): covers the pop-under / redirect ad networks used by movie sites
           { curl -fsSL https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts \
               | awk '$1=="0.0.0.0" && $2!="0.0.0.0" {print tolower($2)}'
             curl -fsSL https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt \
-              | grep -v '^#' | tr 'A-Z' 'a-z'; } | grep -E '^[a-z0-9.-]+$' | sort -u > adhosts.txt
+              | grep -v '^#' | tr 'A-Z' 'a-z'
+            # + EasyPrivacy (trackers/analytics) and Liste AR (Arabic sites): their whole-domain rules ("||domain^")
+            for L in https://easylist.to/easylist/easyprivacy.txt https://raw.githubusercontent.com/easylist/listear/master/Liste_AR.txt; do
+              curl -fsSL "$L" | tr 'A-Z' 'a-z' | sed -nE 's/^\|\|([a-z0-9.-]+\.[a-z]{2,})\^(\$third-party)?$/\1/p' || echo "::warning::$L skipped" >&2
+            done; } | grep -E '^[a-z0-9.-]+$' | sort -u > adhosts.txt
           test "$(wc -l < adhosts.txt)" -gt 10000
           # optional adult-content filter (off by default in the app): HaGeZi NSFW (GPL-3.0)
           curl -fsSL https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt \
@@ -64,7 +79,7 @@ jobs:
             || { echo "::warning::adult list skipped"; : > adulthosts.txt; }
           ls -la ort model adhosts.txt adulthosts.txt
       - uses: gradle/actions/setup-gradle@v5
-        with: { gradle-version: '8.10.2' }
+        with: { gradle-version: '9.9.3' } # AGP 9.5 needs Gradle 9
       - name: Build debug APK
         working-directory: android
         run: gradle --no-daemon assembleDebug -Pvc=${{ github.run_number }}
