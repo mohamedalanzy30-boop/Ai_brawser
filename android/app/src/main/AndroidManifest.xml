@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- only to update block lists on Wi-Fi, not on mobile data -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application
         android:label="AI Browser"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:usesCleartextTraffic="true"
@@ -11,6 +14,8 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <!-- targetSdk 31+: without this the NPU driver (fastrpc) is refused and ONNX Runtime silently runs the SR model on the CPU -->
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <!-- no usage statistics from WebView to Google -->
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -32,6 +32,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -111,8 +112,14 @@ class MainActivity : Activity() {
     private val defaults = mapOf(
         "enabled" to true, "neural" to true, "tone" to true, "images" to true,
         "autoNative" to true, "gestures" to false, "brightness" to false,
-        "adblock" to true, "popups" to true, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true
+        "adblock" to true, "popups" to true, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
+        "gpc" to true, "antiFp" to true, "clearOnExit" to false
     )
+    /** search engines: Google keeps the old behaviour; DuckDuckGo and Startpage do not build a profile of your searches */
+    private val engineLabels = arrayOf("Google", "DuckDuckGo", "Startpage")
+    private val engineHome = arrayOf(HOME, "https://duckduckgo.com/", "https://www.startpage.com/")
+    private val engineSearch = arrayOf("https://www.google.com/search?q=", "https://duckduckgo.com/?q=", "https://www.startpage.com/sp/search?query=")
+    private fun engine() = prefs.getInt("engine", 0).coerceIn(0, engineLabels.size - 1)
     private val zooms = intArrayOf(0, 90, 110, 125)
     private val zoomLabels = arrayOf("حسب الجوال", "أصغر", "أكبر", "كبير جداً")
     private fun textZoomNow(): Int = prefs.getInt("textZoom", 0).let { if (it > 0) it else Math.round(resources.configuration.fontScale * 100) }
@@ -136,9 +143,59 @@ class MainActivity : Activity() {
     @Volatile private var adultOn = false
     private fun loadList(name: String): Set<String> = try { assets.open(name).bufferedReader().useLines { l -> l.filter { it.isNotBlank() }.toHashSet() } } catch (e: Exception) { emptySet() }
     private fun loadLists() = Thread {
-        adHosts = loadList("adhosts.txt"); addLog("[AIB] ad blocker: ${adHosts.size} hosts")
+        // the list updated on the phone (if any) is newer than the one bundled at build time
+        adHosts = updatedList.takeIf { it.length() > 0 }?.let { f -> try { f.bufferedReader().useLines { l -> l.filter { it.isNotBlank() }.toHashSet() } } catch (e: Exception) { null } }
+            ?.takeIf { it.size > 10000 } ?: loadList("adhosts.txt")
+        addLog("[AIB] ad blocker: ${adHosts.size} hosts")
+        if (System.currentTimeMillis() - prefs.getLong("listsAt", 0) > 7 * 86_400_000L && !metered()) updateLists(false)
         if (adultOn) { adultHosts = loadList("adulthosts.txt"); addLog("[AIB] adult filter: ${adultHosts.size} hosts") }
     }.start()
+    /* ---- list updates: the same public lists the build uses, fetched weekly on Wi-Fi (plain downloads, nothing about you is sent) ---- */
+    private val updatedList by lazy { java.io.File(filesDir, "adhosts.txt") }
+    private val listSources = listOf(
+        "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",                          // ads + trackers (MIT)
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt", // ads, trackers, pop-unders (GPL-3.0)
+        "https://easylist.to/easylist/easyprivacy.txt",                                              // trackers / analytics (EasyPrivacy)
+        "https://raw.githubusercontent.com/easylist/listear/master/Liste_AR.txt")                     // Arabic sites (Liste AR)
+    private val domainRx = Regex("^[a-z0-9][a-z0-9.-]*\\.[a-z]{2,}$")
+    @Volatile private var updating = false
+    private fun metered() = try { (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered } catch (e: Exception) { true }
+    /** One domain per line from hosts files ("0.0.0.0 x"), plain domain lists, and whole-domain ad-filter rules ("||x^"). */
+    private fun parseListLine(raw: String): String? {
+        val l = raw.trim().lowercase()
+        if (l.isEmpty() || l[0] == '#' || l[0] == '!') return null
+        val d = when {
+            l.startsWith("||") -> { val e = l.indexOf('^'); if (e < 0 || (e + 1 < l.length && l.substring(e + 1) != "\$third-party")) return null; l.substring(2, e) }
+            l.startsWith("0.0.0.0 ") || l.startsWith("127.0.0.1 ") -> l.substringAfter(' ').trim().substringBefore(' ').substringBefore('#')
+            ' ' !in l && '/' !in l -> l
+            else -> return null
+        }
+        return if (domainRx.matches(d) && d != "0.0.0.0") d else null
+    }
+    private fun updateLists(manual: Boolean) {
+        if (updating) return
+        updating = true
+        Thread {
+            val set = HashSet<String>(400_000); var ok = 0
+            for (src in listSources) try {
+                val c = java.net.URL(src).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 10_000; c.readTimeout = 30_000
+                if (c.responseCode == 200) { c.inputStream.bufferedReader().useLines { ls -> ls.forEach { parseListLine(it)?.let(set::add) } }; ok++ }
+                c.disconnect()
+            } catch (e: Exception) { addLog("[AIB] list update failed: ${src.substringAfterLast('/')} $e") }
+            // a partial download must never shrink protection: keep the old list unless the new one is complete enough
+            val good = ok >= 2 && set.size > maxOf(10000, adHosts.size / 2)
+            if (good) try {
+                val tmp = java.io.File(filesDir, "adhosts.tmp")
+                tmp.bufferedWriter().use { w -> for (d in set) { w.write(d); w.write("\n") } }
+                tmp.renameTo(updatedList)
+                adHosts = set; prefs.edit().putLong("listsAt", System.currentTimeMillis()).apply()
+            } catch (e: Exception) { addLog("[AIB] list save failed: $e") }
+            addLog("[AIB] block lists ${if (good) "updated" else "not updated"}: ${set.size} hosts from $ok/${listSources.size} sources")
+            updating = false
+            if (manual) ui.post { Toast.makeText(this, if (good) "تم تحديث قوائم الحظر: ${set.size} نطاق" else "تعذّر التحديث، القوائم الحالية باقية", Toast.LENGTH_SHORT).show() }
+        }.start()
+    }
     private fun inList(list: Set<String>, host: String?): Boolean {
         if (host == null || list.isEmpty()) return false
         var h = host.lowercase()
@@ -280,6 +337,34 @@ class MainActivity : Activity() {
         return b.build()
     }
 
+    /* ======================= privacy: sites and trackers cannot collect and sell your data ======================= */
+    /** "Do not sell or share my data" (Global Privacy Control, legally binding in several US states) + Do Not Track, on pages the app opens */
+    private fun privacyHeaders(): Map<String, String> = if (on("gpc")) mapOf("Sec-GPC" to "1", "DNT" to "1") else emptyMap()
+    private fun load(url: String) = web.loadUrl(url, privacyHeaders())
+    /**
+     * Runs before any site script, in every frame. Small and free at run time (a few property getters):
+     * - GPC / DNT signals for scripts that read them (navigator.globalPrivacyControl, navigator.doNotTrack)
+     * - fingerprint resistance: the values that tell one phone from another (CPU cores, memory, battery level/charging) look the
+     *   same as on most phones. Canvas/WebGL/WebGPU are left alone: the video engine draws with them.
+     * - anti-adblock: the flags that "ads.js" bait files set are already set, so sites see "ads can run"
+     */
+    private fun privacyJs(): String {
+        val sb = StringBuilder("(function(){if(window.__aibPriv)return;window.__aibPriv=1;var N=Navigator.prototype;" +
+            "function def(o,k,v){try{Object.defineProperty(o,k,{get:function(){return v},configurable:true,enumerable:true})}catch(e){}}")
+        if (on("gpc")) sb.append("def(N,'globalPrivacyControl',true);def(N,'doNotTrack','1');")
+        if (on("antiFp")) sb.append("def(N,'hardwareConcurrency',8);def(N,'deviceMemory',8);try{delete N.getBattery}catch(e){}" +
+            "try{if(window.NetworkInformation){var C=NetworkInformation.prototype;def(C,'downlink',10);def(C,'rtt',50);def(C,'effectiveType','4g')}}catch(e){}")
+        if (adblockOn) sb.append("var w=window;['canRunAds','canShowAds','adsLoaded'].forEach(function(k){if(w[k]===undefined)w[k]=true});" +
+            "['isAdBlockActive','adBlockEnabled','adblockDetected','adBlockDetected'].forEach(function(k){if(w[k]===undefined)w[k]=false});")
+        return sb.append("})();").toString()
+    }
+    /** Cookies, site storage (localStorage, IndexedDB), cache and form data: everything sites keep to recognise you. History stays. */
+    private fun clearSiteData(then: (() -> Unit)? = null) {
+        WebStorage.getInstance().deleteAllData()
+        web.clearCache(true); web.clearFormData()
+        CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush(); then?.invoke() }
+    }
+
     /* ======================= in-page engine ======================= */
     private fun asset(path: String): String = assets.open(path).bufferedReader().use { it.readText() }
     private val cookieJs by lazy { asset("cookies.js") }
@@ -288,7 +373,7 @@ class MainActivity : Activity() {
     private fun registerScript() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         scriptHandler?.remove()
-        val extra = (if (on("cookies")) "\n;" + cookieJs else "") + "\n;" + PULL_JS
+        val extra = (if (on("cookies")) "\n;" + cookieJs else "") + "\n;" + PULL_JS + "\n;" + privacyJs()
         scriptHandler = WebViewCompat.addDocumentStartJavaScript(web, "window.__minCfg0=${config()};\n$bundle$extra", setOf("*"))
     }
     /** Tells the app on every touch whether the touched content is scrolled to its top (inner scroll areas too), so pull-to-refresh never fires mid-page. */
@@ -342,7 +427,7 @@ class MainActivity : Activity() {
         when {
             restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks HOME)
             intent?.dataString != null -> go(intent.dataString!!)
-            !restoreSession() -> go(HOME)
+            !restoreSession() -> go(engineHome[engine()])
         }
     }
 
@@ -438,6 +523,11 @@ class MainActivity : Activity() {
         fwdBtn.alpha = if (web.canGoForward()) 1f else 0.35f; fwdBtn.isEnabled = web.canGoForward()
     }
 
+    /** WebView tells every site which app is browsing (X-Requested-With: com.aib.browser), a free tracking id: switched off */
+    private fun noAppId(s: WebSettings) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, emptySet())
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView() {
         web.settings.apply {
@@ -458,6 +548,7 @@ class MainActivity : Activity() {
             userAgentString = userAgentString.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")
             allowFileAccess = false; allowContentAccess = false; setGeolocationEnabled(false)
             if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) WebSettingsCompat.setSafeBrowsingEnabled(this, true)
+            noAppId(this)
         }
         applyDark()
         // third-party cookies stay allowed: embedded movie players and sign-in need them; trackers are cut by the host list
@@ -499,7 +590,7 @@ class MainActivity : Activity() {
             val strict = on("popups")
             if (strict && !isUserGesture) { popupsBlocked++; addLog("[AIB] blocked pop-up (no tap)"); return false }
             val pw = WebView(this@MainActivity)
-            pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = web.settings.userAgentString; setSupportMultipleWindows(false) }
+            pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = web.settings.userAgentString; setSupportMultipleWindows(false); noAppId(this) }
             CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
             var decided = false
             pw.webViewClient = object : WebViewClient() {
@@ -510,7 +601,7 @@ class MainActivity : Activity() {
                     return when {
                         host in authHosts -> { showPopup(pw); false }
                         isAd(host) || isAdult(host) || (strict && site(host) != site(pageHost)) -> { popupsBlocked++; addLog("[AIB] blocked pop-up -> $host"); ui.post { v.destroy() }; true }
-                        else -> { web.loadUrl(r.url.toString()); ui.post { v.destroy() }; true }
+                        else -> { load(r.url.toString()); ui.post { v.destroy() }; true }
                     }
                 }
             }
@@ -577,7 +668,7 @@ class MainActivity : Activity() {
             if (req.isForMainFrame && req.url.scheme == "https" && host != null && host in upgraded) {
                 upgraded.remove(host); noHttps.add(host)
                 addLog("[AIB] $host has no https, using http")
-                view.loadUrl(req.url.buildUpon().scheme("http").build().toString())
+                load(req.url.buildUpon().scheme("http").build().toString())
             }
         }
         override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, resp: WebResourceResponse) {
@@ -608,8 +699,8 @@ class MainActivity : Activity() {
             if (req.isForMainFrame && isAdult(req.url.host)) { blockedPage(req.url.host); return true }
             if (req.isForMainFrame && on("protect")) {
                 val clean = cleanUrl(req.url)
-                if (scheme == "http" && !req.isRedirect && req.url.host !in noHttps) { req.url.host?.let { upgraded.add(it) }; view.loadUrl((clean ?: req.url).buildUpon().scheme("https").build().toString()); return true }
-                if (clean != null) { view.loadUrl(clean.toString()); return true }
+                if (scheme == "http" && !req.isRedirect && req.url.host !in noHttps) { req.url.host?.let { upgraded.add(it) }; load((clean ?: req.url).buildUpon().scheme("https").build().toString()); return true }
+                if (clean != null) { load(clean.toString()); return true }
             }
             // pop-under / redirect ads: a frame or the page jumping to an ad host is dropped
             if (adblockOn && isAd(req.url.host) && !isAd(pageHost)) { blocked++; addLog("[AIB] blocked ad redirect ${req.url.host}"); return true }
@@ -644,8 +735,8 @@ class MainActivity : Activity() {
         Regex("/(gpt|pubads_impl[^/]*)\\.js|googletagservices\\.com/tag/js") to "gpt.js",
         Regex("/ima3(_dai|_debug)?\\.js") to "ima3.js",
         Regex("/(analytics|ga|gtag/js|gtm)(\\.js)?(\\?|$)") to "analytics.js",
-        Regex("(fuckadblock|blockadblock|sniffadblock)[^/]*\\.js", RegexOption.IGNORE_CASE) to "adblock-detect.js")
-    private val antiAdblock = Regex("(fuckadblock|blockadblock|sniffadblock)[^/]*\\.js", RegexOption.IGNORE_CASE)
+        Regex("(fuckadblock|blockadblock|sniffadblock|adblock-?detect(or)?|detect-?adblock|adblock-?checker|just-detect-adblock)[^/]*\\.js", RegexOption.IGNORE_CASE) to "adblock-detect.js")
+    private val antiAdblock = Regex("(fuckadblock|blockadblock|sniffadblock|adblock-?detect(or)?|detect-?adblock|adblock-?checker|just-detect-adblock)[^/]*\\.js", RegexOption.IGNORE_CASE)
     private val gif1x1 = android.util.Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", 0)
     /**
      * A blocked request gets a normal-looking "200 OK" of the right kind instead of an error: scripts load (as harmless stand-ins
@@ -743,9 +834,9 @@ class MainActivity : Activity() {
         val url = when {
             t.startsWith("http://") || t.startsWith("https://") -> t
             t.contains(".") && !t.contains(" ") -> "https://$t"
-            else -> "https://www.google.com/search?q=" + java.net.URLEncoder.encode(t, "UTF-8")
+            else -> engineSearch[engine()] + java.net.URLEncoder.encode(t, "UTF-8")
         }
-        web.loadUrl(url)
+        load(url)
     }
 
     private fun exitFullscreen() {
@@ -778,11 +869,26 @@ class MainActivity : Activity() {
                 link("أكمل المشاهدة", "${Resume.list(this@MainActivity).size}") { dlg.dismiss(); showContinue() }
             }
             Ui.Group(this, col, "الخصوصية والحماية").apply {
-                toggle("حظر الإعلانات والمتتبعات", on("adblock")) { set("adblock", it); adblockOn = it }
+                toggle("حظر الإعلانات والمتتبعات", on("adblock")) { set("adblock", it); adblockOn = it; registerScript() }
                 toggle("منع النوافذ المنبثقة والتحويلات", on("popups")) { set("popups", it) }
                 toggle("حماية متقدمة: تصفح آمن، HTTPS، إزالة روابط التتبع", on("protect")) { set("protect", it) }
                 toggle("حجب المحتوى غير اللائق", on("adult")) { set("adult", it); adultOn = it; if (it && adultHosts.isEmpty()) Thread { adultHosts = loadList("adulthosts.txt") }.start() }
             }
+            Ui.Group(this, col, "بياناتك", "التطبيق نفسه لا يرسل عنك أي شيء: لا إحصاءات ولا تقارير أعطال ولا معرّف للتطبيق. الحظر يعمل على جهازك بقوائم مدمجة.").apply {
+                toggle("طلب «لا تبيعوا بياناتي» من المواقع (GPC)", on("gpc")) { set("gpc", it); registerScript() }
+                toggle("إخفاء بصمة الجهاز عن المواقع", on("antiFp")) { set("antiFp", it); registerScript() }
+                toggle("مسح الكوكيز وبيانات المواقع عند الخروج", on("clearOnExit")) { set("clearOnExit", it) }
+                val at = prefs.getLong("listsAt", 0)
+                link("تحديث قوائم الحظر الآن", if (at > 0) java.text.SimpleDateFormat("d/M", java.util.Locale.US).format(java.util.Date(at)) else "${adHosts.size}") { updateLists(true) }
+                action("مسح الكوكيز وبيانات المواقع الآن", Ui.RED) {
+                    android.app.AlertDialog.Builder(this@MainActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("مسح بيانات المواقع؟").setMessage("ستخرج من حساباتك في المواقع، وتُحذف الكوكيز والبيانات المخزنة. السجل يبقى.")
+                        .setNegativeButton("إلغاء", null)
+                        .setPositiveButton("مسح") { _, _ -> clearSiteData { Toast.makeText(this@MainActivity, "تم مسح بيانات المواقع", Toast.LENGTH_SHORT).show() } }
+                        .show()
+                }
+            }
+            Ui.Group(this, col, "محرك البحث", "محرّكا DuckDuckGo و Startpage لا يبنيان ملفاً عن عمليات بحثك.").segmented(engineLabels, engine()) { i -> prefs.edit().putInt("engine", i).apply() }
             Ui.Group(this, col, "بدون إنترنت").apply {
                 link("حفظ هذه الصفحة") { dlg.dismiss(); savePage() }
                 media.lastOrNull { !it.hls }?.let { m -> link("تحميل الفيديو الحالي") { dlg.dismiss(); download(m.url, web.settings.userAgentString, null, "video/mp4") } }
@@ -884,7 +990,7 @@ class MainActivity : Activity() {
             val g = Ui.Group(this, col, null, "افتح الفيلم وسيكمل من حيث توقفت.")
             for (it in items) {
                 val left = (it.durMs - it.posMs) / 60000
-                g.link(it.title.ifBlank { Uri.parse(it.page).host ?: it.page }, "باقي $left د") { dlg.dismiss(); web.loadUrl(it.page) }
+                g.link(it.title.ifBlank { Uri.parse(it.page).host ?: it.page }, "باقي $left د") { dlg.dismiss(); load(it.page) }
             }
         }.show()
     }
@@ -920,7 +1026,7 @@ class MainActivity : Activity() {
                 for (i in history.length() - 1 downTo 0) {
                     val o = history.getJSONObject(i); val u = o.optString("u"); val t = o.optString("t").ifBlank { Uri.parse(u).host ?: u }
                     if (q.isNotEmpty() && !u.contains(q, true) && !t.contains(q, true)) continue
-                    g.link(t, fmt.format(java.util.Date(o.optLong("d")))) { dlg.dismiss(); web.loadUrl(u) }
+                    g.link(t, fmt.format(java.util.Date(o.optLong("d")))) { dlg.dismiss(); load(u) }
                     if (++shown >= 200) break
                 }
                 if (shown == 0) {
@@ -1032,5 +1138,5 @@ class MainActivity : Activity() {
 
     override fun onStop() { saveSession(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
     override fun onStart() { super.onStart(); web.onResume(); web.resumeTimers(); pollBadge() }
-    override fun onDestroy() { ui.removeCallbacksAndMessages(null); try { (web.parent as? ViewGroup)?.removeView(web); web.destroy() } catch (e: Exception) { }; super.onDestroy() }
+    override fun onDestroy() { if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); try { (web.parent as? ViewGroup)?.removeView(web); web.destroy() } catch (e: Exception) { }; super.onDestroy() }
 }
