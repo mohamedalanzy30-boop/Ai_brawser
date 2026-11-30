@@ -22,6 +22,9 @@ jobs:
         run: |
           set -e
           pip install --quiet --only-binary=:all: onnx onnxruntime==1.29.0 imageio-ffmpeg pillow numpy
+          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          python3 -m venv "$RUNNER_TEMP/qv" && "$RUNNER_TEMP/qv/bin/pip" install --quiet onnxruntime-qnn numpy && export HTP_PY="$RUNNER_TEMP/qv/bin/python"
+          export ADAROUND_ITERS=300
           curl -fL -o "$RUNNER_TEMP/x4v3.onnx" https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx
           FFMPEG=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
           for SRC in https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4 \

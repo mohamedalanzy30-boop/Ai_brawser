@@ -28,6 +28,12 @@ for B in 16 8; do
 done
 python3 "$HERE/bias_correct.py" "$W/f64.onnx" "$A/a8w8_ent.onnx" "$CAL" "$W/f64.onnx:$W/bce_64.onnx"
 $Q --act 8 --method Entropy --crop 3 --calib-model "$W/bce_64.onnx" "$W/bce_64.onnx:$A/a8w8_ent_bc.onnx"
+# AdaRound (step 2): int8 weights rounded to match each layer's float output (tools/srq/adaround.py)
+if [ -n "${ADAROUND_ITERS:-}" ]; then
+  ADAROUND_ITERS=$ADAROUND_ITERS python3 -u "$HERE/adaround.py" "$W/f64.onnx" "$CAL" "$W/f64.onnx:$W/ar64.onnx" "$W/f360.onnx:$W/ar360.onnx"
+  $Q --act 8  --calib-model "$W/ar360.onnx" "$W/ar64.onnx:$A/a8w8_adaround.onnx"
+  $Q --act 16 --calib-model "$W/ar360.onnx" "$W/ar64.onnx:$A/a16w8_adaround.onnx"
+fi
 # timing models: exactly the app's video models (input size -> 2560x1440); NPU time depends only on the precision
 T=$OUT/models/time
 for S in 640x360 854x480 960x540 1174x660; do w=${S%x*}; h=${S#*x}
@@ -40,7 +46,8 @@ import json, sys, os, time
 out = sys.argv[1]
 desc = {'a16w8_mm': 'A16W8 MinMax (app today)', 'a8w8_mm': 'W8A8 MinMax', 'a16w8_mm_bc': 'A16W8 MinMax + bias corr.',
         'a8w8_mm_bc': 'W8A8 MinMax + bias corr.', 'a8w8_pct': 'W8A8 Percentile 99.999', 'a8w8_ent': 'W8A8 Entropy',
-        'a8w8_ent_bc': 'W8A8 Entropy + bias corr.'}
+        'a8w8_ent_bc': 'W8A8 Entropy + bias corr.', 'a8w8_adaround': 'W8A8 AdaRound', 'a16w8_adaround': 'A16W8 AdaRound'}
+desc = {k: v for k, v in desc.items() if os.path.exists(os.path.join(out, 'models', 'acc', k + '.onnx'))}
 cands = [{'id': k, 'desc': v} for k, v in desc.items()] + [{'id': 'float', 'desc': 'float on NPU fp16 (app fallback)', 'backend': 'htp16'}]
 tim = []
 for s in ['640x360', '854x480', '960x540', '1174x660']:
@@ -51,6 +58,8 @@ json.dump({'build': os.environ.get('GITHUB_SHA', 'local')[:7] + ' ' + time.strft
           open(os.path.join(out, 'manifest.json'), 'w'), indent=1)
 PY
 # desktop prediction for the same models (ORT CPU on the QDQ graphs); the phone numbers are the ones that count
-python3 "$HERE/sim_eval.py" "$A/float.onnx" $(for c in a16w8_mm a8w8_mm a16w8_mm_bc a8w8_mm_bc a8w8_pct a8w8_ent a8w8_ent_bc; do echo "$A/$c.onnx"; done) | tee "$OUT/sim.txt" | grep -E "MAX|model"
+python3 "$HERE/sim_eval.py" "$A/float.onnx" $(ls "$A"/*.onnx | grep -v float.onnx) | tee "$OUT/sim.txt" | grep -E "MAX|model"
+# HTP simulator (onnxruntime-qnn, separate venv): within ~0.1 of the phone
+if [ -n "${HTP_PY:-}" ]; then "$HTP_PY" "$HERE/htp_eval.py" "$A/float.onnx" $(ls "$A"/*.onnx | grep -v float.onnx) 2>&1 | grep -E "max|rror" | tee "$OUT/htp_sim.txt"; fi
 cp "$HERE/metrics.py" "$HERE/testset.py" "$HERE/phone/bench.py" "$HERE/phone/srrun.c" "$OUT/"
 rm -rf "$W"; ls -la "$OUT" "$OUT/models/acc" "$OUT/models/time"

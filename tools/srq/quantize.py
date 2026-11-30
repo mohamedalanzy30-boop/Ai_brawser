@@ -21,6 +21,10 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--act', type=int, choices=[8, 16], required=True)
 ap.add_argument('--method', default='MinMax', choices=['MinMax', 'Percentile', 'Entropy', 'Distribution'])
 ap.add_argument('--percentile', type=float, default=99.999)
+ap.add_argument('--w16', default='', help='16-bit weights for conv indices, e.g. "all" or "0,1,33"')
+ap.add_argument('--w16-last', action='store_true', help='16-bit weights for the last conv (48 channels -> the 4x4 slots)')
+ap.add_argument('--a16', default='', help='mixed precision: 16-bit activations for some layers of an --act 8 model, e.g. "last:6" '
+                '(outputs of the last 6 conv+PReLU blocks and the tail) or "layers:30,31,32" (conv indices 0..33)')
 ap.add_argument('--frames', required=True)
 ap.add_argument('--crop', type=int, default=0, help='calibrate on N random 64x64 crops per frame (for a 64x64 --calib-model; keeps histogram methods in memory)')
 ap.add_argument('--calib-model')
@@ -59,9 +63,34 @@ def pre(p, tag):
     return out if qnn_preprocess_model(p, out) else p
 
 
+def overrides(model_path):
+    if not a.a16 and not a.w16_last and not a.w16:
+        return None
+    g = onnx.load(model_path).graph
+    convs = [n for n in g.node if n.op_type == 'Conv']
+    ov = {}
+    w16 = set(range(len(convs))) if a.w16 == 'all' else {int(v) for v in a.w16.split(',') if v}
+    if a.w16_last:
+        w16.add(len(convs) - 1)
+    for i in w16:
+        ov[convs[i].input[1]] = [{'quant_type': QuantType.QInt16, 'symmetric': True}]
+    if not a.a16:
+        return ov
+    kind, _, val = a.a16.partition(':')
+    idx = set(range(len(convs) - int(val), len(convs))) if kind == 'last' else {int(v) for v in val.split(',')}
+    names = set()
+    for i in idx:
+        c = convs[i]; names.add(c.output[0])
+        names.update(n.output[0] for n in g.node if n.op_type == 'PRelu' and n.input[0] == c.output[0])
+    if len(convs) - 1 in idx:  # the tail after the last conv (DepthToSpace, Add with the nearest-upscaled input)
+        names.update(n.output[0] for n in g.node if n.op_type in ('DepthToSpace', 'Add'))
+    ov.update({n: [{'quant_type': QuantType.QUInt16}] for n in names})
+    return ov
+
+
 def run(model_path, out, reader, cache):
     cfg = get_qnn_qdq_config(model_path, reader, activation_type=act, weight_type=QuantType.QInt8, per_channel=True,
-                             calibrate_method=getattr(CalibrationMethod, a.method))
+                             calibrate_method=getattr(CalibrationMethod, a.method), init_overrides=overrides(model_path))
     ex = dict(cfg.extra_options or {}); ex.update(extra)
     quantize_static(model_path, out, cfg.calibration_data_reader, calibrate_method=cfg.calibrate_method, quant_format=cfg.quant_format,
                     activation_type=cfg.activation_type, weight_type=cfg.weight_type, op_types_to_quantize=cfg.op_types_to_quantize,
