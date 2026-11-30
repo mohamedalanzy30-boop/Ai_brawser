@@ -52,8 +52,38 @@ A16W8 MinMax 1.89, W8A8 MinMax 3.01, A16W8 + bias corr. 1.45, W8A8 + bias corr. 
 So the calibration content decides how much the bias fix helps (0.89 with photo crops vs 1.45 with the cartoon): next round calibrates on real S25 Ultra camera frames (step 2).
 Bias correction over all crops (not only flat ones) did nothing with BBB (1.89 -> 1.97), so it is measured on the flattest crops.
 
-On-device numbers: none yet (waiting for the first Termux run).
+### On-device numbers (Galaxy S25 Ultra SM8750, Android 17, SR Bench app, models b73553f, 2026-11-30 11:04)
+Accuracy on the HTP (64x64 inputs, max over grey25/50/75, colour, ramp; target amp <= 1.0, PSNR >= 37):
+
+| candidate | max amp | min PSNR (synthetic) |
+|---|---|---|
+| float on HTP fp16 | 0.29 | 76 |
+| A16W8 MinMax (browser today) | **1.96** | 49.5 |
+| W8A8 MinMax | 2.17 | 37.8 |
+| A16W8 + bias corr. (flat crops) | 1.44 (greys 0.74-0.84, colour 1.38, ramp 1.33) | 50.5 |
+| W8A8 + bias corr. | 2.08 | 37.7 |
+| W8A8 Percentile 99.999 | 2.25 | 41.9 |
+| W8A8 Entropy | 2.80 | 38.4 |
+| W8A8 Entropy + bias corr. | 2.02 | 38.6 |
+
+NPU time per frame, output 2560x1440 (median of 20; includes input Q / output DQ on the CPU):
+
+| size | A16W8 | W8A8 | float fp16 |
+|---|---|---|---|
+| 640x360 | 55.1 | **25.7** | 78.9 |
+| 854x480 | 144.6 | 64.2 | 156.8 |
+| 960x540 | 196.4 | 62.5 | 206.0 |
+| 1174x660 | 397.2 | 82.8 | 311.2 |
+
+=> Step 0 confirmed (1.96 > 1.0). 16-bit activations on the whole network never fit a 24 fps budget (step 3 full w8a16 is out on speed);
+W8A8 fits only 360p. The HTP simulator (below) predicted 1.95 / 2.03 / 1.37 for the first three: close enough to iterate on the desktop.
 
 ### Errors / dead ends
+- **Termux cannot use the NPU**: `/dev/fastrpc-cdsp: Permission denied` (SELinux), QNN silently falls back to the CPU. Use the SR Bench app (`tools/srq/benchapp`, release `sr-bench-apk`).
+- **An app needs `<uses-native-library android:name="libcdsprpc.so" android:required="false"/>`** (targetSdk 31+), otherwise fastrpc is refused
+  and ORT runs every node on the CPU without an error (seen: compile 0.0 s, seconds per frame). **The browser's manifest lacks it too**, so its NPU path never ran on the phone.
+- "PART" in the bench with QNN working = only the input QuantizeLinear and output DequantizeLinear on the CPU (normal for QDQ models).
+- HTP simulator on the desktop: `pip install onnxruntime-qnn` (2.8.0, ORT 1.32 plugin EP, Linux x86) in a venv; register with
+  `ort.register_execution_provider_library`, `htp_arch=79`. Matches the phone within ~0.1 grey level.
 - Claude sandbox: Hugging Face CDN, Big Buck Bunny mirrors and download.pytorch.org are blocked; repo1.maven.org rate-limits (use maven-central.storage-download.googleapis.com). The weights .pth from the Real-ESRGAN GitHub release do download.
 - ORT histogram calibration (Percentile/Entropy) keeps every activation in memory: 640x360 frames run out of memory (15 GB); use 64x64 crops (`--crop 3`).
