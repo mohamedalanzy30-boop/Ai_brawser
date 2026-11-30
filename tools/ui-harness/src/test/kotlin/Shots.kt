@@ -63,6 +63,10 @@ class Shots {
         listOf("https://en.wikipedia.org/wiki/Video_super-resolution" to "Video super-resolution - Wikipedia",
                "https://www.youtube.com/watch?v=abc" to "مراجعة جالكسي S25 الترا: هل يستحق الترقية؟ تجربة كاملة بعد شهر من الاستخدام اليومي",
                "https://www.google.com/search?q=x" to "", "https://github.com/" to "GitHub").forEachIndexed { i, (u, t) -> h.put(org.json.JSONObject().put("u", u).put("t", t).put("d", now - i * 3_600_000L)) }
+        // what the phone showed (2026-11-30): the same search saved many times a minute apart, plus older days
+        for (i in 0 until 6) h.put(org.json.JSONObject().put("u", "https://www.google.com/search?q=youtube&ei=$i").put("t", "youtube - بحث Google").put("d", now - 60_000L * i))
+        h.put(org.json.JSONObject().put("u", "https://m.youtube.com/").put("t", "YouTube").put("d", now - 26 * 3_600_000L))
+        h.put(org.json.JSONObject().put("u", "https://ar.wikipedia.org/wiki/x").put("t", "تحسين دقة الفيديو - ويكيبيديا").put("d", now - 75 * 3_600_000L))
         java.io.File(app.filesDir, "history.json").writeText(h.toString())
         com.aib.browser.Resume.save(app, "https://example.com/movie1", "فيلم الرحلة الطويلة", 40 * 60_000L, 120 * 60_000L)
         com.aib.browser.Resume.save(app, "https://example.com/ep2", "", 10 * 60_000L, 45 * 60_000L)
@@ -94,7 +98,6 @@ class Shots {
             field("web").setBackgroundColor(0)
             field("refresher").background = android.graphics.drawable.BitmapDrawable(a.resources, android.graphics.BitmapFactory.decodeFile(path))
         }
-        System.getenv("THEME")?.let { a.getSharedPreferences("enhance", 0).edit().putString("theme", it).commit(); call(a, "applyTheme", it == "glass") }
         call(a, "showAddress", "https://en.wikipedia.org/wiki/Video_super-resolution")
         shot(a, "${lang}_01_page")
         call(a, "startEdit")

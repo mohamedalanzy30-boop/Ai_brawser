@@ -18,32 +18,27 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 
-/** Small iOS-style UI kit (dark appearance): grouped lists, segmented controls, glass bars, sheets. */
+/** Small iOS-style UI kit (dark appearance): grouped lists, segmented controls, floating liquid-glass bars, sheets. */
 object Ui {
     /**
-     * Two looks: "liquid glass" (default: translucent tinted glass with a light rim and a sheen, floating bars) and
-     * "classic" (the earlier opaque iOS dark look). Colours that differ are read through getters, so the same
-     * screens draw either look. Glass text colours are checked (WCAG AA) on the worst case: a white page dimmed
-     * behind a sheet, seen through the glass card.
+     * Liquid glass: translucent tinted glass with a light rim and a sheen, floating bars. Text colours are checked
+     * (WCAG AA) on the worst case: a white page dimmed behind a sheet, seen through the glass card.
      */
-    @JvmStatic var glass = true
-
     const val BG = 0xFF000000.toInt()            // systemBackground (dark)
-    val SHEET get() = if (glass) 0xE61C1C1E.toInt() else 0xFF1C1C1E.toInt()   // glass: 90% so text stays readable over any page
-    val CARD get() = if (glass) 0x1AFFFFFF else 0xFF2C2C2E.toInt()
-    val FIELD get() = if (glass) 0x1FFFFFFF else 0xFF2C2C2E.toInt()
-    val SEPARATOR get() = if (glass) 0x24FFFFFF else 0xFF38383A.toInt()
+    const val SHEET = 0xF21C1C1E.toInt()         // 95%: frosted, but a busy page behind never shows through the text
+    const val CARD = 0x1AFFFFFF
+    const val FIELD = 0x1FFFFFFF
+    const val SEPARATOR = 0x24FFFFFF
     const val LABEL = 0xFFFFFFFF.toInt()
-    // text colours are checked against WCAG AA (4.5:1 for normal text) on the darkest and lightest surface they sit on
-    val SECONDARY get() = if (glass) 0xFFAEAEB2.toInt() else 0xFF98989D.toInt()   // glass 4.8:1, classic 4.85:1 on CARD
-    val CHEVRON get() = if (glass) 0xFF98989D.toInt() else 0xFF8E8E93.toInt()     // graphics need 3:1
-    val LINK get() = if (glass) 0xFF6CB4FF.toInt() else 0xFF409CFF.toInt()        // glass 4.9:1, classic 4.92:1 on CARD
+    const val SECONDARY = 0xFFAEAEB2.toInt()     // 4.8:1 on CARD
+    const val CHEVRON = 0xFF98989D.toInt()       // graphics need 3:1
+    const val LINK = 0xFF6CB4FF.toInt()          // 4.9:1 on CARD
     const val BLUE = 0xFF0A84FF.toInt()
-    /** Toolbar icons: white on glass (as tinted glass bars do), blue on the classic bar. */
-    val ACTION get() = if (glass) LABEL else BLUE
+    /** Toolbar icons: white, as on tinted glass bars. */
+    const val ACTION = LABEL
     const val GREEN = 0xFF30D158.toInt()
-    val RED get() = if (glass) 0xFFFF8A80.toInt() else 0xFFFF6961.toInt()       // glass 4.8:1, classic 4.94:1 on CARD
-    val RIPPLE get() = if (glass) 0x33FFFFFF else 0x26FFFFFF
+    const val RED = 0xFFFF8A80.toInt()           // 4.8:1 on CARD
+    const val RIPPLE = 0x33FFFFFF
     const val AI = 0xFFBF5AF2.toInt()            // systemPurple, used for the AI features
     val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
@@ -94,7 +89,6 @@ object Ui {
     /** Glass press: the control swells a little with a springy overshoot and settles back, like a drop of liquid. */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     fun liquidPress(v: View) {
-        if (!glass) return
         v.setOnTouchListener { view, e ->
             when (e.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> view.animate().scaleX(1.14f).scaleY(1.14f).setDuration(140).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
@@ -124,7 +118,7 @@ object Ui {
     fun switch(a: Activity, on: Boolean, onChange: (Boolean) -> Unit) = Switch(a).apply {
         isChecked = on
         thumbTintList = ColorStateList.valueOf(Color.WHITE)
-        trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(GREEN, if (glass) 0x40FFFFFF else 0xFF39393D.toInt()))
+        trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(GREEN, 0x40FFFFFF))
         trackTintMode = android.graphics.PorterDuff.Mode.SRC
         setOnCheckedChangeListener { _, c -> onChange(c) }
     }
@@ -132,7 +126,7 @@ object Ui {
     /** Grouped inset list ("Settings" style). */
     class Group(private val a: Activity, parent: LinearLayout, header: String?, footer: String? = null) {
         // glass cards: a lighter pane with a hairline rim, larger corners (the glass look is rounder)
-        val card = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; background = if (glass) round(a, CARD, 20, 0x1FFFFFFF) else round(a, CARD, 12); clipToOutline = glass }
+        val card = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; background = round(a, CARD, 20, 0x1FFFFFFF); clipToOutline = true }
         private var rows = 0
         init {
             // header/footer: start-aligned (right in Arabic), relative padding so both directions get the same inset
@@ -142,8 +136,8 @@ object Ui {
             if (footer != null) parent.addView(text(a, footer, 13f, SECONDARY).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPaddingRelative(dp(a, 16), dp(a, 8), dp(a, 16), 0) })
         }
         /** Every row is at least 48dp tall (minimum touch target) and keeps the iOS 16dp leading inset. */
-        private fun row(): LinearLayout {
-            if (rows++ > 0) card.addView(View(a).apply { setBackgroundColor(SEPARATOR) }, LinearLayout.LayoutParams(-1, 1).apply { marginStart = dp(a, 16) })
+        private fun row(inset: Int = 16): LinearLayout {
+            if (rows++ > 0) card.addView(View(a).apply { setBackgroundColor(SEPARATOR) }, LinearLayout.LayoutParams(-1, 1).apply { marginStart = dp(a, inset) })
             val r = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(a, 48); setPaddingRelative(dp(a, 16), dp(a, 6), dp(a, 12), dp(a, 6)) }
             card.addView(r, LinearLayout.LayoutParams(-1, -2)); return r
         }
@@ -175,6 +169,22 @@ object Ui {
             pressable(r, title, onClick)
             return r
         }
+        /**
+         * Page row (history, saved pages...): a coloured initial badge for the site, title on one line, the site
+         * underneath, and a short time at the end. No chevron: tapping opens the page, as in a browser history.
+         */
+        fun entry(title: String, site: String, meta: String, onClick: () -> Unit): View {
+            val r = row(60) // separator starts under the text, not under the badge
+            r.addView(badge(a, site.ifEmpty { title }), LinearLayout.LayoutParams(dp(a, 32), dp(a, 32)).apply { marginEnd = dp(a, 12) })
+            val texts = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(text(a, title, 16f).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+            if (site.isNotEmpty()) texts.addView(text(a, site, 13f, SECONDARY).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.MIDDLE; textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+            r.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            if (meta.isNotEmpty()) r.addView(text(a, meta, 13f, SECONDARY).apply { setSingleLine(); setPaddingRelative(dp(a, 8), 0, 0, 0) })
+            r.minimumHeight = dp(a, 56)
+            pressable(r, title, onClick)
+            return r
+        }
         /** Row that does something right away (copy, clear...): centred coloured title, no chevron, as in iOS. */
         fun action(title: String, color: Int = LINK, onClick: () -> Unit): View {
             val r = row()
@@ -190,6 +200,16 @@ object Ui {
         }
     }
 
+    /** Site badge: the site's first letter on a colour picked from its name (same site, same colour), no network needed. */
+    fun badge(a: Activity, site: String): TextView {
+        val name = site.removePrefix("www.").removePrefix("m.")
+        val colors = intArrayOf(0xFF5E5CE6.toInt(), 0xFF0A6CD6.toInt(), 0xFF1F7F93.toInt(), 0xFFB5651D.toInt(), 0xFFC2334D.toInt(), 0xFF2E8540.toInt(), 0xFF8E44AD.toInt(), 0xFF7D6B55.toInt())
+        return text(a, name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "•", 15f, LABEL, bold = true).apply {
+            gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            background = round(a, colors[Math.floorMod(name.hashCode(), colors.size)], 10, 0x33FFFFFF)
+        }
+    }
+
     /** Empty-list message, centred in the sheet (instead of an empty card). */
     fun empty(a: Activity, parent: LinearLayout, message: String) {
         parent.addView(text(a, message, 15f, SECONDARY).apply { gravity = Gravity.CENTER; setPadding(dp(a, 24), dp(a, 32), dp(a, 24), dp(a, 32)) }, LinearLayout.LayoutParams(-1, -2))
@@ -197,10 +217,10 @@ object Ui {
 
     fun segmentedControl(a: Activity, labels: Array<String>, selected: Int, onPick: (Int) -> Unit): LinearLayout {
         // glass: a recessed capsule track; the chosen option is a raised glass lens
-        val bar = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; background = if (glass) round(a, 0x33000000, 18) else round(a, SHEET, 9); setPadding(dp(a, 2), dp(a, 2), dp(a, 2), dp(a, 2)) }
+        val bar = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; background = round(a, 0x33000000, 18); setPadding(dp(a, 2), dp(a, 2), dp(a, 2), dp(a, 2)) }
         val views = ArrayList<TextView>()
         fun paint(sel: Int) = views.forEachIndexed { i, v ->
-            v.background = if (i == sel) (if (glass) glass(a, 16, 0x38FFFFFF) else round(a, 0xFF636366.toInt(), 7)) else null; v.typeface = if (i == sel) MEDIUM else Typeface.DEFAULT; v.isSelected = i == sel
+            v.background = if (i == sel) glass(a, 16, 0x38FFFFFF) else null; v.typeface = if (i == sel) MEDIUM else Typeface.DEFAULT; v.isSelected = i == sel
         }
         labels.forEachIndexed { i, l ->
             val v = text(a, l, 13f).apply {
@@ -237,14 +257,14 @@ object Ui {
         val dlg = Dialog(a)
         dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val outer = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 24)) }
-        outer.addView(View(a).apply { background = round(a, if (glass) 0x59FFFFFF else 0xFF636366.toInt(), 3); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
+        outer.addView(View(a).apply { background = round(a, 0x59FFFFFF, 3); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
             LinearLayout.LayoutParams(dp(a, 36), dp(a, 5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(a, 8) })
         // title stays centred: same-width boxes on both sides ("Done" on the end side, as in iOS)
         val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(View(a), LinearLayout.LayoutParams(dp(a, 64), 1))
         head.addView(text(a, title, 17f, bold = true).apply { gravity = Gravity.CENTER; setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; isFocusable = true
             if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true }, LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(text(a, "تم", 17f, if (glass) LINK else BLUE, bold = true).apply {
+        head.addView(text(a, "تم", 17f, LINK, bold = true).apply {
             gravity = Gravity.CENTER; setOnClickListener { dlg.dismiss() }
             background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(RIPPLE), null, round(a, Color.WHITE, 12))
         }, LinearLayout.LayoutParams(dp(a, 64), dp(a, 48)))
@@ -253,17 +273,19 @@ object Ui {
         build(col, dlg)
         val maxH = (a.resources.displayMetrics.heightPixels * 0.86).toInt()
         // space above the scrolling part: grabber 5 + 8, header 48, top padding 8, bottom 24 (dp)
-        outer.addView(MaxScroll(a, maxH - dp(a, 93)).apply { addView(col); isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER },
+        col.setPadding(0, 0, 0, dp(a, 12)) // the last card never sits on the sheet's edge
+        outer.addView(MaxScroll(a, maxH - dp(a, 93)).apply { addView(col); isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(dp(a, 28)) }, // a cut list fades out instead of ending on a hard line
             LinearLayout.LayoutParams(-1, if (full) 0 else -2, if (full) 1f else 0f))
-        val corner = dp(a, if (glass) 28 else 14).toFloat()
+        val corner = dp(a, 28).toFloat()
         val radii = FloatArray(8) { i -> if (i < 4) corner else 0f }
         // glass: the rim and sheen sit on the content; the window keeps a plain rounded shape so the system blur follows its corners
-        val blur = glass && Build.VERSION.SDK_INT >= 31 && a.windowManager.isCrossWindowBlurEnabled
-        if (glass) outer.background = GlassDrawable(a.resources.displayMetrics.density, Color.TRANSPARENT, radii, a.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+        val blur = Build.VERSION.SDK_INT >= 31 && a.windowManager.isCrossWindowBlurEnabled
+        outer.background = GlassDrawable(a.resources.displayMetrics.density, Color.TRANSPARENT, radii, a.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
         dlg.setContentView(outer)
         dlg.window?.apply {
             // without system blur (battery saver, older Android) the glass is nearly opaque so text stays readable
-            setBackgroundDrawable(GradientDrawable().apply { setColor(if (glass && !blur) 0xF51C1C1E.toInt() else SHEET); cornerRadii = radii })
+            setBackgroundDrawable(GradientDrawable().apply { setColor(if (!blur) 0xF51C1C1E.toInt() else SHEET); cornerRadii = radii })
             setGravity(Gravity.BOTTOM)
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, if (full) maxH else ViewGroup.LayoutParams.WRAP_CONTENT)
             setWindowAnimations(android.R.style.Animation_InputMethod)
