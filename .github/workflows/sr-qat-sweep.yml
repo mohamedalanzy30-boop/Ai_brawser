@@ -83,7 +83,7 @@ jobs:
           { echo "### ${{ matrix.id }} (${{ matrix.env }}, data ${{ matrix.data }}, encodings ${{ matrix.base }})"; echo '```'
             for AR in 79 68; do echo "HTP v$AR synthetic"; HTP_ARCH=$AR $RUNNER_TEMP/qv/bin/python tools/srq/htp_eval.py $D/f64.onnx $D/${{ matrix.id }}.onnx 2>&1 | grep -E "max|rror"
               echo "HTP v$AR held-out real crops"; HTP_ARCH=$AR $RUNNER_TEMP/qv/bin/python tools/srq/texture_eval.py $D/heldout.rgb $D/f64.onnx $D/${{ matrix.id }}.onnx 2>&1 | grep -E "^std|minPSNR|rror"; done
-            echo '```'; } | tee result.md >> $GITHUB_STEP_SUMMARY
+            echo '```'; } > result.md; cat result.md; cat result.md >> $GITHUB_STEP_SUMMARY
           cp result.md $D/${{ matrix.id }}.md
       - uses: actions/upload-artifact@v4
         with:
@@ -106,4 +106,4 @@ jobs:
           { echo "### baseline W8A8 MinMax (BBB encodings / mix encodings)"; echo '```'
             for AR in 79 68; do echo "HTP v$AR"; HTP_ARCH=$AR $RUNNER_TEMP/qv/bin/python tools/srq/htp_eval.py $D/f64.onnx $D/a8w8_mm.onnx $D/a8w8_mm_mix.onnx 2>&1 | grep -E "max|rror"
               HTP_ARCH=$AR $RUNNER_TEMP/qv/bin/python tools/srq/texture_eval.py $D/heldout.rgb $D/f64.onnx $D/a8w8_mm.onnx $D/a8w8_mm_mix.onnx 2>&1 | grep -E "^std|minPSNR|rror"; done
-            echo '```'; } >> $GITHUB_STEP_SUMMARY
+            echo '```'; } | tee -a $GITHUB_STEP_SUMMARY
