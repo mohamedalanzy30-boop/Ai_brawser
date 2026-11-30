@@ -190,6 +190,14 @@ object Ui {
         }
     }
 
+    /** Frame whose height follows its width (page thumbnails keep the shape of the captured page). */
+    class Ratio(a: Activity, private val ratio: Float) : android.widget.FrameLayout(a) {
+        override fun onMeasure(w: Int, h: Int) {
+            val width = View.MeasureSpec.getSize(w)
+            super.onMeasure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec((width * ratio).toInt(), View.MeasureSpec.EXACTLY))
+        }
+    }
+
     /** Empty-list message, centred in the sheet (instead of an empty card). */
     fun empty(a: Activity, parent: LinearLayout, message: String) {
         parent.addView(text(a, message, 15f, SECONDARY).apply { gravity = Gravity.CENTER; setPadding(dp(a, 24), dp(a, 32), dp(a, 24), dp(a, 32)) }, LinearLayout.LayoutParams(-1, -2))

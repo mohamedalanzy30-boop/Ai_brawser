@@ -64,6 +64,16 @@ class Shots {
                "https://www.youtube.com/watch?v=abc" to "مراجعة جالكسي S25 الترا: هل يستحق الترقية؟ تجربة كاملة بعد شهر من الاستخدام اليومي",
                "https://www.google.com/search?q=x" to "", "https://github.com/" to "GitHub").forEachIndexed { i, (u, t) -> h.put(org.json.JSONObject().put("u", u).put("t", t).put("d", now - i * 3_600_000L)) }
         java.io.File(app.filesDir, "history.json").writeText(h.toString())
+        // page thumbnails (the history grid): coloured stand-ins with stripes, as the phone's screen copies would be
+        val td = java.io.File(app.filesDir, "thumbs").apply { mkdirs() }
+        listOf("https://en.wikipedia.org/wiki/Video_super-resolution" to 0xFFF2F2F2.toInt(), "https://www.youtube.com/watch?v=abc" to 0xFF0F0F0F.toInt(), "https://github.com/" to 0xFF0D1117.toInt()).forEach { (u, bg) ->
+            val b = Bitmap.createBitmap(360, 432, Bitmap.Config.ARGB_8888); val c = Canvas(b); c.drawColor(bg)
+            val p = android.graphics.Paint().apply { color = if (bg == 0xFFF2F2F2.toInt()) 0xFF9AA0A6.toInt() else 0xFF5F6368.toInt() }
+            for (y in 0 until 12) c.drawRect(24f, 40f + y * 32, 24f + (200 + (y * 53) % 110), 52f + y * 32, p)
+            p.color = 0xFFE53935.toInt(); if (u.contains("youtube")) c.drawRect(0f, 60f, 360f, 262f, p)
+            val md = java.security.MessageDigest.getInstance("MD5").digest(u.toByteArray()).joinToString("") { "%02x".format(it) }
+            java.io.File(td, "$md.jpg").outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+        }
         com.aib.browser.Resume.save(app, "https://example.com/movie1", "فيلم الرحلة الطويلة", 40 * 60_000L, 120 * 60_000L)
         com.aib.browser.Resume.save(app, "https://example.com/ep2", "", 10 * 60_000L, 45 * 60_000L)
         java.io.File(app.filesDir, "saved").mkdirs(); java.io.File(app.filesDir, "saved/مقالة محفوظة عن رفع الدقة_1700000000000.mht").writeText("x")
@@ -107,6 +117,7 @@ class Shots {
         }
         for ((i, s) in listOf("showSettings", "showHistory", "showDownloads", "showSaved", "showContinue", "showLog").withIndex()) {
             call(a, s)
+            if (s == "showHistory") { Thread.sleep(800); ShadowLooper.idleMainLooper() } // thumbnails decode off the main thread
             val d = ShadowDialog.getLatestDialog()
             shot(a, "${lang}_0${i + 3}_$s", d)
             // the whole sheet content, unclipped (to read every row)

@@ -817,6 +817,7 @@ class MainActivity : Activity() {
             Uri.parse(url).host?.let { upgraded.remove(it) } // https worked: no http fallback needed for this site
             if (!urlEdit.hasFocus()) showAddress(url)
             recordHistory(url, view.title); pageUrl = url; seekRestored(url)
+            ui.removeCallbacks(captureLater); ui.postDelayed(captureLater, 1500) // after the first paint settles
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) injectFallback()
         }
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) { if (!urlEdit.hasFocus()) showAddress(url) }
@@ -1114,8 +1115,115 @@ class MainActivity : Activity() {
         while (history.length() > 1500) history.remove(0)
         saveHistory()
     }
+    /* ======================= page thumbnails: the history is a grid of small pages, like Chrome's tab cards ======================= */
+    // one JPEG per page (360x432, ~25 KB), kept on the phone only, at most THUMB_MAX files (~8 MB)
+    private val thumbW = 360
+    private val thumbRatio = 1.2f
+    private val thumbMax = 300
+    private val thumbDir by lazy { java.io.File(filesDir, "thumbs") }
+    private val thumbIo = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var thumbSaves = 0
+    private fun pageKey(url: String) = url.substringBefore('#')
+    private fun thumbFile(url: String): java.io.File {
+        val md = java.security.MessageDigest.getInstance("MD5").digest(pageKey(url).toByteArray())
+        return java.io.File(thumbDir, md.joinToString("") { "%02x".format(it) } + ".jpg")
+    }
+    private val captureLater = Runnable { captureThumb() }
+    /**
+     * Copies the top of the page as it is on screen (PixelCopy: the GPU scales it, nothing is re-drawn, so it costs about
+     * a millisecond and does not touch the video upscaler). Pages still loading, video in full screen, PiP and the native player are skipped.
+     */
+    private fun captureThumb() {
+        val url = web.url ?: return
+        if (!url.startsWith("http") || customView != null || nativeOpen || web.progress < 100 || web.width == 0 || web.height == 0) return
+        if (isInPictureInPictureMode || isAd(Uri.parse(url).host)) return
+        val loc = IntArray(2); web.getLocationInWindow(loc)
+        var w = web.width; var h = (w * thumbRatio).toInt()
+        if (h > web.height) { h = web.height; w = (h / thumbRatio).toInt() } // landscape: the middle of the page
+        val x = loc[0] + (web.width - w) / 2; val y = loc[1]
+        val bmp = try { Bitmap.createBitmap(thumbW, (thumbW * thumbRatio).toInt(), Bitmap.Config.ARGB_8888) } catch (e: Throwable) { return }
+        try {
+            android.view.PixelCopy.request(window, android.graphics.Rect(x, y, x + w, y + h), bmp, { r ->
+                if (r == android.view.PixelCopy.SUCCESS) thumbIo.execute { saveThumb(url, bmp) } else bmp.recycle()
+            }, ui)
+        } catch (e: Exception) { bmp.recycle() }
+    }
+    private fun saveThumb(url: String, bmp: Bitmap) {
+        try {
+            // a page that is still one plain colour (white while loading, black video) keeps its earlier picture
+            val c0 = bmp.getPixel(0, 0); var plain = true
+            for (i in 1..63) { if (bmp.getPixel(i * 37 % bmp.width, i * 53 % bmp.height) != c0) { plain = false; break } }
+            if (plain) return
+            thumbDir.mkdirs()
+            val f = thumbFile(url); val tmp = java.io.File(thumbDir, f.name + ".tmp")
+            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 72, it) }
+            tmp.renameTo(f)
+            if (++thumbSaves % 25 == 1) pruneThumbs()
+        } catch (e: Exception) { addLog("[AIB] thumbnail failed: $e") } finally { bmp.recycle() }
+    }
+    private fun pruneThumbs() {
+        val files = thumbDir.listFiles() ?: return
+        if (files.size <= thumbMax) return
+        files.sortedBy { it.lastModified() }.take(files.size - thumbMax).forEach { it.delete() }
+    }
+    private fun clearThumbs() = thumbIo.execute { thumbDir.listFiles()?.forEach { it.delete() } }
+    /** Bumped when the history sheet is redrawn or closed: thumbnails still decoding for old cards are dropped. */
+    private var histGen = 0
+
+    private fun dayLabel(t: Long): String {
+        val c = java.util.Calendar.getInstance()
+        fun day(x: Long) = c.apply { timeInMillis = x }.let { it.get(java.util.Calendar.YEAR) * 400 + it.get(java.util.Calendar.DAY_OF_YEAR) }
+        val today = day(System.currentTimeMillis()); val d = day(t)
+        val yesterday = day(System.currentTimeMillis() - 86_400_000L)
+        return when (d) {
+            today -> "اليوم"
+            yesterday -> "أمس"
+            else -> java.text.SimpleDateFormat("EEEE d/M", java.util.Locale("ar")).format(java.util.Date(t)).replace(Regex("[٠-٩]")) { (it.value[0] - '٠').toString() }
+        }
+    }
+
+    /** One small page: its picture (or the site's first letter until there is one), title, site and time; × removes it. */
+    private fun pageCard(url: String, title: String, sub: String, gen: Int, onOpen: () -> Unit, onRemove: () -> Unit): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = if (Ui.glass) Ui.round(this@MainActivity, Ui.CARD, 18, 0x1FFFFFFF) else Ui.round(this@MainActivity, Ui.CARD, 12)
+            clipToOutline = true
+            foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(this@MainActivity, Color.WHITE, if (Ui.glass) 18 else 12))
+            setOnClickListener { ActionLog.run("فتح صفحة من السجل") { onOpen() } }
+            contentDescription = "$title، $sub"
+        }
+        val shot = Ui.Ratio(this, thumbRatio).apply { setBackgroundColor(if (Ui.glass) 0x14FFFFFF else 0xFF3A3A3C.toInt()) }
+        val host = Uri.parse(url).host?.removePrefix("www.") ?: ""
+        val letter = Ui.text(this, host.take(1).uppercase(), 34f, Ui.SECONDARY, bold = true).apply { gravity = Gravity.CENTER }
+        shot.addView(letter, FrameLayout.LayoutParams(-1, -1))
+        val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        shot.addView(img, FrameLayout.LayoutParams(-1, -1))
+        val close = ImageView(this).apply {
+            setImageResource(R.drawable.ic_clear); imageTintList = ColorStateList.valueOf(Ui.LABEL)
+            scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), Ui.round(this@MainActivity, 0x99000000.toInt(), 14), null)
+            contentDescription = "إزالة من السجل"; if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = contentDescription
+            setOnClickListener { ActionLog.run("إزالة صفحة من السجل") { onRemove() } }
+        }
+        shot.addView(close, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
+        card.addView(shot, LinearLayout.LayoutParams(-1, -2))
+        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(10), dp(8), dp(10), dp(10)) }
+        txt.addView(Ui.text(this, title, 14f, bold = true).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+        txt.addView(Ui.text(this, sub, 12f, Ui.SECONDARY).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START; textDirection = View.TEXT_DIRECTION_LOCALE })
+        card.addView(txt)
+        val f = thumbFile(url)
+        thumbIo.execute {
+            if (!f.exists() || gen != histGen) return@execute
+            val b = try { android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }) } catch (e: Throwable) { null }
+            if (b != null) ui.post { if (gen == histGen) { img.setImageBitmap(b); letter.visibility = View.GONE } }
+        }
+        return card
+    }
+
     private fun showHistory() {
+        captureThumb() // the page under the sheet gets its current picture
         Ui.sheet(this, "السجل", full = true) { col, dlg ->
+            dlg.setOnDismissListener { histGen++ }
             val search = EditText(this).apply {
                 hint = "بحث في السجل"; setHintTextColor(Ui.SECONDARY); setTextColor(Ui.LABEL); textSize = 16f; setSingleLine()
                 textDirection = View.TEXT_DIRECTION_FIRST_STRONG; imeOptions = EditorInfo.IME_ACTION_SEARCH
@@ -1124,32 +1232,51 @@ class MainActivity : Activity() {
             col.addView(search, LinearLayout.LayoutParams(-1, dp(44)))
             val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             col.addView(list)
-            val fmt = java.text.SimpleDateFormat("d/M  HH:mm", java.util.Locale.US)
+            val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
+            var limit = 40
             fun fill(q: String) {
+                val gen = ++histGen
                 list.removeAllViews()
-                val g = Ui.Group(this, list, null)
-                var shown = 0
+                // each page once (its latest visit), newest first, grouped by day, two small pages per row
+                val seen = HashSet<String>(); var shown = 0; var more = false
+                var day = ""; var row: LinearLayout? = null
+                fun closeRow() { row?.let { if (it.childCount == 1) it.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }; row = null }
                 for (i in history.length() - 1 downTo 0) {
-                    val o = history.getJSONObject(i); val u = o.optString("u"); val t = o.optString("t").ifBlank { Uri.parse(u).host ?: u }
+                    val o = history.getJSONObject(i); val u = o.optString("u"); val key = pageKey(u)
+                    if (!seen.add(key)) continue
+                    val host = Uri.parse(u).host?.removePrefix("www.") ?: u
+                    val t = o.optString("t").ifBlank { host }
                     if (q.isNotEmpty() && !u.contains(q, true) && !t.contains(q, true)) continue
-                    g.link(t, fmt.format(java.util.Date(o.optLong("d")))) { dlg.dismiss(); load(u) }
-                    if (++shown >= 200) break
+                    if (shown >= limit) { more = true; break }
+                    val d = o.optLong("d"); val label = dayLabel(d)
+                    if (label != day) {
+                        closeRow(); day = label
+                        list.addView(Ui.text(this, label, 13f, Ui.SECONDARY).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPaddingRelative(dp(4), dp(20), dp(4), dp(8)) })
+                    }
+                    val r = row ?: LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }.also { row = it; list.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }) }
+                    r.addView(pageCard(u, t, "$host · ${time.format(java.util.Date(d))}", gen,
+                        onOpen = { dlg.dismiss(); load(u) },
+                        onRemove = {
+                            for (j in history.length() - 1 downTo 0) if (pageKey(history.getJSONObject(j).optString("u")) == key) history.remove(j)
+                            saveHistory(); thumbIo.execute { thumbFile(u).delete() }; fill(q)
+                        }), LinearLayout.LayoutParams(0, -2, 1f).apply { if (r.childCount == 0) marginEnd = dp(12) })
+                    if (r.childCount == 2) row = null
+                    shown++
                 }
-                if (shown == 0) {
-                    list.removeAllViews() // no empty card
-                    Ui.empty(this, list, if (q.isEmpty()) "لم تزر أي صفحة بعد." else "لا نتائج لـ «$q».")
-                }
+                closeRow()
+                if (shown == 0) Ui.empty(this, list, if (q.isEmpty()) "لم تزر أي صفحة بعد." else "لا نتائج لـ «$q».")
+                if (more) Ui.Group(this, list, null).action("عرض المزيد") { limit += 40; fill(q) }
                 if (history.length() > 0) Ui.Group(this, list, null).action("مسح السجل", Ui.RED) {
                     // a one-tap wipe of 1,500 entries needs a confirmation
                     android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("مسح السجل؟").setMessage("ستُحذف كل الصفحات المحفوظة في السجل من هذا الجوال.")
+                        .setTitle("مسح السجل؟").setMessage("ستُحذف كل الصفحات المحفوظة في السجل وصورها المصغّرة من هذا الجوال.")
                         .setNegativeButton("إلغاء", null)
-                        .setPositiveButton("مسح") { _, _ -> ActionLog.run("مسح السجل") { while (history.length() > 0) history.remove(0); saveHistory(); fill("") } }
+                        .setPositiveButton("مسح") { _, _ -> ActionLog.run("مسح السجل") { while (history.length() > 0) history.remove(0); saveHistory(); clearThumbs(); fill("") } }
                         .show()
                 }
             }
             search.addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(e: android.text.Editable?) { fill(e?.toString()?.trim() ?: "") }
+                override fun afterTextChanged(e: android.text.Editable?) { limit = 40; fill(e?.toString()?.trim() ?: "") }
                 override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
                 override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
             })
@@ -1319,6 +1446,7 @@ class MainActivity : Activity() {
         Toast.makeText(this, "أكمل من ${(t / 60).toInt()}:${"%02d".format((t % 60).toInt())}", Toast.LENGTH_SHORT).show()
     }
 
+    override fun onPause() { ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { saveSession(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
     override fun onStart() { super.onStart(); web.onResume(); web.resumeTimers(); pollBadge() }
     override fun onDestroy() { if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); try { (web.parent as? ViewGroup)?.removeView(web); web.destroy() } catch (e: Exception) { }; super.onDestroy() }
