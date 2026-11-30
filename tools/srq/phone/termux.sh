@@ -6,7 +6,7 @@
 set -e
 N=${1:-6}
 D=$HOME/srq; mkdir -p "$D/lib"; cd "$D"
-REPO=https://github.com/mohamedalanzy30-boop/Ai_brawser
+REPO=https://github.com/mohamedalanzy30-boop/ai-browser-download
 MVN=https://repo1.maven.org/maven2
 echo "== 1/5 packages"
 pkg install -y python python-numpy python-pillow clang curl unzip >/dev/null

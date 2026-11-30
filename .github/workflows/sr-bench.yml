@@ -49,8 +49,9 @@ jobs:
           cd "$RUNNER_TEMP/bench" && zip -qr "$RUNNER_TEMP/srq-bench.zip" . && ls -la "$RUNNER_TEMP/srq-bench.zip"
       - name: Publish release sr-bench
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          DEST: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
         run: |
-          gh release delete sr-bench --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
-          gh release create sr-bench "$RUNNER_TEMP/srq-bench.zip" "$RUNNER_TEMP/calib.rgb" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release delete sr-bench --yes --cleanup-tag --repo "$DEST" || true
+          gh release create sr-bench "$RUNNER_TEMP/srq-bench.zip" "$RUNNER_TEMP/calib.rgb" --repo "$DEST" \
             --title "SR bench models (phone test)" --notes "Candidate x4v3 models for tools/srq/phone/termux.sh. Not the app." --prerelease

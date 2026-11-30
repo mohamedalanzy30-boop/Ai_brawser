@@ -29,7 +29,8 @@ jobs:
             "$FF" -loglevel error -y -i "$1" -vf "select='not(mod(n\,20))',scale=640:360:flags=bicubic" -fps_mode vfr -frames:v $2 -f rawvideo -pix_fmt rgb24 "$3" 2>&1 | tail -1
             [ -s "$3" ]; }
           # the app's calibration content (24 Big Buck Bunny frames), as published with release sr-bench
-          curl -fL -o $D/bbb.rgb https://github.com/${{ github.repository }}/releases/download/sr-bench/calib.rgb
+          curl -fL -o $D/bbb.rgb https://github.com/${{ vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download' }}/releases/download/sr-bench/calib.rgb ||
+            curl -fL -o $D/bbb.rgb https://github.com/${{ github.repository }}/releases/download/sr-bench/calib.rgb
           # real camera footage (public sample clips); whatever downloads is used
           : > $D/real.rgb
           for u in https://test-videos.co.uk/vids/jellyfish/mp4/h264/720/Jellyfish_720_10s_10MB.mp4 \
