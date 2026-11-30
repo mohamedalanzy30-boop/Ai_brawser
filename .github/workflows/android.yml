@@ -95,11 +95,15 @@ jobs:
           path: ${{ runner.temp }}/apk/ai-browser-debug.apk
       # pushes only check that the app builds; the phone download is updated only when Basil asks
       # (Actions -> Build Android APK -> Run workflow)
+      # The source repo is private; the APK goes to the public download-only repo (DOWNLOAD_REPO) with the RELEASE_TOKEN secret
+      # (fine-grained token, Contents: read and write on that repo). Without the secret it falls back to this repo's own release.
       - name: Publish APK as a release (direct download from the phone)
         if: github.event_name == 'workflow_dispatch'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          DEST: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
         run: |
-          gh release delete latest --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
-          gh release create latest "$RUNNER_TEMP/apk/ai-browser-debug.apk" --repo "$GITHUB_REPOSITORY" \
+          gh release delete latest --yes --cleanup-tag --repo "$DEST" || true
+          gh release create latest "$RUNNER_TEMP/apk/ai-browser-debug.apk" --repo "$DEST" \
             --title "AI Browser (debug APK)" --notes "Debug build for Android. Install and allow unknown sources." --prerelease
+          echo "APK: https://github.com/$DEST/releases/download/latest/ai-browser-debug.apk"

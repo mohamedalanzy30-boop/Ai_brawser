@@ -116,7 +116,7 @@ class BenchActivity : Activity() {
         val dir = File(filesDir, "bench")
         val zip = File(filesDir, "srq-bench.zip")
         say("downloading models (release sr-bench)…")
-        var url = URL("https://github.com/mohamedalanzy30-boop/Ai_brawser/releases/download/sr-bench/srq-bench.zip")
+        var url = URL("https://github.com/mohamedalanzy30-boop/ai-browser-download/releases/download/sr-bench/srq-bench.zip")
         var c: HttpURLConnection
         var hops = 0
         while (true) { // GitHub redirects to its object store
