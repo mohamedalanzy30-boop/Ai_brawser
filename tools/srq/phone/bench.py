@@ -27,7 +27,10 @@ def srun(model, be, inp, outp, runs):
     if not line.startswith('ok'):
         return {'error': (line or r.stderr.strip())[:300]}
     d = dict(kv.split('=') for kv in line.split()[1:])
-    return {k: (v if k == 'out' else float(v)) for k, v in d.items()}
+    d = {k: (v if k == 'out' else float(v)) for k, v in d.items()}
+    why = [l for l in r.stderr.splitlines() if l.startswith('npu_only_failed')]
+    if why: d['npu_only_failed'] = why[0][len('npu_only_failed: '):][:300]
+    return d
 
 
 def save_png(arr, path):
@@ -89,6 +92,8 @@ for t in man['timing']:
     if 'error' in r:
         say(f'{t["file"]:30s} FAILED: {r["error"]}')
     else:
+        if r.get('npu_only_failed') and not results.get('_why'):
+            results['_why'] = 1; say('  not all on the NPU because: ' + r['npu_only_failed'])
         say(f'{t["file"]:30s} median {r["median_ms"]:6.1f} ms  min {r["min_ms"]:6.1f}  first {r["first_ms"]:7.1f}  compile {r["load_ms"]/1000:5.1f} s  NPU {"part" if r["cpu_fallback"] else "all"}')
 json.dump(results, open(os.path.join(out, 'results.json'), 'w'), indent=1)
 say('\ndone')

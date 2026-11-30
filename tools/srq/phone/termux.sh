@@ -21,6 +21,8 @@ unzip -oqj ort.aar 'jni/arm64-v8a/libonnxruntime.so' -d lib
 unzip -oq ort.aar 'headers/*'
 unzip -oqj qnn.aar 'jni/arm64-v8a/libQnnHtp.so' 'jni/arm64-v8a/libQnnHtpV79*' 'jni/arm64-v8a/libQnnHtpV68*' 'jni/arm64-v8a/libQnnSystem.so' 'jni/arm64-v8a/libQnnHtpPrepare.so' -d lib
 echo "== 4/5 compile"
+RAW=https://raw.githubusercontent.com/mohamedalanzy30-boop/Ai_brawser/claude/project-thread-vr6re8/tools/srq
+for f in phone/srrun.c phone/bench.py metrics.py testset.py; do curl -fsSL -o "bench/${f#phone/}" "$RAW/$f"; done  # latest code without rebuilding the models
 clang -O2 bench/srrun.c -I headers -L lib -lonnxruntime -Wl,-rpath,"$D/lib" -o srrun
 export SRQ_LIB="$D/lib" LD_LIBRARY_PATH="$D/lib" ADSP_LIBRARY_PATH="$D/lib;/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp;/dsp"
 echo "== 5/5 bench (compiling each model for the NPU takes a while, ~5-15 min in all)"

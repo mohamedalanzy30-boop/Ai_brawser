@@ -29,7 +29,11 @@ static int make_session(OrtEnv *env, const char *model, const char *be, int no_f
   }
   OrtStatus *st = A->CreateSession(env, model, so, out);
   A->ReleaseSessionOptions(so);
-  if (st) { if (!no_fallback || strcmp(be, "cpu") == 0) fprintf(stdout, "fail %s\n", A->GetErrorMessage(st)); A->ReleaseStatus(st); return 1; }
+  if (st) {
+    if (!no_fallback || strcmp(be, "cpu") == 0) fprintf(stdout, "fail %s\n", A->GetErrorMessage(st));
+    else fprintf(stderr, "npu_only_failed: %s\n", A->GetErrorMessage(st));  /* why the model did not run fully on the NPU */
+    A->ReleaseStatus(st); return 1;
+  }
   return 0;
 }
 
@@ -37,7 +41,7 @@ int main(int argc, char **argv) {
   if (argc < 6) { fprintf(stderr, "usage: srrun MODEL htp|htp16|cpu IN.f32 OUT.f32 RUNS\n"); return 2; }
   A = OrtGetApiBase()->GetApi(ORT_API_VERSION);
   const char *model = argv[1], *be = argv[2]; int runs = atoi(argv[5]); if (runs < 1) runs = 1;
-  OrtEnv *env; CK(A->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "srrun", &env));
+  OrtEnv *env; CK(A->CreateEnv(getenv("SRQ_VERBOSE") ? ORT_LOGGING_LEVEL_VERBOSE : ORT_LOGGING_LEVEL_WARNING, "srrun", &env));
   double t0 = now_ms(); OrtSession *s = NULL; int fallback = 0;
   if (make_session(env, model, be, 1, &s)) { fallback = 1; if (make_session(env, model, be, 0, &s)) return 1; }
   double load = now_ms() - t0;
