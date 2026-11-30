@@ -165,7 +165,7 @@ class BenchActivity : Activity() {
             "colour" to make { c, _, _ -> col[c] }, "ramp" to make { _, _, x -> 0.2 + 0.6 * x / (n - 1) })
     }
 
-    /** Flattest 64x64 crops (luma std <= 6 grey levels) of each photo after a 4x downscale, up to 4 per photo. */
+    /** The 4 flattest 64x64 crops of each photo after a 4x downscale (name carries their luma std in grey levels). */
     private fun cameraCrops(): LinkedHashMap<String, Img> {
         val out = LinkedHashMap<String, Img>()
         for ((pi, u) in photos.withIndex()) {
@@ -185,7 +185,7 @@ class BenchActivity : Activity() {
                         s += l; s2 += l * l
                     }
                     val m = s / 4096; val sd = sqrt(max(0.0, s2 / 4096 - m * m))
-                    if (sd <= 6.0) cands.add(Triple(sd, y, x))
+                    cands.add(Triple(sd, y, x))
                     x += 32
                 }
                 y += 32
@@ -200,7 +200,7 @@ class BenchActivity : Activity() {
                         val p = px[(cy + yy) * w + cx + xx]
                         a[yy * 64 + xx] = (p shr 16 and 255) / 255f; a[4096 + yy * 64 + xx] = (p shr 8 and 255) / 255f; a[8192 + yy * 64 + xx] = (p and 255) / 255f
                     }
-                    out["cam${pi + 1}_${cy}_$cx"] = Img(64, 64, a)
+                    out["cam${pi + 1}_sd%.1f".format(cands.first { it.second == cy && it.third == cx }.first)] = Img(64, 64, a)
                 }
                 if (taken.size >= 4) break
             }
@@ -290,6 +290,22 @@ class BenchActivity : Activity() {
         }
     }
 
+    /** Which nodes leave the NPU, and why: ORT logs placements at VERBOSE to logcat; an app may read its own log. */
+    private fun placement(model: File, backend: String) {
+        try {
+            val since = "%.3f".format(java.util.Locale.US, System.currentTimeMillis() / 1000.0)
+            val o = opts(backend, false).apply { setSessionLogLevel(ai.onnxruntime.OrtLoggingLevel.ORT_LOGGING_LEVEL_VERBOSE) }
+            env.createSession(model.absolutePath, o).close()
+            Thread.sleep(300)
+            val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "brief", "-T", since, "--pid", android.os.Process.myPid().toString()))
+            val lines = p.inputStream.bufferedReader().readLines()
+            val keep = lines.filter { l -> listOf("placed on", "CPUExecutionProvider", "nsupported", "Validation", "not supported", "fail", "Fail").any { l.contains(it) } }
+                .map { it.substringAfter("): ").take(200) }.distinct()
+            say("   placement ${model.name}: " + if (keep.isEmpty()) "(no placement lines in log, ${lines.size} lines read)" else "")
+            keep.take(30).forEach { say("     $it") }
+        } catch (e: Throwable) { say("   placement check failed: ${e.message?.take(160)}") }
+    }
+
     // ---------------------------------------------------------------- bench
     private fun f(x: Double, d: Int = 2) = if (x.isInfinite()) "inf" else "%.${d}f".format(x)
 
@@ -308,6 +324,10 @@ class BenchActivity : Activity() {
         for ((k, v) in inputs) ref[k] = run(File(acc, "float.onnx"), "cpu", v.chw, shape64, 1, true).out!!
         say("float (CPU fp32) amplitude: " + ref.entries.joinToString(", ") { "${it.key} ${f(amplitude(it.value, 256, 256))}" })
 
+        say("\n== Which nodes run on the CPU instead of the NPU ==")
+        placement(File(acc, "a16w8_mm.onnx"), "htp")
+        placement(File(acc, "float.onnx"), "htp16")
+        placement(File(dir, "models/time/a8w8-854x480.onnx"), "htp")
         say("\n== Accuracy on the NPU (64x64 inputs, same encodings as the video models) ==")
         say("candidate              max-amp min-PSNR NPU   per input amp/PSNR")
         val cands = man.getJSONArray("candidates")
