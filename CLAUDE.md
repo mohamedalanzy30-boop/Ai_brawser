@@ -106,6 +106,16 @@ CI a8w8_qat (BBB-trained) 42 / 38 / 28.3 (textured amp 3.2, worse), cam-trained 
 QAT on cam+BBB frames, QAT_FLAT 0.3, 800 steps (local): worse (sim v79 1.89, v68 1.68, textured PSNR 25.8) — dropped; c9efdb6 a8w8_qat stays the best.
 The torch fake-quant matches the HTP amplitudes but not pixel for pixel (mean |diff| 2-4.5 grey levels), so textured-PSNR gains in training do not transfer reliably.
 Asked Basil (2026-11-30 19:30) whether PSNR >= 37 applies only to flat / near-flat inputs (recommended) or to all images.
+QAT sweep on GitHub (`sr-qat-sweep.yml`, run 46463483066; results via `sr-qat-report.yml` because artifacts are not downloadable from the sandbox).
+Real data = public sample clips (jellyfish, samplelib); held-out = samplelib sample-20s (no truly flat area: flattest std 24). HTP sim, synthetic max amp v79/v68, held-out min PSNR flat/med/tex (v79):
+| id | setting | v79 | v68 | held-out PSNR |
+|---|---|---|---|---|
+| A | BBB only, 600 st (= phone a8w8_qat) | 0.47 | 0.79 | 32.8 / 27.2 / 29.5 |
+| **B** | real+BBB, 1000 st | 0.81 | 0.51 | **36.1 / 30.4 / 32.4** |
+| D | real+BBB, phase weight 1 | 1.02 | 0.95 | 34.9 / 29.0 / 31.4 |
+| E | real+BBB, encodings calibrated on real+BBB | 0.84 | 0.73 | 34.6 / 29.2 / 32.1 |
+| F | real only, 70% flat synthetic | 0.61 | 0.81 | 34.0 / 28.8 / 31.8 (lowest real-crop amp) |
+B and F go to the phone as `qat_mix` / `qat_real` (sr-bench build after 2026-11-30 20:45).
 The fastrpc "open_shell ... Permission denied" lines in the placement log are benign (compile > 0 s, ms per frame, "all NPU").
 
 ### Errors / dead ends
