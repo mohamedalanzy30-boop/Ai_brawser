@@ -60,6 +60,14 @@ class BenchActivity : Activity() {
         scroll = ScrollView(this).apply { addView(logView) }
         root.addView(row)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        // targetSdk 35 draws edge to edge: keep the buttons below the status bar / camera cutout and above the navigation bar
+        root.setOnApplyWindowInsetsListener { v, ins ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val i = ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                v.setPadding(24 + i.left, 24 + i.top, 24 + i.right, 24 + i.bottom)
+            } else @Suppress("DEPRECATION") v.setPadding(24, 24 + ins.systemWindowInsetTop, 24, 24 + ins.systemWindowInsetBottom)
+            ins
+        }
         setContentView(root)
         say("SR Bench. اختر صور سما صافية وحيط أبيض من الكاميرا (اختياري)، بعدين اكبس ابدأ. القياس بياخد 5-15 دقيقة.")
         say("device ${Build.MODEL} soc ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else "?"} android ${Build.VERSION.RELEASE}")
