@@ -28,6 +28,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp tools/srq/benchapp/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/sr-bench.apk"
-          gh release delete sr-bench-apk --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
-          gh release create sr-bench-apk "$RUNNER_TEMP/sr-bench.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "SR Bench (test app)" --notes "Measures the x4v3 4x4 pattern and NPU time. Separate app, does not replace the browser." --prerelease
+          # replace the asset in place (no window without a download link); create the release only the first time
+          gh release upload sr-bench-apk "$RUNNER_TEMP/sr-bench.apk" --clobber --repo "$GITHUB_REPOSITORY" ||
+            gh release create sr-bench-apk "$RUNNER_TEMP/sr-bench.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "SR Bench (test app)" --notes "Measures the x4v3 4x4 pattern and NPU time. Separate app, does not replace the browser." --prerelease
