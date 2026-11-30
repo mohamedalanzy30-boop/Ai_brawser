@@ -54,6 +54,8 @@ import java.nio.FloatBuffer
 class PlayerActivity : Activity() {
     companion object {
         const val OUT_W = 2560; const val OUT_H = 1440 // every SR model returns the picture at the screen's height
+        /** Chip name (e.g. SM8350 = Snapdragon 888, SM8750 = 8 Elite): an NPU-compiled model only runs on the chip it was compiled for */
+        val SOC: String by lazy { (if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else android.os.Build.HARDWARE).replace(Regex("[^A-Za-z0-9]"), "").ifEmpty { "soc" } }
         const val MAX_IN_W = 1174; const val MAX_IN_H = 660
         val log = ArrayDeque<String>()
         fun addLog(s: String) = synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }
@@ -515,6 +517,8 @@ class PlayerActivity : Activity() {
                 outTensor = OnnxTensor.createTensor(e, ob, longArrayOf(1, 3, OUT_H.toLong(), OUT_W.toLong())); outBuf = ob
                 // compiled copies from older app versions (one name per model before the size classes)
                 ctx.filesDir.listFiles { f -> Regex("sr_ctx_(npu|npu-a16w8)(_\\d+)?\\.onnx").matches(f.name) }?.forEach { it.delete() }
+                // compiled copies made for another chip (restored from a backup of the other phone) or before the chip was in the name
+                ctx.filesDir.listFiles { f -> f.name.startsWith("sr_ctx_") && !f.name.contains("_${SOC}_") }?.forEach { it.delete() }
             } catch (x: Throwable) { addLog("[player] SR init error: ${x.message?.take(200)}") }
         }
 
@@ -536,7 +540,7 @@ class PlayerActivity : Activity() {
                 "npu" to "realesr-x4v3-${b.w}x${b.h}.onnx")
             for ((t, file) in tries) {
                 val bytes = model(file) ?: continue
-                val tag = "sr_ctx_${t}_${b.w}x${b.h}_"
+                val tag = "sr_ctx_${t}_${b.w}x${b.h}_${SOC}_" // compiled for this chip only (Snapdragon 888 and 8 Elite differ)
                 val ctxFile = java.io.File(ctx.filesDir, "$tag${bytes.size}.onnx") // new model in an update = new compiled copy
                 ctx.filesDir.listFiles { f -> f.name.startsWith(tag) && f.name != ctxFile.name }?.forEach { it.delete() }
                 try {
