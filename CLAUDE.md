@@ -133,7 +133,7 @@ Timing a8w8 (same graph as every QAT model): 360p 24.7 ms (fits 24 and 30 fps), 
 The fastrpc "open_shell ... Permission denied" lines in the placement log are benign (compile > 0 s, ms per frame, "all NPU").
 
 ### Errors / dead ends
-- **Termux cannot use the NPU**: `/dev/fastrpc-cdsp: Permission denied` (SELinux), QNN silently falls back to the CPU. Use the SR Bench app (`tools/srq/benchapp`, release `sr-bench-apk`).
+- **Termux cannot use the NPU**: `/dev/fastrpc-cdsp: Permission denied` (SELinux), QNN silently falls back to the CPU. Use the SR Bench app (`android/srbench`, module `:srbench` of the browser build, opens models via `:media-engine` `Npu`; release `sr-bench-apk`).
 - **An app needs `<uses-native-library android:name="libcdsprpc.so" android:required="false"/>`** (targetSdk 31+), otherwise fastrpc is refused
   and ORT runs every node on the CPU without an error (seen: compile 0.0 s, seconds per frame). **The browser's manifest lacks it too**, so its NPU path never ran on the phone.
 - "PART" in the bench with QNN working = only the input QuantizeLinear and output DequantizeLinear on the CPU (normal for QDQ models).

@@ -4,7 +4,7 @@ name: SR bench package (phone test, no APK)
 on:
   push:
     branches: [claude/project-thread-vr6re8]
-    paths: ['tools/srq/**', '!tools/srq/phone/**', '!tools/srq/benchapp/**', '!tools/srq/texture_eval.py', 'tools/fix_model.py', '.github/workflows/sr-bench.yml']
+    paths: ['tools/srq/**', '!tools/srq/phone/**', '!tools/srq/texture_eval.py', 'tools/fix_model.py', '.github/workflows/sr-bench.yml']
   workflow_dispatch:
 permissions:
   contents: write
