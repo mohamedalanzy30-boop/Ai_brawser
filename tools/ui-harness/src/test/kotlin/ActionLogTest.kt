@@ -12,7 +12,7 @@ import org.robolectric.shadows.ShadowLooper
 
 /** Problems log: ordinary taps leave nothing, failures are kept (and survive a restart), a throwing button does not close the app. */
 @RunWith(org.robolectric.RobolectricTestRunner::class)
-@Config(sdk = [34], packageName = "com.aib.browser", manifest = "../../android/app/src/main/AndroidManifest.xml")
+@Config(sdk = [34], manifest = "../../android/app/src/main/AndroidManifest.xml")
 class ActionLogTest {
     private fun kind(n: String) = ActionLog.Kind.valueOf(n)
 

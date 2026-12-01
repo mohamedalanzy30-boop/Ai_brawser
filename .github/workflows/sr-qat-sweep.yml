@@ -15,8 +15,8 @@ jobs:
   prep:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: '3.12' }
       - name: Models, encodings, frames
         run: |
@@ -48,7 +48,7 @@ jobs:
           python3 tools/srq/quantize.py --frames $D/bbb.rgb --act 8 --calib-model $D/f360.onnx $D/f64.onnx:$D/a8w8_mm.onnx
           python3 tools/srq/quantize.py --frames $D/mix.rgb --act 8 --calib-model $D/f360.onnx $D/f64.onnx:$D/a8w8_mm_mix.onnx
           rm -f $D/t.rgb $D/x4v3.onnx
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: prep, path: '${{ runner.temp }}/d', retention-days: 3 }
   qat:
     needs: prep
@@ -64,10 +64,10 @@ jobs:
           - { id: E_mixcal_1000,  data: mix.rgb,  base: a8w8_mm_mix.onnx, env: 'QAT_STEPS=1000' }
           - { id: F_real_flat07,  data: real.rgb, base: a8w8_mm.onnx,     env: 'QAT_STEPS=1000 QAT_FLAT=0.7' }
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: '3.12' }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: prep, path: '${{ runner.temp }}/d' }
       - name: Train ${{ matrix.id }}
         run: |
@@ -85,7 +85,7 @@ jobs:
               echo "HTP v$AR held-out real crops"; HTP_ARCH=$AR $RUNNER_TEMP/qv/bin/python tools/srq/texture_eval.py $D/heldout.rgb $D/f64.onnx $D/${{ matrix.id }}.onnx 2>&1 | grep -E "^std|minPSNR|rror"; done
             echo '```'; } > result.md; cat result.md; cat result.md >> $GITHUB_STEP_SUMMARY
           cp result.md $D/${{ matrix.id }}.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.id }}
           path: |
@@ -96,8 +96,8 @@ jobs:
     needs: prep
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { name: prep, path: '${{ runner.temp }}/d' }
       - name: Score the untrained W8A8 encodings (reference)
         run: |

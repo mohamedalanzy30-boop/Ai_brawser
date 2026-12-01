@@ -16,7 +16,7 @@ import java.io.File
 
 @RunWith(org.robolectric.RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(shadows = [ShadowAppImageView::class], sdk = [34], qualifiers = "w412dp-h892dp-port-xxhdpi", packageName = "com.aib.browser", manifest = "../../android/app/src/main/AndroidManifest.xml")
+@Config(shadows = [ShadowAppImageView::class], sdk = [34], qualifiers = "w412dp-h892dp-port-xxhdpi", manifest = "../../android/app/src/main/AndroidManifest.xml")
 class Shots {
     private val out = File(System.getProperty("shots")).apply { mkdirs() }
     private val tag = System.getenv("TAG") ?: "after"

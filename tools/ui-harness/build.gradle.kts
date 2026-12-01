@@ -1,7 +1,7 @@
 plugins { kotlin("jvm") version "2.4.21" }
 repositories { maven("https://maven-central.storage-download.googleapis.com/maven2") }
 val repo = System.getenv("REPO") ?: rootDir.parentFile.parentFile.absolutePath // repository root
-val rv = "4.12.2"
+val rv = "4.13"
 val aa = "14-robolectric-10818077-i6"
 sourceSets {
   main { java.srcDirs("$repo/android/app/src/main/java", "stubs"); java.exclude("**/PlayerActivity.kt") ; kotlin.srcDirs("$repo/android/app/src/main/java", "stubs"); kotlin.exclude("**/PlayerActivity.kt") }
@@ -13,10 +13,10 @@ dependencies {
   testCompileOnly("org.robolectric:android-all:14-robolectric-10818077")
   testRuntimeOnly("org.robolectric:android-all-instrumented:$aa")
 }
-kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
-java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21) } }
+java { sourceCompatibility = JavaVersion.VERSION_21; targetCompatibility = JavaVersion.VERSION_21 }
 // Robolectric looks for the Android framework jar in this folder (offline): copy it from the Gradle cache before the tests run
-val copyAndroidAll by tasks.registering(Copy::class) {
+val copyAndroidAll = tasks.register<Copy>("copyAndroidAll") {
   from(configurations.testRuntimeClasspath.map { c -> c.filter { it.name.startsWith("android-all-instrumented") } })
   into(System.getenv("ROBOLECTRIC_JARS") ?: layout.buildDirectory.dir("android-all").get().asFile.absolutePath)
 }

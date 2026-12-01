@@ -16,10 +16,10 @@ jobs:
   bench:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: '3.12' }
-      - uses: actions/download-artifact@v4   # QAT sweep winners (run 46463483066)
+      - uses: actions/download-artifact@v8   # QAT sweep winners (run 46463483066)
         with: { run-id: '46463483066', github-token: '${{ github.token }}', pattern: '{A_bbb_ref,B_mix_1000,C_mix_lr5e5,F_real_flat07}', path: '${{ runner.temp }}/sweep' }
       - name: Sweep candidates
         run: |
