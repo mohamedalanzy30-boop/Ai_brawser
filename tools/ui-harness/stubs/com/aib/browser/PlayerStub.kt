@@ -1,3 +1,3 @@
 package com.aib.browser
 /** Test stand-in for the native player (needs ONNX Runtime + Media3, not available here). */
-class PlayerActivity : android.app.Activity() { companion object { val log = ArrayDeque<String>(); const val EXTRA_SELFTEST = "selftest" } }
+class PlayerActivity : android.app.Activity() { companion object { val log = ArrayDeque<String>(); const val EXTRA_SELFTEST = "selftest"; const val EXTRA_DATA_SAVER = "dataSaver" } }
