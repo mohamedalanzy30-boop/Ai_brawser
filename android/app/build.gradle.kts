@@ -3,15 +3,15 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":media-engine")) // neural / GPU video enhancement (also brings ONNX Runtime QNN + the Qualcomm runtime)
+    implementation(project(":shield"))
+    implementation(project(":data"))
+    implementation(project(":ui"))
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.2.0") // pull down to refresh
     // native player: hardware decoding + HLS
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
-    // neural super-resolution on the Snapdragon NPU (QNN execution provider, bundles the Qualcomm runtime)
-    implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0") // newest Android build of ONNX Runtime QNN
-    // newest Qualcomm QNN runtime (NPU driver libraries); ONNX Runtime 1.29 itself only asks for 2.42
-    implementation("com.qualcomm.qti:qnn-runtime:2.52.0")
 }
 
 android {
