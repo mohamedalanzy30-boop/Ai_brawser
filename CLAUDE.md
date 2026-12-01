@@ -11,6 +11,9 @@ Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapd
 - Self-test: Settings > عام > «اختبار الذكاء الاصطناعي» = PlayerActivity with extra `selftest` on `assets/selftest/clip360.mp4` (generated testsrc2, 640x360 24 fps 8 s).
   Report: `path:` GPU / NPU 8bit / NPU / NPU fp16, average / worst / p95 ms, 24 and 30 fps verdicts; logcat tag `AIBSelfTest`, `files/selftest.txt`.
   CI job `selftest-emulator` (x86_64 emulator, `-Pabi=x86_64`, no ORT libs => GPU path) starts it with `am start ... --ez aib_selftest true`.
+- Frame bridge (Phase 3 step A, measurement only, 2026-12-01): Settings > عام > «قياس جسر الإطارات (تجريبي)» or `--es aib_framebridge <url>`;
+  `assets/framebridge.js` (injected only during the run) -> WebMessageListener `AIBFrameBridge` -> `FrameBridgeProbe.kt` (NpuEnhancer 640x360 + GL upload proxy),
+  pure `FrameBridgeStats` (verdict); logcat `AIBFrameBridge`, `files/framebridge.txt`; doc + phone steps `tools/framebridge/README.md`. Not measured on a phone yet.
 - Release: R8 + shrink, not debuggable, signed only from secrets RELEASE_KEYSTORE_BASE64 / RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD
   (Basil chose a NEW key 2026-12-01: the old debug.keystore is public). `latest` stays the debug APK until Basil asks; switching to the release key needs one uninstall.
 - Local build in the Claude sandbox works: SDK from dl.google.com (cmdline-tools -> /home/user/sdk), Gradle 9.9.3, Maven Central via the googleapis mirror (init script).

@@ -4,9 +4,10 @@ val repo = System.getenv("REPO") ?: rootDir.parentFile.parentFile.absolutePath /
 val rv = "4.13"
 val aa = "14-robolectric-10818077-i6"
 // the app's sources plus the library modules they use (not media-engine: it needs ONNX Runtime);
-// PlayerActivity and the NPU self test are left out (stand-in: stubs/com/aib/browser/PlayerStub.kt)
+// PlayerActivity, the NPU self test and the frame bridge probe (uses NpuEnhancer) are left out
+// (stand-ins: stubs/com/aib/browser/PlayerStub.kt, FrameBridgeStub.kt)
 val srcs = listOf("app", "shield", "data", "ui").map { "$repo/android/$it/src/main/java" } + "stubs"
-val skip = listOf("**/PlayerActivity.kt", "**/SelfTest*.kt")
+val skip = listOf("**/PlayerActivity.kt", "**/SelfTest*.kt", "**/FrameBridgeProbe.kt")
 sourceSets {
   main { java.srcDirs(srcs); java.exclude(skip); kotlin.srcDirs(srcs); kotlin.exclude(skip) }
 }

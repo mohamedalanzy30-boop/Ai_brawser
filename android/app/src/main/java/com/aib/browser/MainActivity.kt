@@ -426,6 +426,15 @@ class MainActivity : Activity() {
         } else { prefs.edit().putBoolean("clearPending", false).apply(); start() }
         // CI / adb: am start -n com.aib.browser/.MainActivity --ez aib_selftest true
         if (intent?.getBooleanExtra("aib_selftest", false) == true) openSelfTest()
+        // adb: am start -n com.aib.browser/.MainActivity --es aib_framebridge <url>  (frame bridge measurement, logcat tag AIBFrameBridge)
+        intent?.getStringExtra(FrameBridgeProbe.EXTRA)?.let { startFrameBridge(it) }
+    }
+
+    /** Settings > عام > «قياس جسر الإطارات (تجريبي)»: measurement only (phase 3 step A), see FrameBridgeProbe. */
+    private var frameBridge: FrameBridgeProbe? = null
+    private fun startFrameBridge(url: String?) {
+        if (url == null && !videoPlaying) { Toast.makeText(this, "شغّل فيديو أولاً", Toast.LENGTH_SHORT).show(); return }
+        frameBridge?.cancel(); frameBridge = FrameBridgeProbe(this, web, ::addLog) { load(it) }.also { it.start(url) }
     }
 
     /** Settings > عام > «اختبار الذكاء الاصطناعي»: the built-in 360p clip through the native player, with a copyable report. */
@@ -956,6 +965,7 @@ class MainActivity : Activity() {
                 link("سجل المشاكل", ActionLog.count().let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showProblems() }
                 link("سجل الأخطاء (للنسخ)") { dlg.dismiss(); showLog() }
                 link("اختبار الذكاء الاصطناعي") { dlg.dismiss(); openSelfTest() }
+                link("قياس جسر الإطارات (تجريبي)") { dlg.dismiss(); startFrameBridge(null) }
             }
         }.show()
     }
@@ -1409,5 +1419,5 @@ class MainActivity : Activity() {
     override fun onPause() { ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { saveSession(); if (on("clearOnExit") && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
     override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers(); pollBadge() }
-    override fun onDestroy() { if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); try { (web.parent as? ViewGroup)?.removeView(web); web.destroy() } catch (e: Exception) { }; super.onDestroy() }
+    override fun onDestroy() { frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); try { (web.parent as? ViewGroup)?.removeView(web); web.destroy() } catch (e: Exception) { }; super.onDestroy() }
 }
