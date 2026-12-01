@@ -52,6 +52,11 @@ android {
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+            // v1 (JAR) as well as v2/v3: build 1032 had v2 only and was refused on the phone ("App not installed",
+            // file managers report "signature verification failed"); all three schemes are written explicitly
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
         // release key: only from the environment (GitHub Secrets in CI) or -P properties, never from the repository.
         // RELEASE_KEYSTORE_FILE = path of the keystore (CI decodes the secret RELEASE_KEYSTORE_BASE64 into a temp file),

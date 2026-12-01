@@ -88,6 +88,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/apk"
           cp android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/apk/ai-browser-debug.apk"
           ls -la "$RUNNER_TEMP/apk"
+      # Google's apksigner (Android SDK build-tools on the runner): the phone refuses an APK whose signature does not verify,
+      # so a bad signature stops the job here instead of being published
+      - name: Verify APK signature (apksigner)
+        run: |
+          AS=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          echo "using $AS"
+          "$AS" verify --verbose --print-certs --min-sdk-version 26 "$RUNNER_TEMP/apk/ai-browser-debug.apk"
       - uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
