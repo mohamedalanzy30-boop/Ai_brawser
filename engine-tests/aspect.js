@@ -5,7 +5,7 @@ const ENGINE = path.resolve(__dirname, '../android/app/src/main/assets/engine.js
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] })
   const page = await browser.newPage({ viewport: { width: 800, height: 700 } })
   for (const fit of ['contain', 'cover', 'fill']) {
-    await page.route('https://test.local/', r => r.fulfill({ contentType: 'text/html', body: `<body style="margin:0"><video id=v muted autoplay style="width:411px;height:319px;object-fit:${fit}"></video></body>` }))
+    await page.route('https://test.local/', r => r.fulfill({ contentType: 'text/html', body: `<body style="margin:0"><video id=v autoplay style="width:411px;height:319px;object-fit:${fit}"></video></body>` }))
     await page.goto('https://test.local/')
     await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 160; c.height = 90; const x = c.getContext('2d'); setInterval(() => { x.fillStyle = '#48c'; x.fillRect(0, 0, 160, 90) }, 33); const v = document.getElementById('v'); v.srcObject = c.captureStream(30); v.play() })
     await page.waitForFunction(() => document.getElementById('v').videoWidth > 0)
