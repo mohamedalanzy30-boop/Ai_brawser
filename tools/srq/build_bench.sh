@@ -10,6 +10,8 @@
 #   a8w8_ent      W8A8, Entropy (KL)
 #   a8w8_ent_bc   + bias correction
 #   a8w8_qat      W8A8 MinMax encodings, weights fine-tuned by QAT (QAT_STEPS set)
+# Phase 4 ladder students (tools/srq/ladder/README.md): LADDER_DIR=<pack> adds <name>_mm / <name>_qat (PSNR vs their own float)
+# and their video models (1280x720, 854x480, 960x540 -> 2560x1440) to the timing list; LADDER_ONLY=1 keeps only them + x4v3 references.
 set -euo pipefail
 SRC=$1; CAL=$2; OUT=$3
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
@@ -41,6 +43,13 @@ if [ -n "${QAT_STEPS:-}" ]; then
 fi
 # extra ready-made accuracy candidates (e.g. QAT sweep winners, same W8A8 MinMax encodings): EXTRA_ACC=dir of <id>.onnx
 if [ -n "${EXTRA_ACC:-}" ]; then cp "$EXTRA_ACC"/*.onnx "$A/"; fi
+# phase 4 ladder (tools/srq/ladder): LADDER_DIR = a pack from export.py / qat_ladder.py (acc/, time/, ladder.json);
+# its candidates are measured against their OWN float model ("ref"), output size "out"; its video models join the timing list
+if [ -n "${LADDER_DIR:-}" ]; then
+  [ -f "$LADDER_DIR/ladder.json" ] || { echo "LADDER_DIR has no ladder.json"; exit 1; }
+  cp "$LADDER_DIR"/acc/*.onnx "$A/"; (cd "$LADDER_DIR/acc" && ls *.onnx) > "$W/ladder_acc"; mkdir -p "$OUT/models/time"; cp "$LADDER_DIR"/time/*.onnx "$OUT/models/time/" 2>/dev/null || true
+  cp "$LADDER_DIR/ladder.json" "$OUT/ladder.json"
+fi
 # timing models: exactly the app's video models (input size -> 2560x1440); NPU time depends only on the precision
 T=$OUT/models/time
 for S in 640x360 854x480 960x540 1174x660; do w=${S%x*}; h=${S#*x}
@@ -63,13 +72,27 @@ for s in ['640x360', '854x480', '960x540', '1174x660']:
     w, h = map(int, s.split('x'))
     tim += [{'file': f'a16w8-{s}.onnx', 'backend': 'htp', 'size': [w, h]}, {'file': f'a8w8-{s}.onnx', 'backend': 'htp', 'size': [w, h]},
             {'file': f'float-{s}.onnx', 'backend': 'htp16', 'size': [w, h]}]
+lad = os.path.join(out, 'ladder.json')
+if os.path.exists(lad):  # phase 4 ladder: students first in the timing list (720p compile can take long; see them early)
+    L = json.load(open(lad)); cands += L['candidates']; tim = L['timing'] + tim; os.remove(lad)
+    print('ladder:', [c['id'] for c in L['candidates']], [t['file'] for t in L['timing']])
+    if os.environ.get('LADDER_ONLY'):  # short phone run: the students + the x4v3 references that matter (W8A8 QAT at 360p)
+        keep_c = {c['id'] for c in L['candidates']} | {'qat_mix_long', 'a8w8_qat', 'float'}
+        keep_t = {t['file'] for t in L['timing']} | {'a8w8-640x360.onnx'}
+        cands = [c for c in cands if c['id'] in keep_c]; tim = [t for t in tim if t['file'] in keep_t]
+        refs = {c.get('ref') for c in cands}
+        for d, keep in (('acc', {c['id'] + '.onnx' for c in cands} | refs | {'float.onnx'}), ('time', keep_t)):
+            for f in os.listdir(os.path.join(out, 'models', d)):
+                if f not in keep: os.remove(os.path.join(out, 'models', d, f))
 json.dump({'build': os.environ.get('GITHUB_SHA', 'local')[:7] + ' ' + time.strftime('%Y-%m-%d'), 'candidates': cands, 'timing': tim},
           open(os.path.join(out, 'manifest.json'), 'w'), indent=1)
 PY
 # desktop prediction for the same models (ORT CPU on the QDQ graphs); the phone numbers are the ones that count
-python3 "$HERE/sim_eval.py" "$A/float.onnx" $(ls "$A"/*.onnx | grep -v float.onnx) | tee "$OUT/sim.txt" | grep -E "MAX|model"
+# (x4v3 candidates only: the ladder students have their own float reference, tools/srq/ladder/eval.py measures them)
+touch "$W/ladder_acc"; X4=$(ls "$A"/*.onnx | grep -v float.onnx | grep -v -F -f "$W/ladder_acc" || true)
+python3 "$HERE/sim_eval.py" "$A/float.onnx" $X4 | tee "$OUT/sim.txt" | grep -E "MAX|model"
 # HTP simulator (onnxruntime-qnn, separate venv): within ~0.1 of the phone
 if [ -n "${HTP_PY:-}" ]; then for AR in 79 68; do echo "HTP v$AR"
-  HTP_ARCH=$AR "$HTP_PY" "$HERE/htp_eval.py" "$A/float.onnx" $(ls "$A"/*.onnx | grep -v float.onnx) 2>&1 | grep -E "max|rror"; done | tee "$OUT/htp_sim.txt"; fi
+  HTP_ARCH=$AR "$HTP_PY" "$HERE/htp_eval.py" "$A/float.onnx" $X4 2>&1 | grep -E "max|rror"; done | tee "$OUT/htp_sim.txt"; fi
 cp "$HERE/metrics.py" "$HERE/testset.py" "$HERE/phone/bench.py" "$HERE/phone/srrun.c" "$OUT/"
 rm -rf "$W"; ls -la "$OUT" "$OUT/models/acc" "$OUT/models/time"

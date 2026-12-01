@@ -16,6 +16,8 @@ import onnx
 import torch
 import torch.nn.functional as F
 from onnx import numpy_helper
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from qat_core import read_encodings, fq as fq_e, fq_weight, phase_spread, flat_crop, write_weights  # noqa: E402
 
 torch.manual_seed(0); torch.set_num_threads(4)
 f64, qdq64, frames_arg, out64 = sys.argv[1:5]
@@ -33,24 +35,14 @@ fi = {i.name: numpy_helper.to_array(i) for i in fm.graph.initializer}
 convs = [n for n in fm.graph.node if n.op_type == 'Conv']
 prelu_of = {n.input[0]: n for n in fm.graph.node if n.op_type == 'PRelu'}
 qm = onnx.load(qdq64)
-qi = {i.name: numpy_helper.to_array(i) for i in qm.graph.initializer}
-enc = {}
-for n in qm.graph.node:
-    if n.op_type == 'QuantizeLinear' and n.input[1] in qi:
-        zp = qi[n.input[2]]
-        enc[n.input[0]] = (float(qi[n.input[1]]), float(zp), 65535.0 if zp.dtype == np.uint16 else 255.0)
+enc, qi = read_encodings(qm)
 in_name = fm.graph.input[0].name
 d2s_out = [n.output[0] for n in fm.graph.node if n.op_type == 'DepthToSpace'][0]
 out_name = fm.graph.output[0].name
 
 
 def fq(x, name):
-    e = enc.get(name)
-    if e is None:
-        return x
-    s, z, hi = e
-    q = torch.clamp(x / s + z, 0, hi)
-    return (q + (torch.round(q) - q).detach() - z) * s
+    return fq_e(x, enc.get(name))
 
 
 W, B, SL, WS, NM = [], [], [], [], []
@@ -69,8 +61,7 @@ def net(x, quant, fuse=True):
     h = fq(x, in_name) if quant else x
     for w, b, sl, ws, nm in zip(W if quant else W0, B if quant else B0, SL, WS, NM):
         if quant:
-            q = torch.clamp(w / ws, -127, 127)
-            w = (q + (torch.round(q) - q).detach()) * ws
+            w = fq_weight(w, ws)
         h = F.conv2d(h, w, b, padding=1)
         if quant and not (fuse and sl is not None): h = fq(h, nm[0])
         if sl is not None:
@@ -99,24 +90,8 @@ def batch(n=BATCH, S=CROP):
         if torch.rand(1, generator=g).item() < 0.5: c = c.flip(2)
         out.append(c)
     for _ in range(nf):
-        base = torch.rand(3, 1, 1, generator=g) * 0.9 + 0.05
-        gy, gx = (torch.rand(2, generator=g) - 0.5) * (0.2 if torch.rand(1, generator=g).item() < 0.4 else float(os.environ.get("QAT_RAMP", "1.6")))  # gentle or steep ramp
-        ramp = gy * torch.linspace(-0.5, 0.5, S).view(1, S, 1) + gx * torch.linspace(-0.5, 0.5, S).view(1, 1, S)
-        c = base + ramp + torch.randn(3, S, S, generator=g) * 2 / 255
-        out.append(torch.round(c.clamp(0, 1) * 255) / 255)
+        out.append(flat_crop(g, S))
     return torch.stack(out), nf
-
-
-LUMA = torch.tensor([0.299, 0.587, 0.114]).view(1, 3, 1, 1)
-
-
-def phase_spread(d):
-    """d: N x 3 x H x W (student - teacher, flat crops) -> mean over N of (max - min) of the 16 position means, x255."""
-    L = (d * LUMA).sum(1)[:, 16:-16, 16:-16] * 255
-    N, H, W_ = L.shape
-    ph = L[:, :H // 4 * 4, :W_ // 4 * 4].reshape(N, H // 4, 4, W_ // 4, 4).mean(dim=(1, 3)).reshape(N, 16)
-    ph = ph - ph.mean(1, keepdim=True)
-    return ph.pow(2).mean(1).sqrt().mean()
 
 
 opt = torch.optim.Adam(W + B, lr=LR)
@@ -136,18 +111,7 @@ for it in range(STEPS + 1):
 
 
 def export(src, dst):
-    m = onnx.load(src)
-    init = {i.name: i for i in m.graph.initializer}
-    for c, w, b in zip(convs, W, B):
-        wn, bn = c.input[1], c.input[2]
-        ws = numpy_helper.to_array(init[wn + '_scale']).reshape(-1, 1, 1, 1)
-        q = np.clip(np.round(w.detach().numpy() / ws), -127, 127).astype(numpy_helper.to_array(init[wn + '_quantized']).dtype)
-        init[wn + '_quantized'].CopyFrom(numpy_helper.from_array(q, wn + '_quantized'))
-        bs = numpy_helper.to_array(init[bn + '_quantized_scale'])
-        qb = np.round(b.detach().numpy() / bs).astype(np.int32)
-        init[bn + '_quantized'].CopyFrom(numpy_helper.from_array(qb, bn + '_quantized'))
-    onnx.save(m, dst)
-    print('wrote', dst)
+    write_weights(src, dst, convs, W, B)
 
 
 export(qdq64, out64)

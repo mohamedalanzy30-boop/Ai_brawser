@@ -1,0 +1,4 @@
+.venv/
+.venv-qnn/
+out/
+.qnn-install.log
