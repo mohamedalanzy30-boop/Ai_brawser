@@ -29,6 +29,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.aib.media.SelfTestStats
 import com.aib.media.SrPipeline
 
 /**
@@ -39,6 +40,9 @@ import com.aib.media.SrPipeline
 class PlayerActivity : Activity() {
     companion object {
         val log = ArrayDeque<String>()
+        const val EXTRA_SELFTEST = "selftest"
+        const val SELFTEST_CLIP = "asset:///selftest/clip360.mp4"
+        const val SELFTEST_TAG = "AIBSelfTest"
         fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; problemOf(s) }
         private val srSlowTest = Regex("SR (\\d+x\\d+) test run on (\\S+): (\\d+)ms")
         /** The player's own diagnostics that are real problems also go to the problems log (AI fallbacks, playback errors). */
@@ -103,7 +107,8 @@ class PlayerActivity : Activity() {
         if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
-        val url = intent.getStringExtra("url") ?: run { finish(); return }
+        selfTest = intent.getBooleanExtra(EXTRA_SELFTEST, false)
+        val url = (if (selfTest) SELFTEST_CLIP else intent.getStringExtra("url")) ?: run { finish(); return }
         val ua = intent.getStringExtra("ua") ?: ""
         val headers = HashMap<String, String>()
         intent.getStringExtra("referer")?.takeIf { it.isNotEmpty() }?.let { headers["Referer"] = it; headers["Origin"] = Uri.parse(it).let { u -> "${u.scheme}://${u.host}" } }
@@ -118,7 +123,7 @@ class PlayerActivity : Activity() {
         root.addView(directView, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
 
         status = TextView(this).apply { textSize = 12f; setTextColor(0xFFB9A8FF.toInt()); setPadding(dp(10), dp(4), dp(10), dp(4)); background = pill(0x88000000.toInt(), 12) }
-        title = TextView(this).apply { textSize = 15f; setTextColor(Color.WHITE); setSingleLine(); text = intent.getStringExtra("title") ?: Uri.parse(url).host }
+        title = TextView(this).apply { textSize = 15f; setTextColor(Color.WHITE); setSingleLine(); text = if (selfTest) "اختبار الذكاء الاصطناعي" else intent.getStringExtra("title") ?: Uri.parse(url).host }
         playBtn = btn("⏸") { player.playWhenReady = !player.playWhenReady }.apply { textSize = 28f }
         val SPEEDS = floatArrayOf(1f, 1.25f, 1.5f, 2f, 0.75f)
         speedBtn = btn("1×") { val i = (SPEEDS.indexOfFirst { it == player.playbackParameters.speed } + 1) % SPEEDS.size; player.setPlaybackSpeed(SPEEDS[i]); speedBtn.text = "${SPEEDS[i]}×" }
@@ -175,7 +180,9 @@ class PlayerActivity : Activity() {
             .setTargetBufferBytes(300 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(2 * 60_000, true) // seeking back up to 2 minutes is instant
             .build()
-        player = ExoPlayer.Builder(this).setLoadControl(load).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http)).build()
+        // DefaultDataSource: http(s) still goes through the same HTTP factory; asset:// is only used by the built-in self-test clip
+        player = ExoPlayer.Builder(this).setLoadControl(load).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, http))).build()
+        if (selfTest) player.repeatMode = Player.REPEAT_MODE_ONE // loop until enough frames are measured
         // behave like a real media app: pause for calls / other audio, pause when headphones are unplugged
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         player.setHandleAudioBecomingNoisy(true)
@@ -246,6 +253,7 @@ class PlayerActivity : Activity() {
                 if (hdrDirect) return
                 renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog) { s -> ui.post { status.text = s } }.also {
                     it.aiWanted = aiWanted
+                    if (selfTest) startSelfTest(it)
                     it.start { videoSurface -> ui.post { player.setVideoSurface(videoSurface) } }
                     val vs = player.videoSize; if (vs.width > 0) it.setVideoSize(vs.width, vs.height, vs.pixelWidthHeightRatio)
                 }
@@ -261,6 +269,7 @@ class PlayerActivity : Activity() {
     private fun giveUp(why: String) {
         if (failed || isFinishing) return
         failed = true; addLog("[player] gave up before the first frame: $why")
+        if (selfTest) { finishSelfTest("the clip did not play: $why"); return }
         finish()
     }
     override fun finish() {
@@ -269,7 +278,7 @@ class PlayerActivity : Activity() {
     }
 
     private val hideControls = Runnable { controls.visibility = View.GONE }
-    private fun showControls() { controls.visibility = View.VISIBLE; ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) }
+    private fun showControls() { if (selfTestDone) return; controls.visibility = View.VISIBLE; ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) }
     private fun fmt(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
     private fun tickUi() {
         if (isFinishing) return
@@ -324,7 +333,7 @@ class PlayerActivity : Activity() {
     }
 
     override fun onPause() { super.onPause(); saveResume(); if (!isInPictureInPictureMode) player.pause() }
-    private fun saveResume() { if (::player.isInitialized && player.duration > 0) Resume.save(this, page, title.text.toString(), player.currentPosition, player.duration) }
+    private fun saveResume() { if (!selfTest && ::player.isInitialized && player.duration > 0) Resume.save(this, page, title.text.toString(), player.currentPosition, player.duration) }
 
     /* ---------- HDR: the decoder draws straight to the screen, so HDR10/HLG/Dolby Vision stay real HDR ---------- */
     @Suppress("DEPRECATION")
@@ -438,6 +447,66 @@ class PlayerActivity : Activity() {
         } catch (e: Exception) { }
     }
     override fun onPictureInPictureModeChanged(inPip: Boolean, c: android.content.res.Configuration) { super.onPictureInPictureModeChanged(inPip, c); controls.visibility = if (inPip) View.GONE else View.VISIBLE }
+    /* ---------- AI self-test (Settings > عام > «اختبار الذكاء الاصطناعي»): the built-in 360p clip through this same player ---------- */
+    private var selfTest = false
+    private var selfTestDone = false
+    private var stats: SelfTestStats? = null
+    private val selfTestStarted = System.currentTimeMillis()
+
+    private fun startSelfTest(r: SrPipeline) {
+        val s = stats ?: SelfTestStats().also { stats = it; addLog("[selftest] started") }
+        r.measureGpu = true // wait for the GPU on every frame so the GPU and NPU paths are timed the same way
+        r.onFrameTimed = { path, ms, slot, settled ->
+            s.add(path, ms, settled, slot?.let { "${it.width}x${it.height}" })
+            if (s.done) ui.post { finishSelfTest(null) }
+        }
+        // a first NPU compile can take minutes; give up after 10 minutes with what was measured
+        ui.postDelayed({ finishSelfTest("timeout after 10 minutes") }, 10 * 60_000L)
+    }
+
+    private fun finishSelfTest(problem: String?) {
+        if (selfTestDone || isDestroyed) return
+        selfTestDone = true
+        renderer?.onFrameTimed = null
+        if (::player.isInitialized) player.pause()
+        val version = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
+        val header = listOf(
+            "AI Browser $version — AI self-test",
+            "device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, chip ${com.aib.media.Npu.SOC}, Android ${android.os.Build.VERSION.RELEASE}",
+            "clip: built-in 640x360 24 fps (generated test pattern), native player path",
+            "time: ${(System.currentTimeMillis() - selfTestStarted) / 1000} s")
+        val notes = ArrayList<String>()
+        problem?.let { notes.add("problem: $it") }
+        renderer?.enhancer?.buckets?.filter { it.state != com.aib.media.SrPolicy.State.IDLE }?.forEach { b ->
+            notes.add("model ${b.width}x${b.height}: ${b.state}" + (if (b.testMs > 0) ", load test ${b.testMs} ms" else "") + (if (b.backend.isNotEmpty()) " (${b.backend})" else ""))
+        }
+        if (renderer?.enhancer?.available == false) notes.add("NPU runtime not available on this device: GPU path")
+        synchronized(log) { log.filter { it.startsWith("[player] SR ") }.takeLast(8) }.forEach { notes.add(it) }
+        val text = (stats ?: SelfTestStats()).report(header, notes)
+        try { java.io.File(filesDir, "selftest.txt").writeText(text) } catch (e: Exception) { }
+        text.lines().forEach { android.util.Log.i(SELFTEST_TAG, it) }
+        android.util.Log.i(SELFTEST_TAG, "SELFTEST DONE")
+        addLog("[selftest] done: " + text.lines().firstOrNull { it.startsWith("path:") })
+        showSelfTestReport(text)
+    }
+
+    private fun showSelfTestReport(text: String) {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(16)); background = pill(0xEE141414.toInt(), 18) }
+        panel.addView(TextView(this).apply { this.text = "نتيجة اختبار الذكاء الاصطناعي"; textSize = 18f; setTextColor(Color.WHITE) })
+        val body = TextView(this).apply { this.text = text; textSize = 13f; setTextColor(0xFFE6E6E6.toInt()); setTextIsSelectable(true); textDirection = View.TEXT_DIRECTION_LTR; setPadding(0, dp(10), 0, dp(10)) }
+        panel.addView(android.widget.ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        row.addView(btn("نسخ") {
+            (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("AI self-test", text))
+            flash("تم النسخ")
+        }, LinearLayout.LayoutParams(-2, dp(44)).apply { setMargins(0, 0, dp(10), 0) })
+        row.addView(btn("إغلاق") { finish() }, LinearLayout.LayoutParams(-2, dp(44)))
+        panel.addView(row)
+        controls.visibility = View.GONE
+        (window.decorView.findViewById<View>(android.R.id.content) as FrameLayout).addView(panel, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(40), dp(24), dp(40), dp(24)) })
+        ui.removeCallbacks(hideControls)
+    }
+
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
         saveResume()
