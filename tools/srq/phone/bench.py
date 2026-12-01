@@ -69,9 +69,14 @@ for c in man['candidates']:
         r = srun(os.path.join(acc, c['id'] + '.onnx'), c.get('backend', 'htp'), p, o, 1)
         if 'error' in r: err = r['error']; break
         fb |= int(r['cpu_fallback'])
-        y = np.fromfile(o, np.float32).reshape(1, 3, 256, 256)
+        ow, oh = c.get('out', [256, 256])  # phase 4 ladder students: own output size and own float reference
+        y = np.fromfile(o, np.float32).reshape(1, 3, oh, ow)
         save_png(y, os.path.join(out, 'png', f'{c["id"]}_{k}.png'))
-        row[k] = {'amp': metrics.pattern_amplitude(y), 'psnr': metrics.psnr(y, ref[k])}
+        rf = ref[k]
+        if c.get('ref'):
+            ro = p.replace('.in.f32', f'.{c["id"]}.ref.f32')
+            srun(os.path.join(acc, c['ref']), 'cpu', p, ro, 1); rf = np.fromfile(ro, np.float32).reshape(1, 3, oh, ow)
+        row[k] = {'amp': metrics.pattern_amplitude(y), 'psnr': metrics.psnr(y, rf)}
     if err:
         say(f'{c["id"]:22s} FAILED: {err}'); results['accuracy'][c['id']] = {'error': err}; continue
     amax = max(v['amp'] for v in row.values()); pmin = min(v['psnr'] for v in row.values())
