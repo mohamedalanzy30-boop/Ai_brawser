@@ -13,6 +13,9 @@ public final class R {
     public static final int ic_lock = 0x7f020005;
     public static final int ic_reload = 0x7f020006;
     public static final int ic_sparkle = 0x7f020007;
+    public static final int ic_star = 0x7f020008;
+    public static final int ic_star_fill = 0x7f020009;
+    public static final int ic_shield = 0x7f02000a;
   }
   public static final class mipmap {
     public static final int ic_launcher = 0x7f030000;

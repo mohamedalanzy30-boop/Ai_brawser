@@ -81,6 +81,14 @@ class Shots {
         com.aib.browser.Resume.save(app, "https://example.com/movie1", "فيلم الرحلة الطويلة", 40 * 60_000L, 120 * 60_000L)
         com.aib.browser.Resume.save(app, "https://example.com/ep2", "", 10 * 60_000L, 45 * 60_000L)
         java.io.File(app.filesDir, "saved").mkdirs(); java.io.File(app.filesDir, "saved/مقالة محفوظة عن رفع الدقة_1700000000000.mht").writeText("x")
+        // tabs (the page on screen + three sleeping ones, one never opened) and bookmarks
+        java.io.File(app.filesDir, "tabs.json").writeText("""{"cur":0,"tabs":[""" +
+            """{"id":1,"u":"https://en.wikipedia.org/wiki/Video_super-resolution","t":"Video super-resolution - Wikipedia","d":$now},""" +
+            """{"id":2,"u":"https://www.youtube.com/watch?v=abc","t":"مراجعة جالكسي S25 الترا: هل يستحق الترقية؟","d":${now - 1000}},""" +
+            """{"id":3,"u":"https://github.com/","t":"GitHub","d":${now - 2000}},{"id":4,"u":"https://ar.wikipedia.org/wiki/x","t":"","d":${now - 3000}}]}""")
+        com.aib.browser.Bookmarks.save(app, com.aib.browser.BookmarkList()
+            .add("https://github.com/", "GitHub", now - 3000).add("https://ar.wikipedia.org/wiki/x", "تحسين دقة الفيديو - ويكيبيديا", now - 2000)
+            .add("https://en.wikipedia.org/wiki/Video_super-resolution", "Video super-resolution - Wikipedia", now - 1000))
         com.aib.browser.ActionLog.init(app)
         if (com.aib.browser.ActionLog.count() == 0) {
             val K = com.aib.browser.ActionLog.Kind::class.java.enumConstants
@@ -130,6 +138,24 @@ class Shots {
                 val full = Bitmap.createBitmap(sv.width.coerceAtLeast(1), col.measuredHeight.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                 col.layout(0, 0, col.measuredWidth, col.measuredHeight); val c = Canvas(full); c.drawColor(0xFF1C1C1E.toInt()); col.draw(c)
                 save(full, "${lang}_0${i + 3}_${s}_full") }
+            d.dismiss(); ShadowLooper.idleMainLooper()
+        }
+        // phase 5: tabs, bookmarks, site settings, permission prompt, long press on a link
+        val web = a.javaClass.getDeclaredField("web").let { it.isAccessible = true; it.get(a) as android.webkit.WebView }
+        call(a, "load", "https://en.wikipedia.org/wiki/Video_super-resolution", web)
+        call(a, "showAddress", "https://en.wikipedia.org/wiki/Video_super-resolution")
+        shot(a, "${lang}_11_page_tabs")
+        val cb: (Int) -> Unit = { }
+        val five = listOf<Pair<String, () -> Unit>>(
+            "showTabs" to { call(a, "showTabs"); Thread.sleep(800); ShadowLooper.idleMainLooper() },
+            "showBookmarks" to { call(a, "showBookmarks") },
+            "showSiteSettings" to { call(a, "showSiteSettings") },
+            "showPermissionPrompt" to { call(a, "showPermissionPrompt", "meet.google.com", "الكاميرا والميكروفون", cb) },
+            "showLinkMenu" to { call(a, "showLinkMenu", "https://www.youtube.com/watch?v=abc") })
+        for ((i, p) in five.withIndex()) {
+            p.second()
+            val d = ShadowDialog.getLatestDialog()
+            shot(a, "${lang}_${12 + i}_${p.first}", d)
             d.dismiss(); ShadowLooper.idleMainLooper()
         }
         call(a, "showProblems")

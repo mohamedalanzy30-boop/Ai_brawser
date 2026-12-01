@@ -4,5 +4,6 @@ object MediaGlue {
     const val PREF_MODE = "srMode"
     fun init(ctx: android.content.Context) {}
     fun webGpu(ctx: android.content.Context, ok: Boolean) {}
+    fun realtime360(ctx: android.content.Context): Boolean = false
     fun settings(a: android.app.Activity, col: android.widget.LinearLayout) {}
 }
