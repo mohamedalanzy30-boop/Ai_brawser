@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import com.aib.ui.R
 
 /** Small iOS-style UI kit (dark appearance): grouped lists, segmented controls, floating liquid-glass bars, sheets. */
 object Ui {
