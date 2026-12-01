@@ -1,4 +1,5 @@
-// Hand-written resource ids for the harness: add a line here when a drawable is added to android/app/src/main/res.
+// Hand-written resource ids for the harness: add a line here when a drawable is added to android/app/src/main/res
+// (drawables of android/ui/src/main/res go in stubs/com/aib/ui/R.java; ids must stay distinct).
 package com.aib.browser;
 public final class R {
   public static final class color {
@@ -6,7 +7,6 @@ public final class R {
   }
   public static final class drawable {
     public static final int ic_back = 0x7f020000;
-    public static final int ic_chevron = 0x7f020001;
     public static final int ic_clear = 0x7f020002;
     public static final int ic_forward = 0x7f020003;
     public static final int ic_history = 0x7f020004;

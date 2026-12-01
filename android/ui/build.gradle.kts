@@ -9,5 +9,6 @@ android {
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21) } }
 
 dependencies {
+    implementation(project(":data")) // buttons and rows run through ActionLog (problems log)
     testImplementation("junit:junit:4.13.2")
 }
