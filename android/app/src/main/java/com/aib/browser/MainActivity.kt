@@ -1174,13 +1174,13 @@ class MainActivity : Activity() {
     private fun pageCard(url: String, title: String, sub: String, gen: Int, onOpen: () -> Unit, onRemove: () -> Unit): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = if (Ui.glass) Ui.round(this@MainActivity, Ui.CARD, 18, 0x1FFFFFFF) else Ui.round(this@MainActivity, Ui.CARD, 12)
+            background = Ui.round(this@MainActivity, Ui.CARD, 18, 0x1FFFFFFF)
             clipToOutline = true
-            foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(this@MainActivity, Color.WHITE, if (Ui.glass) 18 else 12))
+            foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(this@MainActivity, Color.WHITE, 18))
             setOnClickListener { ActionLog.run("فتح صفحة من السجل") { onOpen() } }
             contentDescription = "$title، $sub"
         }
-        val shot = Ui.Ratio(this, thumbRatio).apply { setBackgroundColor(if (Ui.glass) 0x14FFFFFF else 0xFF3A3A3C.toInt()) }
+        val shot = Ui.Ratio(this, thumbRatio).apply { setBackgroundColor(0x14FFFFFF) }
         val host = Uri.parse(url).host?.removePrefix("www.") ?: ""
         val letter = Ui.text(this, host.take(1).uppercase(), 34f, Ui.SECONDARY, bold = true).apply { gravity = Gravity.CENTER }
         shot.addView(letter, FrameLayout.LayoutParams(-1, -1))
