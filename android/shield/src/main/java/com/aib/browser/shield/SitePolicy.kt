@@ -1,0 +1,114 @@
+package com.aib.browser.shield
+
+import android.content.Context
+import org.json.JSONObject
+
+/** Camera / microphone / location for one site: ask every time (default), always allow, or always block. */
+enum class Perm { ASK, ALLOW, BLOCK }
+
+/**
+ * What one site is allowed to do. A null switch follows the global setting in ✨ (so changing the global setting still
+ * reaches every site that was never changed by hand); a value set here wins for this site and its subdomains.
+ */
+data class SitePolicy(
+    val adblock: Boolean? = null,
+    val enhance: Boolean? = null,
+    val dark: Boolean? = null,
+    /** third-party cookies (embedded players, sign-in): allowed everywhere unless a site is set to block them */
+    val thirdPartyCookies: Boolean? = null,
+    val popups: Boolean? = null,
+    val antiFp: Boolean? = null,
+    val cookieBanner: Boolean? = null,
+    val camera: Perm = Perm.ASK,
+    val mic: Perm = Perm.ASK,
+    val location: Perm = Perm.ASK,
+) {
+    val isDefault get() = this == SitePolicy()
+
+    /** «الموقع لا يعمل؟»: what can break a site is switched off for it (ad blocking, pop-up blocking, fingerprint masking, cookie-banner hiding). */
+    fun relaxed() = copy(adblock = false, popups = false, antiFp = false, cookieBanner = false)
+    val isRelaxed get() = adblock == false && popups == false && antiFp == false && cookieBanner == false
+    /** Undo [relaxed]: those four follow the global settings again. */
+    fun protectedAgain() = copy(adblock = null, popups = null, antiFp = null, cookieBanner = null)
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        fun b(k: String, v: Boolean?) { if (v != null) put(k, v) }
+        b("ab", adblock); b("en", enhance); b("dk", dark); b("tc", thirdPartyCookies); b("pp", popups); b("fp", antiFp); b("ck", cookieBanner)
+        if (camera != Perm.ASK) put("cam", camera.name)
+        if (mic != Perm.ASK) put("mic", mic.name)
+        if (location != Perm.ASK) put("loc", location.name)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): SitePolicy {
+            fun b(k: String): Boolean? = if (o.has(k)) o.optBoolean(k) else null
+            fun p(k: String): Perm = try { Perm.valueOf(o.optString(k, "ASK")) } catch (e: Exception) { Perm.ASK }
+            return SitePolicy(b("ab"), b("en"), b("dk"), b("tc"), b("pp"), b("fp"), b("ck"), p("cam"), p("mic"), p("loc"))
+        }
+    }
+}
+
+/** Immutable registry: site key (registrable domain, or an exact host) -> policy. Safe to read from any thread. */
+class SitePolicies(val map: Map<String, SitePolicy> = emptyMap()) {
+    /** The key a change made on [host] is stored under: the whole site (www.x.com, m.x.com and x.com share it). */
+    fun keyFor(host: String?): String = HostLists.site(host)
+
+    /** Policy for [host]: the exact host first, then each parent domain (a.b.example.com -> b.example.com -> example.com). */
+    fun lookup(host: String?): SitePolicy {
+        if (host.isNullOrEmpty() || map.isEmpty()) return SitePolicy()
+        var h = host.lowercase().trimEnd('.')
+        while (true) {
+            map[h]?.let { return it }
+            val i = h.indexOf('.')
+            if (i < 0 || h.indexOf('.', i + 1) < 0) return SitePolicy() // never down to a bare TLD
+            h = h.substring(i + 1)
+        }
+    }
+
+    /** A copy with [p] stored for the site of [host]; a policy back to all defaults is removed. */
+    fun with(host: String?, p: SitePolicy): SitePolicies {
+        val k = keyFor(host)
+        if (k.isEmpty()) return this
+        val m = LinkedHashMap(map)
+        if (p.isDefault) m.remove(k) else m[k] = p
+        return SitePolicies(m)
+    }
+    fun without(host: String?): SitePolicies = SitePolicies(LinkedHashMap(map).apply { remove(keyFor(host)) })
+
+    fun toJson(): JSONObject = JSONObject().apply { for ((k, v) in map) put(k, v.toJson()) }
+
+    /**
+     * What the document-start script needs to decide per page (it runs in every frame, before the site's scripts):
+     * {"site":{"ab":0|1,"fp":0|1,"ck":0|1,"en":0|1}} with only the switches set by hand. Sites without one are left out.
+     */
+    fun jsMap(): String {
+        val o = JSONObject()
+        for ((k, p) in map) {
+            val e = JSONObject()
+            fun b(n: String, v: Boolean?) { if (v != null) e.put(n, if (v) 1 else 0) }
+            b("ab", p.adblock); b("fp", p.antiFp); b("ck", p.cookieBanner); b("en", p.enhance)
+            if (e.length() > 0) o.put(k, e)
+        }
+        return o.toString()
+    }
+
+    companion object {
+        fun fromJson(s: String?): SitePolicies {
+            if (s.isNullOrBlank()) return SitePolicies()
+            return try {
+                val o = JSONObject(s)
+                val m = LinkedHashMap<String, SitePolicy>()
+                for (k in o.keys()) o.optJSONObject(k)?.let { m[k] = SitePolicy.fromJson(it) }
+                SitePolicies(m)
+            } catch (e: Exception) { SitePolicies() }
+        }
+    }
+}
+
+/** Kept on the phone only (SharedPreferences "sites"); nothing is sent anywhere. */
+object SitePolicyStore {
+    @Volatile private var cache: SitePolicies? = null
+    private fun prefs(c: Context) = c.getSharedPreferences("sites", Context.MODE_PRIVATE)
+    fun load(c: Context): SitePolicies = cache ?: SitePolicies.fromJson(prefs(c).getString("policies", null)).also { cache = it }
+    fun save(c: Context, p: SitePolicies) { cache = p; prefs(c).edit().putString("policies", p.toJson().toString()).apply() }
+}

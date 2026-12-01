@@ -3,6 +3,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- only to update block lists on Wi-Fi, not on mobile data -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- only asked when you allow a site (site settings / the prompt): video calls, voice, maps; nothing is used by the app itself -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
     <application
         android:label="AI Browser"
         android:allowBackup="false"

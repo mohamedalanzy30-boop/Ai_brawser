@@ -1,0 +1,81 @@
+package com.aib.browser
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TabsBookmarksTest {
+    @Test fun addOpensAfterCurrentAndSelects() {
+        val l = TabList()
+        val a = l.add("https://a.com", now = 1)
+        val b = l.add("https://b.com", now = 2)
+        l.select(a.id, now = 3)
+        val c = l.add("https://c.com", now = 4) // after a, before b
+        assertEquals(listOf(a.id, c.id, b.id), l.tabs.map { it.id })
+        assertEquals(c.id, l.cur()!!.id)
+        val d = l.add("https://d.com", select = false, now = 5) // background tab: current stays
+        assertEquals(c.id, l.cur()!!.id)
+        assertEquals(2, l.indexOf(d.id))
+    }
+
+    @Test fun closeKeepsAValidCurrent() {
+        val l = TabList()
+        val a = l.add("a"); val b = l.add("b"); val c = l.add("c")
+        l.select(b.id)
+        l.close(b.id); assertEquals(c.id, l.cur()!!.id) // the one after takes its place
+        l.close(c.id); assertEquals(a.id, l.cur()!!.id) // last one: the one before
+        val d = l.add("d"); l.select(d.id)
+        l.close(a.id); assertEquals(d.id, l.cur()!!.id) // a tab before the current one closes: same tab stays on screen
+        l.close(d.id); assertNull(l.cur()); assertEquals(-1, l.current)
+        assertNull(l.close(12345))
+    }
+
+    @Test fun evictsLeastRecentlyUsedButNeverTheCurrent() {
+        val l = TabList()
+        val a = l.add("a", now = 10); val b = l.add("b", now = 20); val c = l.add("c", now = 30); val d = l.add("d", now = 40)
+        l.select(a.id, now = 50) // a is on screen and the most recent
+        assertEquals(emptyList<Long>(), l.toEvict(listOf(a.id, b.id, c.id), 3))
+        assertEquals(listOf(b.id), l.toEvict(listOf(a.id, b.id, c.id, d.id), 3))
+        assertEquals(listOf(b.id, c.id, d.id), l.toEvict(listOf(a.id, b.id, c.id, d.id), 1))
+        assertEquals(listOf(b.id, c.id, d.id), l.toEvict(listOf(a.id, b.id, c.id, d.id), 0)) // at least the current stays
+    }
+
+    @Test fun jsonRoundTripKeepsIdsAndCurrent() {
+        val l = TabList()
+        l.add("https://a.com/x", "أ", now = 1); val b = l.add("https://b.com", "B", now = 2); l.add("https://c.com", now = 3); l.select(b.id, now = 4)
+        val r = TabList.fromJson(l.toJson())!!
+        assertEquals(l.tabs, r.tabs)
+        assertEquals(b.id, r.cur()!!.id)
+        assertTrue("new ids never reuse a saved one", r.add("n").id > l.tabs.maxOf { it.id })
+        assertNull(TabList.fromJson(null)); assertNull(TabList.fromJson("{")); assertNull(TabList.fromJson("""{"cur":0,"tabs":[]}"""))
+        assertEquals(0, TabList.fromJson("""{"cur":9,"tabs":[{"id":3,"u":"x"}]}""")!!.current) // out of range is clamped
+    }
+
+    @Test fun liveLimitFollowsMemory() {
+        val gb = 1024L * 1024 * 1024
+        assertEquals(4, TabList.liveLimit(11 * gb, false))  // 12 GB phone (S25 Ultra)
+        assertEquals(3, TabList.liveLimit(7 * gb + gb / 2, false)) // 8 GB phone
+        assertEquals(2, TabList.liveLimit(3 * gb, false))
+        assertEquals(2, TabList.liveLimit(11 * gb, true))  // low-RAM devices always 2
+    }
+
+    @Test fun bookmarks() {
+        var l = BookmarkList()
+        l = l.add("https://a.com/page#top", "A", now = 1)
+        l = l.add("https://b.com/", "", now = 2)
+        assertTrue(l.contains("https://a.com/page")); assertTrue(l.contains("https://b.com"))
+        assertFalse(l.contains("https://a.com/other")); assertFalse(l.contains(null))
+        assertEquals(listOf("https://b.com/", "https://a.com/page#top"), l.items.map { it.url }) // newest first
+        assertEquals("https://b.com/", l.items[0].title) // no title: the address
+        l = l.add("https://a.com/page", "A2", now = 3) // again: moves up, one entry
+        assertEquals(2, l.items.size); assertEquals("A2", l.items[0].title)
+        l = l.rename("https://b.com", "بي")
+        val r = BookmarkList.fromJson(l.toJson())
+        assertEquals(l.items, r.items)
+        assertEquals(1, r.remove("https://a.com/page#x").items.size)
+        assertEquals(0, BookmarkList.fromJson("not json").items.size)
+        assertEquals(0, BookmarkList.fromJson(null).items.size)
+    }
+}

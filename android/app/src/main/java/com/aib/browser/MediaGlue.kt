@@ -37,6 +37,9 @@ object MediaGlue {
     /** The page engine asked WebView for a WebGPU adapter. */
     fun webGpu(ctx: Context, ok: Boolean) { val app = ctx.applicationContext; Thread { try { DeviceProfiles.setWebGpu(app, ok) } catch (e: Throwable) { } }.start() }
 
+    /** Data saver: the saved device profile measured 360p neural SR within the 24 fps budget (DeviceProfile.realtime). */
+    fun realtime360(ctx: Context): Boolean = try { DeviceProfiles.current(ctx).realtime(640, 360) } catch (e: Throwable) { false }
+
     /** Settings: player mode + «المعالج العصبي» (device profile, NPU pack in builds made with -Ppacks=true). */
     fun settings(a: Activity, col: LinearLayout) {
         val prefs = a.getSharedPreferences("enhance", Context.MODE_PRIVATE)

@@ -41,6 +41,7 @@ class PlayerActivity : Activity() {
     companion object {
         val log = ArrayDeque<String>()
         const val EXTRA_SELFTEST = "selftest"
+        const val EXTRA_DATA_SAVER = "dataSaver"
         const val SELFTEST_CLIP = "asset:///selftest/clip360.mp4"
         const val SELFTEST_TAG = "AIBSelfTest"
         fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; problemOf(s) }
@@ -81,6 +82,8 @@ class PlayerActivity : Activity() {
     private var everPlayed = false
     private var failed = false
     private var autoQuality = true
+    /** Data saver (✨ > توفير الباقة): the browser sets it only when DeviceProfile says 360p is enhanced in real time on this phone. */
+    private val dataSaver by lazy { intent.getBooleanExtra(EXTRA_DATA_SAVER, false) }
     private lateinit var spinner: android.widget.ProgressBar
     private lateinit var directView: SurfaceView
     private var hdrDirect = false
@@ -203,7 +206,9 @@ class PlayerActivity : Activity() {
         val item = MediaItem.Builder().setUri(url).setSubtitleConfigurations(subConfigs)
             .apply { if (url.contains(".m3u8", true) || intent.getBooleanExtra("hls", false)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .setPreferredTextLanguage("ar").setSelectUndeterminedTextLanguage(true).build()
+            .setPreferredTextLanguage("ar").setSelectUndeterminedTextLanguage(true)
+            .apply { if (dataSaver) setMaxVideoSize(640, 360) }.build() // data saver: at most 360p (a fixed quality picked by hand still wins)
+        if (dataSaver) addLog("[player] data saver: max 640x360")
         // recreated by Android after it closed the app in the background: continue from the last saved spot, not the start position
         val startPos = if (savedInstanceState != null) Math.max(Resume.position(this, page), intent.getLongExtra("pos", 0L)) else intent.getLongExtra("pos", 0L)
         player.setMediaItem(item, startPos.coerceAtLeast(0L))
@@ -289,7 +294,7 @@ class PlayerActivity : Activity() {
             seek.progress = (player.currentPosition * 1000 / d).toInt(); seek.secondaryProgress = (player.bufferedPosition * 1000 / d).toInt()
             time.text = "  ${fmt(player.currentPosition)} / ${fmt(d)}"
         }
-        if (autoQuality) { val h = player.videoSize.height; qualityBtn.text = if (h > 0) "تلقائي ${h}p" else "تلقائي" }
+        if (autoQuality) { val h = player.videoSize.height; qualityBtn.text = if (dataSaver) "توفير الباقة 360p ✨" else if (h > 0) "تلقائي ${h}p" else "تلقائي" }
         // still nothing on screen after 30 s: this address does not work here, hand the video back to the page
         if (!everPlayed && !failed && player.playbackState == Player.STATE_BUFFERING && System.currentTimeMillis() - startedAt > 30_000) giveUp("timeout")
         ui.postDelayed({ tickUi() }, 500)
