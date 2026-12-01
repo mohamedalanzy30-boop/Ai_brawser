@@ -132,13 +132,15 @@ def cover(im, w, h):
 
 
 def regions(img, cw, ch):
-    """Most detailed and flattest cw x ch windows of the output (luma std on a coarse grid)."""
+    """Most detailed (largest mean luma gradient: edges and texture, not just two flat colours) and flattest (lowest luma std)
+    cw x ch windows of the output."""
     L = img @ metrics.LUMA
+    G = np.zeros_like(L); G[:, 1:] += np.abs(np.diff(L, axis=1)); G[1:] += np.abs(np.diff(L, axis=0))
     best, flat = None, None
     for y in range(0, img.shape[0] - ch + 1, ch // 2):
         for x in range(0, img.shape[1] - cw + 1, cw // 2):
-            s = L[y:y + ch, x:x + cw].std()
-            if best is None or s > best[0]: best = (s, y, x)
+            g, s = G[y:y + ch, x:x + cw].mean(), L[y:y + ch, x:x + cw].std()
+            if best is None or g > best[0]: best = (g, y, x)
             if flat is None or s < flat[0]: flat = (s, y, x)
     return [('detail', best[1], best[2]), ('flat', flat[1], flat[2])]
 
