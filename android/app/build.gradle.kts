@@ -21,10 +21,12 @@ android {
         applicationId = "com.aib.browser"
         minSdk = 26
         targetSdk = 36
-        // CI passes -Pvc=<run number> so every build can be installed over the previous one
+        // CI passes -Pvc=<run number> so every build can be installed over the previous one.
+        // +1000: builds from the old repository reached versionCode 43, and Android refuses to install a lower
+        // versionCode over a higher one ("App not installed"), so run numbers of this repository start above them.
         val vc = (project.findProperty("vc") as String?)?.toIntOrNull() ?: 1
-        versionCode = vc
-        versionName = "0.1.$vc"
+        versionCode = 1000 + vc
+        versionName = "0.2.$vc"
         ndk { abiFilters += listOf("arm64-v8a") } // the NPU runtime is arm64 only
     }
     signingConfigs {
