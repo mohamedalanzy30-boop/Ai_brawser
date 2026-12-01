@@ -406,7 +406,7 @@ class MainActivity : Activity() {
         if (android.os.Build.VERSION.SDK_INT >= 33)
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
                 // nothing left to step back: like the system default, the launcher copy goes to the background (keeps its tabs), a copy opened from a link closes
-                if (!goBackOnce()) { if (isTaskRoot && intent?.action == Intent.ACTION_MAIN) moveTaskToBack(false) else finish() }
+                if (!goBackOnce()) leaveApp(isTaskRoot && intent?.action == Intent.ACTION_MAIN)
             }
 
         content = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
@@ -446,11 +446,27 @@ class MainActivity : Activity() {
         loadLists()
         registerScript()
         val restore = prefs.getString("restoreUrl", null); prefs.edit().remove("restoreUrl").apply()
-        when {
-            restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks HOME)
-            intent?.dataString != null -> go(intent.dataString!!)
-            !restoreSession() -> go(engineHome[engine()])
+        val start = {
+            when {
+                restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks HOME)
+                intent?.dataString != null -> go(intent.dataString!!)
+                !restoreSession() -> go(engineHome[engine()])
+            }
         }
+        // "clear on exit": the app was left (Home, swiped from recents, or killed) without a clean exit, so clear now, before any page loads
+        if (prefs.getBoolean("clearPending", false) && on("clearOnExit")) {
+            prefs.edit().putBoolean("clearPending", false).apply()
+            try { clearSiteData { ui.post { start() } } } catch (e: Exception) { start() }
+        } else { prefs.edit().putBoolean("clearPending", false).apply(); start() }
+    }
+
+    /** Back with nothing left to go back to: the browser is left. With "clear on exit" on, cookies and site data are cleared now
+     *  (the launcher copy only goes to the background, so onDestroy never ran and nothing was cleared before). */
+    private fun leaveApp(toBackground: Boolean) {
+        if (on("clearOnExit")) try {
+            clearSiteData(); prefs.edit().putBoolean("clearPending", false).apply() // tabs and the session are kept, only what sites stored goes
+        } catch (e: Exception) { }
+        if (toBackground) moveTaskToBack(false) else finish()
     }
 
     private fun buildBottomBar(): LinearLayout {
@@ -1393,7 +1409,7 @@ class MainActivity : Activity() {
     // Back: Android 13+ delivers it through the back dispatcher registered in onCreate (from targetSdk 36 the old key /
     // onBackPressed path is gone there); Android 12 and older still call onBackPressed.
     @Deprecated("Android 12 and older only")
-    override fun onBackPressed() { if (!goBackOnce()) @Suppress("DEPRECATION") super.onBackPressed() }
+    override fun onBackPressed() { if (!goBackOnce()) leaveApp(isTaskRoot && intent?.action == Intent.ACTION_MAIN) }
 
     /** The browser is fully hidden (native player on top, or the app in the background but not in PiP): page timers stop,
      *  so site players stop buffering and scripts stop using battery and data. */
@@ -1435,7 +1451,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() { ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
-    override fun onStop() { saveSession(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
-    override fun onStart() { super.onStart(); web.onResume(); web.resumeTimers(); pollBadge() }
+    override fun onStop() { saveSession(); if (on("clearOnExit") && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
+    override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers(); pollBadge() }
     override fun onDestroy() { if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); try { (web.parent as? ViewGroup)?.removeView(web); web.destroy() } catch (e: Exception) { }; super.onDestroy() }
 }
