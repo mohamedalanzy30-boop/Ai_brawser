@@ -27,7 +27,9 @@ android {
         val vc = (project.findProperty("vc") as String?)?.toIntOrNull() ?: 1
         versionCode = 1000 + vc
         versionName = "0.2.$vc"
-        ndk { abiFilters += listOf("arm64-v8a") } // the NPU runtime is arm64 only
+        // the NPU runtime is arm64 only. -Pabi=x86_64 REPLACES the filter (CI emulator self-test: no NPU there, the player uses its GPU path)
+        val abi = (project.findProperty("abi") as String?)?.takeIf { it.isNotBlank() }
+        ndk { abiFilters.clear(); abiFilters += if (abi != null) listOf(abi) else listOf("arm64-v8a") }
     }
     signingConfigs {
         // fixed key so updates install over previous builds (debug-only key, not a secret)
@@ -37,8 +39,29 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // release key: only from the environment (GitHub Secrets in CI) or -P properties, never from the repository.
+        // RELEASE_KEYSTORE_FILE = path of the keystore (CI decodes the secret RELEASE_KEYSTORE_BASE64 into a temp file),
+        // RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD. Missing => the release APK is left unsigned.
+        val rel = listOf("RELEASE_KEYSTORE_FILE", "RELEASE_KEYSTORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD")
+            .associateWith { k -> (project.findProperty(k) as String?) ?: System.getenv(k) }
+        if (rel.values.all { !it.isNullOrBlank() } && file(rel.getValue("RELEASE_KEYSTORE_FILE")!!).isFile) {
+            create("release") {
+                storeFile = file(rel.getValue("RELEASE_KEYSTORE_FILE")!!)
+                storePassword = rel.getValue("RELEASE_KEYSTORE_PASSWORD")
+                keyAlias = rel.getValue("RELEASE_KEY_ALIAS")
+                keyPassword = rel.getValue("RELEASE_KEY_PASSWORD")
+            }
+        }
     }
-    buildTypes { release { isMinifyEnabled = false } }
+    buildTypes {
+        release {
+            // not debuggable (default), R8 shrinking + obfuscation; keep rules for ORT / QNN come from :media-engine's consumer rules
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release") // null = unsigned (no fallback to the debug key)
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
