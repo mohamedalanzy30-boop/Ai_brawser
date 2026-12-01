@@ -48,6 +48,9 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.aib.browser.shield.HostLists
+import com.aib.browser.shield.Stealth
+import com.aib.browser.shield.UrlCleaner
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.FileNotFoundException
@@ -146,10 +149,10 @@ class MainActivity : Activity() {
     @Volatile private var popupsBlocked = 0
     @Volatile private var adblockOn = true
     @Volatile private var adultOn = false
-    private fun loadList(name: String): Set<String> = try { assets.open(name).bufferedReader().useLines { l -> l.filter { it.isNotBlank() }.toHashSet() } } catch (e: Exception) { emptySet() }
+    private fun loadList(name: String): Set<String> = try { assets.open(name).bufferedReader().useLines(HostLists::hostSet) } catch (e: Exception) { emptySet() }
     private fun loadLists() = Thread {
         // the list updated on the phone (if any) is newer than the one bundled at build time
-        adHosts = updatedList.takeIf { it.length() > 0 }?.let { f -> try { f.bufferedReader().useLines { l -> l.filter { it.isNotBlank() }.toHashSet() } } catch (e: Exception) { null } }
+        adHosts = updatedList.takeIf { it.length() > 0 }?.let { f -> try { f.bufferedReader().useLines(HostLists::hostSet) } catch (e: Exception) { null } }
             ?.takeIf { it.size > 10000 } ?: loadList("adhosts.txt")
         addLog("[AIB] ad blocker: ${adHosts.size} hosts")
         if (System.currentTimeMillis() - prefs.getLong("listsAt", 0) > 7 * 86_400_000L && !metered()) updateLists(false)
@@ -162,21 +165,8 @@ class MainActivity : Activity() {
         "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt", // ads, trackers, pop-unders (GPL-3.0)
         "https://easylist.to/easylist/easyprivacy.txt",                                              // trackers / analytics (EasyPrivacy)
         "https://raw.githubusercontent.com/easylist/listear/master/Liste_AR.txt")                     // Arabic sites (Liste AR)
-    private val domainRx = Regex("^[a-z0-9][a-z0-9.-]*\\.[a-z]{2,}$")
     @Volatile private var updating = false
     private fun metered() = try { (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered } catch (e: Exception) { true }
-    /** One domain per line from hosts files ("0.0.0.0 x"), plain domain lists, and whole-domain ad-filter rules ("||x^"). */
-    private fun parseListLine(raw: String): String? {
-        val l = raw.trim().lowercase()
-        if (l.isEmpty() || l[0] == '#' || l[0] == '!') return null
-        val d = when {
-            l.startsWith("||") -> { val e = l.indexOf('^'); if (e < 0 || (e + 1 < l.length && l.substring(e + 1) != "\$third-party")) return null; l.substring(2, e) }
-            l.startsWith("0.0.0.0 ") || l.startsWith("127.0.0.1 ") -> l.substringAfter(' ').trim().substringBefore(' ').substringBefore('#')
-            ' ' !in l && '/' !in l -> l
-            else -> return null
-        }
-        return if (domainRx.matches(d) && d != "0.0.0.0") d else null
-    }
     private fun updateLists(manual: Boolean) {
         if (updating) return
         updating = true
@@ -185,11 +175,11 @@ class MainActivity : Activity() {
             for (src in listSources) try {
                 val c = java.net.URL(src).openConnection() as java.net.HttpURLConnection
                 c.connectTimeout = 10_000; c.readTimeout = 30_000
-                if (c.responseCode == 200) { c.inputStream.bufferedReader().useLines { ls -> ls.forEach { parseListLine(it)?.let(set::add) } }; ok++ }
+                if (c.responseCode == 200) { c.inputStream.bufferedReader().useLines { ls -> ls.forEach { HostLists.parseListLine(it)?.let(set::add) } }; ok++ }
                 c.disconnect()
             } catch (e: Exception) { addLog("[AIB] list update failed: ${src.substringAfterLast('/')} $e") }
             // a partial download must never shrink protection: keep the old list unless the new one is complete enough
-            val good = ok >= 2 && set.size > maxOf(10000, adHosts.size / 2)
+            val good = HostLists.updateIsComplete(ok, set.size, adHosts.size)
             if (good) try {
                 val tmp = java.io.File(filesDir, "adhosts.tmp")
                 tmp.bufferedWriter().use { w -> for (d in set) { w.write(d); w.write("\n") } }
@@ -201,27 +191,11 @@ class MainActivity : Activity() {
             if (manual) ui.post { Toast.makeText(this, if (good) "تم تحديث قوائم الحظر: ${set.size} نطاق" else "تعذّر التحديث، القوائم الحالية باقية", Toast.LENGTH_SHORT).show() }
         }.start()
     }
-    private fun inList(list: Set<String>, host: String?): Boolean {
-        if (host == null || list.isEmpty()) return false
-        var h = host.lowercase()
-        while (true) { // also matches subdomains (x.ads.example.com -> ads.example.com)
-            if (h in list) return true
-            val i = h.indexOf('.'); if (i < 0 || h.indexOf('.', i + 1) < 0) return false
-            h = h.substring(i + 1)
-        }
-    }
-    private fun isAd(host: String?) = inList(adHosts, host)
-    private fun isAdult(host: String?) = adultOn && inList(adultHosts, host)
+    private fun isAd(host: String?) = HostLists.inList(adHosts, host)
+    private fun isAdult(host: String?) = adultOn && HostLists.inList(adultHosts, host)
     @Volatile private var pageHost: String? = null
 
-    /** Registrable domain, good enough to tell "same site" from "another site". */
-    private fun site(host: String?): String {
-        val p = (host ?: "").lowercase().split('.').filter { it.isNotEmpty() }
-        if (p.size <= 2) return p.joinToString(".")
-        val sld = p[p.size - 2]
-        val n = if (sld.length <= 3 && sld in setOf("co", "com", "net", "org", "gov", "edu", "ac", "or", "ne")) 3 else 2
-        return p.takeLast(n).joinToString(".")
-    }
+    private fun site(host: String?) = HostLists.site(host)
     /** Sign-in pages that must open as a real pop-up window (they talk back to the page that opened them). */
     private val authHosts = setOf("accounts.google.com", "appleid.apple.com", "www.facebook.com", "m.facebook.com", "login.microsoftonline.com",
         "login.live.com", "github.com", "api.twitter.com", "twitter.com", "x.com", "discord.com", "www.linkedin.com", "accounts.spotify.com")
@@ -335,15 +309,7 @@ class MainActivity : Activity() {
     }
 
     /* ======================= protection ======================= */
-    private val trackingParams = Regex("^(utm_.*|fbclid|gclid|dclid|gbraid|wbraid|msclkid|yclid|mc_eid|mc_cid|igshid|_hsenc|_hsmi|ref_src)$")
-    /** Removes tracking parameters (utm_*, fbclid, gclid...) from a URL; returns null if nothing changed. */
-    private fun cleanUrl(u: Uri): Uri? {
-        val names = try { u.queryParameterNames } catch (e: Exception) { return null }
-        if (names.none { trackingParams.matches(it) }) return null
-        val b = u.buildUpon().clearQuery()
-        for (n in names) if (!trackingParams.matches(n)) for (v in u.getQueryParameters(n)) b.appendQueryParameter(n, v)
-        return b.build()
-    }
+    private fun cleanUrl(u: Uri): Uri? = UrlCleaner.cleanUrl(u)
 
     /* ======================= privacy: sites and trackers cannot collect and sell your data ======================= */
     /** "Do not sell or share my data" (Global Privacy Control, legally binding in several US states) + Do Not Track, on pages the app opens */
@@ -458,7 +424,12 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("clearPending", false).apply()
             try { clearSiteData { ui.post { start() } } } catch (e: Exception) { start() }
         } else { prefs.edit().putBoolean("clearPending", false).apply(); start() }
+        // CI / adb: am start -n com.aib.browser/.MainActivity --ez aib_selftest true
+        if (intent?.getBooleanExtra("aib_selftest", false) == true) openSelfTest()
     }
+
+    /** Settings > عام > «اختبار الذكاء الاصطناعي»: the built-in 360p clip through the native player, with a copyable report. */
+    private fun openSelfTest() = startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_SELFTEST, true))
 
     /** Back with nothing left to go back to: the browser is left. With "clear on exit" on, cookies and site data are cleared now
      *  (the launcher copy only goes to the background, so onDestroy never ran and nothing was cleared before). */
@@ -722,7 +693,7 @@ class MainActivity : Activity() {
             val u = request.url
             if (!(adblockOn && isAd(u.host))) noteMedia(request)
             // anti-adblock libraries are often served from the site itself: answer them with a stand-in that says "no blocker"
-            if (adblockOn && !request.isForMainFrame && antiAdblock.containsMatchIn(u.toString())) return fakeResponse(request)
+            if (adblockOn && !request.isForMainFrame && Stealth.isAntiAdblock(u.toString())) return fakeResponse(request)
             if (!request.isForMainFrame && ((adblockOn && isAd(u.host) && !isAd(pageHost)) || isAdult(u.host))) {
                 blocked++
                 return fakeResponse(request)
@@ -820,14 +791,6 @@ class MainActivity : Activity() {
 
     /* ======================= stealth blocking: sites cannot tell that ads were blocked ======================= */
     /** Known ad / tracking libraries are swapped for silent stand-ins that "work" (assets/surrogates). */
-    private val surrogates = listOf(
-        Regex("adsbygoogle\\.js") to "adsbygoogle.js",
-        Regex("/(gpt|pubads_impl[^/]*)\\.js|googletagservices\\.com/tag/js") to "gpt.js",
-        Regex("/ima3(_dai|_debug)?\\.js") to "ima3.js",
-        Regex("/(analytics|ga|gtag/js|gtm)(\\.js)?(\\?|$)") to "analytics.js",
-        Regex("(fuckadblock|blockadblock|sniffadblock|adblock-?detect(or)?|detect-?adblock|adblock-?checker|just-detect-adblock)[^/]*\\.js", RegexOption.IGNORE_CASE) to "adblock-detect.js")
-    private val antiAdblock = Regex("(fuckadblock|blockadblock|sniffadblock|adblock-?detect(or)?|detect-?adblock|adblock-?checker|just-detect-adblock)[^/]*\\.js", RegexOption.IGNORE_CASE)
-    private val gif1x1 = android.util.Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", 0)
     /**
      * A blocked request gets a normal-looking "200 OK" of the right kind instead of an error: scripts load (as harmless stand-ins
      * or empty), images are a transparent pixel, frames are an empty page. Anti-adblock checks that watch for failed loads see nothing.
@@ -837,17 +800,9 @@ class MainActivity : Activity() {
         val accept = req.requestHeaders["Accept"] ?: ""
         val h = mapOf("Access-Control-Allow-Origin" to (req.requestHeaders["Origin"] ?: "*"), "Access-Control-Allow-Credentials" to "true", "Cache-Control" to "no-store")
         fun ok(mime: String, body: ByteArray) = WebResourceResponse(mime, "utf-8", 200, "OK", h, java.io.ByteArrayInputStream(body))
-        val sur = surrogates.firstOrNull { it.first.containsMatchIn(u) }?.second
+        val sur = Stealth.surrogateFor(u)
         if (sur != null) return try { ok("application/javascript", assets.open("surrogates/$sur").use { it.readBytes() }) } catch (e: Exception) { ok("application/javascript", ByteArray(0)) }
-        return when {
-            path.endsWith(".js") || accept.contains("javascript") -> ok("application/javascript", ByteArray(0))
-            Regex("\\.(gif|png|jpe?g|webp|svg|ico|bmp)$").containsMatchIn(path) || accept.startsWith("image/") -> ok("image/gif", gif1x1)
-            path.endsWith(".css") || accept.startsWith("text/css") -> ok("text/css", ByteArray(0))
-            accept.contains("text/html") -> ok("text/html", "<!doctype html><html><head></head><body></body></html>".toByteArray())
-            path.endsWith(".xml") || path.contains("vast") || path.contains("vmap") -> ok("text/xml", "<?xml version=\"1.0\"?><VAST version=\"3.0\"/>".toByteArray()) // "no ad" for video players
-            accept.contains("json") || path.endsWith(".json") -> ok("application/json", "{}".toByteArray())
-            else -> ok("text/plain", ByteArray(0))
-        }
+        return Stealth.stubFor(path, accept).let { ok(it.mime, it.body) }
     }
 
     private fun blockedPage(host: String?) {
@@ -1000,6 +955,7 @@ class MainActivity : Activity() {
                 link("السجل") { dlg.dismiss(); showHistory() }
                 link("سجل المشاكل", ActionLog.count().let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showProblems() }
                 link("سجل الأخطاء (للنسخ)") { dlg.dismiss(); showLog() }
+                link("اختبار الذكاء الاصطناعي") { dlg.dismiss(); openSelfTest() }
             }
         }.show()
     }

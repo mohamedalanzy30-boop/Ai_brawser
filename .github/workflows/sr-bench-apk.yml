@@ -1,10 +1,11 @@
 name: SR Bench app (phone test, separate app)
-# Builds tools/srq/benchapp (app id com.aib.srbench, installs next to the browser) and publishes it as release
+# Builds android/srbench (module :srbench of the browser's Gradle build, app id com.aib.srbench, installs next to the browser;
+# opens its models through :media-engine like the browser's player) and publishes it as release
 # "sr-bench-apk". The browser and its release "latest" are untouched.
 on:
   push:
     branches: [claude/project-thread-vr6re8]
-    paths: ['tools/srq/benchapp/**', '.github/workflows/sr-bench-apk.yml']
+    paths: ['android/srbench/**', 'android/media-engine/**', '.github/workflows/sr-bench-apk.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -21,13 +22,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with: { gradle-version: '9.9.3' } # AGP 9.5 needs Gradle 9
       - name: Build
-        working-directory: tools/srq/benchapp
-        run: gradle --no-daemon assembleDebug -Pvc=${{ github.run_number }}
+        working-directory: android
+        run: gradle --no-daemon :srbench:assembleDebug -Pvc=${{ github.run_number }}
       - name: Publish release sr-bench-apk
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp tools/srq/benchapp/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/sr-bench.apk"
+          cp android/srbench/build/outputs/apk/debug/srbench-debug.apk "$RUNNER_TEMP/sr-bench.apk"
           # replace the asset in place (no window without a download link); create the release only the first time
           gh release upload sr-bench-apk "$RUNNER_TEMP/sr-bench.apk" --clobber --repo "$GITHUB_REPOSITORY" ||
             gh release create sr-bench-apk "$RUNNER_TEMP/sr-bench.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \

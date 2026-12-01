@@ -51,9 +51,10 @@ class XmlVector(file: File, private val px: Int) : Drawable() {
 
     companion object {
         fun forId(ctx: android.content.Context, id: Int): Drawable? {
-            for (cls in listOf("drawable")) {
-                val f = Class.forName("com.aib.browser.R\$$cls").fields.firstOrNull { it.getInt(null) == id } ?: continue
-                val file = File(System.getProperty("repo") + "/android/app/src/main/res/drawable/${f.name}.xml")
+            // each module's R class (stubs) and its res folder
+            for ((r, module) in listOf("com.aib.browser.R" to "app", "com.aib.ui.R" to "ui")) {
+                val f = Class.forName("$r\$drawable").fields.firstOrNull { it.getInt(null) == id } ?: continue
+                val file = File(System.getProperty("repo") + "/android/$module/src/main/res/drawable/${f.name}.xml")
                 val dp = Regex("android:width=\"(\\d+)dp\"").find(file.readText())!!.groupValues[1].toInt()
                 return XmlVector(file, (dp * ctx.resources.displayMetrics.density).toInt())
             }

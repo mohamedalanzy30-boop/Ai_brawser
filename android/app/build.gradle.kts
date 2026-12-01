@@ -3,15 +3,15 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":media-engine")) // neural / GPU video enhancement (also brings ONNX Runtime QNN + the Qualcomm runtime)
+    implementation(project(":shield"))
+    implementation(project(":data"))
+    implementation(project(":ui"))
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.2.0") // pull down to refresh
     // native player: hardware decoding + HLS
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
-    // neural super-resolution on the Snapdragon NPU (QNN execution provider, bundles the Qualcomm runtime)
-    implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0") // newest Android build of ONNX Runtime QNN
-    // newest Qualcomm QNN runtime (NPU driver libraries); ONNX Runtime 1.29 itself only asks for 2.42
-    implementation("com.qualcomm.qti:qnn-runtime:2.52.0")
 }
 
 android {
@@ -27,7 +27,9 @@ android {
         val vc = (project.findProperty("vc") as String?)?.toIntOrNull() ?: 1
         versionCode = 1000 + vc
         versionName = "0.2.$vc"
-        ndk { abiFilters += listOf("arm64-v8a") } // the NPU runtime is arm64 only
+        // the NPU runtime is arm64 only. -Pabi=x86_64 REPLACES the filter (CI emulator self-test: no NPU there, the player uses its GPU path)
+        val abi = (project.findProperty("abi") as String?)?.takeIf { it.isNotBlank() }
+        ndk { abiFilters.clear(); abiFilters += if (abi != null) listOf(abi) else listOf("arm64-v8a") }
     }
     signingConfigs {
         // fixed key so updates install over previous builds (debug-only key, not a secret)
@@ -37,8 +39,29 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // release key: only from the environment (GitHub Secrets in CI) or -P properties, never from the repository.
+        // RELEASE_KEYSTORE_FILE = path of the keystore (CI decodes the secret RELEASE_KEYSTORE_BASE64 into a temp file),
+        // RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD. Missing => the release APK is left unsigned.
+        val rel = listOf("RELEASE_KEYSTORE_FILE", "RELEASE_KEYSTORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD")
+            .associateWith { k -> (project.findProperty(k) as String?) ?: System.getenv(k) }
+        if (rel.values.all { !it.isNullOrBlank() } && file(rel.getValue("RELEASE_KEYSTORE_FILE")!!).isFile) {
+            create("release") {
+                storeFile = file(rel.getValue("RELEASE_KEYSTORE_FILE")!!)
+                storePassword = rel.getValue("RELEASE_KEYSTORE_PASSWORD")
+                keyAlias = rel.getValue("RELEASE_KEY_ALIAS")
+                keyPassword = rel.getValue("RELEASE_KEY_PASSWORD")
+            }
+        }
     }
-    buildTypes { release { isMinifyEnabled = false } }
+    buildTypes {
+        release {
+            // not debuggable (default), R8 shrinking + obfuscation; keep rules for ORT / QNN come from :media-engine's consumer rules
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release") // null = unsigned (no fallback to the debug key)
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
