@@ -424,7 +424,12 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("clearPending", false).apply()
             try { clearSiteData { ui.post { start() } } } catch (e: Exception) { start() }
         } else { prefs.edit().putBoolean("clearPending", false).apply(); start() }
+        // CI / adb: am start -n com.aib.browser/.MainActivity --ez aib_selftest true
+        if (intent?.getBooleanExtra("aib_selftest", false) == true) openSelfTest()
     }
+
+    /** Settings > عام > «اختبار الذكاء الاصطناعي»: the built-in 360p clip through the native player, with a copyable report. */
+    private fun openSelfTest() = startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_SELFTEST, true))
 
     /** Back with nothing left to go back to: the browser is left. With "clear on exit" on, cookies and site data are cleared now
      *  (the launcher copy only goes to the background, so onDestroy never ran and nothing was cleared before). */
@@ -950,6 +955,7 @@ class MainActivity : Activity() {
                 link("السجل") { dlg.dismiss(); showHistory() }
                 link("سجل المشاكل", ActionLog.count().let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showProblems() }
                 link("سجل الأخطاء (للنسخ)") { dlg.dismiss(); showLog() }
+                link("اختبار الذكاء الاصطناعي") { dlg.dismiss(); openSelfTest() }
             }
         }.show()
     }
