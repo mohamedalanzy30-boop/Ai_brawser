@@ -26,14 +26,43 @@ object Npu {
             .replace(Regex("[^A-Za-z0-9]"), "").ifEmpty { "soc" }
     }
 
-    /** The NPU (Hexagon HTP) user-space driver finds its DSP-side library through ADSP_LIBRARY_PATH. Call once before the first session. */
+    /** Folder of the HTP libraries when they come from a downloaded NPU pack (builds with -Ppacks=true); null = APK, as before. */
+    @Volatile var packLibDir: File? = null; private set
+
+    /**
+     * The NPU (Hexagon HTP) user-space driver finds its DSP-side library (libQnnHtpV<n>Skel.so) through ADSP_LIBRARY_PATH.
+     * Call once before the first session. With an installed pack, its lib folder goes first and its ARM-side libraries
+     * are loaded here by full path, so ONNX Runtime's later loads by name find them already loaded.
+     */
     fun prepare(ctx: Context) {
-        android.system.Os.setenv("ADSP_LIBRARY_PATH", ctx.applicationInfo.nativeLibraryDir + ";/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp;/dsp", true)
+        val pack = Packs.active(ctx)
+        val dir = pack?.let { Packs.libDir(ctx, it.htp) }?.takeIf { File(it, "libQnnHtp.so").isFile }
+        if (pack != null && dir != null) packLibDir = if (preload(dir, pack.htp).all { it.second }) dir else null
+        android.system.Os.setenv("ADSP_LIBRARY_PATH", (packLibDir?.let { it.absolutePath + ";" } ?: "") + ctx.applicationInfo.nativeLibraryDir + ";" + VENDOR_DSP_PATHS, true)
     }
 
+    /** DSP library folders of the phone's own firmware (searched after the app's folders). */
+    const val VENDOR_DSP_PATHS = "/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp;/dsp"
+
+    /**
+     * Loads the ARM-side HTP libraries of [dir] by full path, dependencies first. Returns (file name, loaded) per library;
+     * a missing file counts as not loaded. The Skel is not loaded here: the DSP reads it through ADSP_LIBRARY_PATH.
+     */
+    fun preload(dir: File, htp: Int): List<Pair<String, Boolean>> =
+        PackCatalog.libsFor(htp).filter { !it.contains("Skel") }.map { n ->
+            val f = File(dir, n)
+            n to (f.isFile && try { System.load(f.absolutePath); true } catch (e: Throwable) { false })
+        }
+
+    /** The NPU can be tried at all: HTP libraries in the APK (normal build) or in an installed pack. */
+    fun hasLibs(ctx: Context) = packLibDir != null || File(ctx.applicationInfo.nativeLibraryDir, "libQnnHtp.so").isFile
+
+    /** backend_path for ONNX Runtime: the pack's libQnnHtp.so by full path, or the APK's by name (as before). */
+    fun backendPath(): String = packLibDir?.let { File(it, "libQnnHtp.so").absolutePath } ?: "libQnnHtp.so"
+
     /** QNN HTP provider options used by the browser: burst clocks, highest graph optimisation, fp16 for float models. */
-    fun qnnOptions(b: Backend): Map<String, String> =
-        mapOf("backend_path" to "libQnnHtp.so", "htp_performance_mode" to "burst", "htp_graph_finalization_optimization_mode" to "3") +
+    fun qnnOptions(b: Backend, backendPath: String = backendPath()): Map<String, String> =
+        mapOf("backend_path" to backendPath, "htp_performance_mode" to "burst", "htp_graph_finalization_optimization_mode" to "3") +
             (if (b == Backend.FP16) mapOf("enable_htp_fp16_precision" to "1") else emptyMap())
 
     /**
@@ -41,12 +70,13 @@ object Npu {
      * @param contextFile when set, the compiled graph is saved there on the first run (later runs load it from that file instead)
      * @param allowCpuFallback the few layers the NPU cannot run go to the CPU instead of failing the whole model (browser default)
      * @param cpuThreads threads for [Backend.CPU]
+     * @param backendPath libQnnHtp.so to open (SR Bench's library-folder test passes a full path)
      */
-    fun sessionOptions(b: Backend, contextFile: File? = null, allowCpuFallback: Boolean = true, cpuThreads: Int = 4) = OrtSession.SessionOptions().apply {
+    fun sessionOptions(b: Backend, contextFile: File? = null, allowCpuFallback: Boolean = true, cpuThreads: Int = 4, backendPath: String = backendPath()) = OrtSession.SessionOptions().apply {
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         if (b == Backend.CPU) { setIntraOpNumThreads(cpuThreads); return@apply }
         if (!allowCpuFallback) addConfigEntry("session.disable_cpu_ep_fallback", "1")
         if (contextFile != null) { addConfigEntry("ep.context_enable", "1"); addConfigEntry("ep.context_file_path", contextFile.absolutePath) }
-        addQnn(qnnOptions(b))
+        addQnn(qnnOptions(b, backendPath))
     }
 }

@@ -260,6 +260,8 @@ class MainActivity : Activity() {
         }
         /** true when openNative would find a real address for this video (an http source, or a stream the page loaded) */
         @android.webkit.JavascriptInterface fun canNative(src: String): Boolean = src.startsWith("http") || media.isNotEmpty()
+        /** page engine: WebView has (or lacks) a WebGPU adapter -> device profile */
+        @android.webkit.JavascriptInterface fun webgpu(ok: Boolean) { MediaGlue.webGpu(this@MainActivity, ok) }
         @android.webkit.JavascriptInterface fun playing(playing: Boolean, w: Int, h: Int) {
             videoPlaying = playing
             if (w > 0 && h > 0) { val r = w.toDouble() / h; videoAspect = if (r > 2.39) android.util.Rational(239, 100) else if (r < 0.42) android.util.Rational(42, 100) else android.util.Rational(w, h) }
@@ -366,6 +368,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         ActionLog.init(this) // first, so a crash while the screen is built is logged too
         super.onCreate(savedInstanceState)
+        MediaGlue.init(this) // device profile (re-measured after an app / system update), NPU pack list
         window.statusBarColor = Ui.BG
         window.navigationBarColor = Color.TRANSPARENT
         adblockOn = on("adblock"); adultOn = on("adult")
@@ -918,6 +921,7 @@ class MainActivity : Activity() {
                 toggle("سطوع أعلى في ملء الشاشة", on("brightness")) { set("brightness", it) }
                 link("أكمل المشاهدة", "${Resume.list(this@MainActivity).size}") { dlg.dismiss(); showContinue() }
             }
+            MediaGlue.settings(this, col) // player mode (heat / battery), device profile, NPU pack
             Ui.Group(this, col, "الخصوصية والحماية").apply {
                 toggle("حظر الإعلانات والمتتبعات", on("adblock")) { set("adblock", it); adblockOn = it; registerScript() }
                 toggle("منع النوافذ المنبثقة والتحويلات", on("popups")) { set("popups", it) }

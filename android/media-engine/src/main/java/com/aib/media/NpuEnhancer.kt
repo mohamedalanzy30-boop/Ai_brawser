@@ -25,8 +25,16 @@ class NpuEnhancer(
     private val ctx: Context,
     private val render: Handler,
     private val log: (String) -> Unit,
-    private val modelBytes: (String) -> ByteArray? = { n -> try { ctx.assets.open("model/$n").use { it.readBytes() } } catch (x: Exception) { null } },
+    private val modelBytes: (String) -> ByteArray? = { n -> Packs.modelBytes(ctx, n) }, // installed NPU pack, else the APK's assets
 ) : Enhancer {
+    companion object {
+        const val NOTE_NO_NPU = "لا يوجد معالج عصبي مدعوم → تحسين GPU"
+        const val NOTE_NO_PACK = "حزمة المعالج العصبي غير محمّلة → تحسين GPU"
+    }
+    /** Self-test: ignore what the device profile says (measure every size again). Set before [prepare]. */
+    @Volatile var useProfile = true
+    /** Why the neural path can never run in this player (no NPU on this phone / no NPU pack yet), or null. */
+    @Volatile var unavailableNote: String? = null; private set
     override val outWidth = OUT_W
     override val outHeight = OUT_H
 
@@ -69,10 +77,20 @@ class NpuEnhancer(
 
     private fun initOrt() {
         try {
+            // the saved device profile decides first: no NPU on this chip -> GPU path without loading ONNX Runtime at all
+            val prof = DeviceProfiles.current(ctx)
+            if (!prof.mayTryNpu()) { unavailableNote = NOTE_NO_NPU; log("[player] SR: no supported NPU on ${prof.soc}, GPU path"); return }
             Npu.prepare(ctx)
-            val e = OrtEnvironment.getEnvironment(); env = e
+            if (!Npu.hasLibs(ctx)) { unavailableNote = NOTE_NO_PACK; log("[player] SR: NPU pack not installed (V${prof.htp}), GPU path"); return }
+            // sizes this phone already measured too slow are not loaded again (the load test would drop them anyway)
+            if (useProfile) SrPolicy.initialStates(SrPolicy.SIZES, prof).forEachIndexed { i, st ->
+                val b = buckets[i]
+                if (st == State.SLOW && b.state == State.IDLE) { b.state = State.SLOW; b.testMs = prof.bestMs(b.width, b.height)!!.toLong(); log("[player] SR ${b.width}x${b.height} skipped: device profile says ${b.testMs}ms per frame") }
+            }
+            val e = OrtEnvironment.getEnvironment()
             val ob = ByteBuffer.allocateDirect(3 * OUT_W * OUT_H * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
             outTensor = OnnxTensor.createTensor(e, ob, longArrayOf(1, 3, OUT_H.toLong(), OUT_W.toLong())); outBuf = ob
+            env = e
             // compiled copies from older app versions (one name per model before the size classes)
             ctx.filesDir.listFiles { f -> Regex("sr_ctx_(npu|npu-a16w8)(_\\d+)?\\.onnx").matches(f.name) }?.forEach { it.delete() }
             // compiled copies made for another chip (restored from a backup of the other phone) or before the chip was in the name
@@ -122,6 +140,9 @@ class NpuEnhancer(
                 }
                 if (!done.await(20, java.util.concurrent.TimeUnit.SECONDS)) { s.close(); tin.close(); b.state = State.IDLE; return }
                 log("[player] SR ${b.width}x${b.height} test run on $t: ${testMs}ms per frame")
+                // remembered in the device profile (fastest time kept), unless the phone is already warm: a hot phone measures slow
+                if (testMs != Long.MAX_VALUE && ThermalWatch.now(ctx) < Governor.MODERATE)
+                    try { DeviceProfiles.recordNeural(ctx, b.width, b.height, t, testMs.toDouble()) } catch (x: Exception) { }
                 if (testMs > SrPolicy.LOAD_TEST_MAX_MS) { // slower than a 24 fps movie needs: never stutter, a smaller model or the GPU path takes over
                     s.close(); tin.close(); b.testMs = testMs; b.state = State.SLOW; return
                 }

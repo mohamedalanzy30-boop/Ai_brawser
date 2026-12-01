@@ -15,6 +15,16 @@ Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapd
   (Basil chose a NEW key 2026-12-01: the old debug.keystore is public). `latest` stays the debug APK until Basil asks; switching to the release key needs one uninstall.
 - Local build in the Claude sandbox works: SDK from dl.google.com (cmdline-tools -> /home/user/sdk), Gradle 9.9.3, Maven Central via the googleapis mirror (init script).
 
+## Phase 2 (device profile, heat governor, NPU packs; 2026-12-01, none of it tested on a phone yet)
+- `media-engine`: `HtpMap` (SoC/board -> HTP 68/69/73/75/79, unknown 0), `DeviceProfile` (+ encode/decode) / `DeviceProfiles` (filesDir/device_profile.txt,
+  re-measured when versionCode, Build.FINGERPRINT or the pack changes; neural ms filled by the player's load test, kept only if thermal < MODERATE),
+  `Governor` (pure) + `ThermalWatch`, `PackCatalog` / `PackInstaller` (pure JVM, Range resume, SHA-256) / `Packs` (filesDir/packs/V<htp>/{lib,model}).
+- Player: htp 0 (and not an old "qcom" phone) => GPU without loading ORT; sizes the profile measured > 55 ms start as SLOW (`SrPolicy.SKIP_KNOWN_SLOW`);
+  governor modes in Settings (prefs "enhance" `srMode` 0/1/2); BEST steps down at SEVERE (`Governor.BEST_STEPS_DOWN_AT_SEVERE`, ask Basil). Self-test bypasses both.
+- Packs only with `-Ppacks=true -PpacksList=packs.txt` (`tools/packs/build_packs.py`); default build unchanged. CI uploads `npu-packs` + `ai-browser-lean-apk`
+  artifacts only; the app downloads from release `npu-packs-<run>` (not created). Sizes 2026-12-01: lib-only pack 42.6-42.9 MB, lean release APK 20.4 MB vs 70.3 MB
+  (both without the page model and video models). SR Bench button «اختبار تحميل مكتبات NPU من مجلد التطبيق» (`LibDirTestActivity`, process :libtest) = the experiment.
+
 ## Video super-resolution (native player) — how it really works (checked in code 2026-11-29)
 - Model: Real-ESRGAN `realesr-general-x4v3` (SRVGGNetCompact: 34 conv 3x3, 64 ch, PReLU, last conv 48 ch -> PixelShuffle(4) + nearest 4x of the input).
   ONNX from huggingface.co/CoderViking/realesr-general-x4v3-onnx (CI).

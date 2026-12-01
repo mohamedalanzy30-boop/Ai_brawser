@@ -12,5 +12,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- phase 2 experiment (HTP libraries loaded from filesDir instead of nativeLibraryDir): own process, so nothing is loaded yet -->
+        <activity android:name=".LibDirTestActivity" android:exported="false" android:process=":libtest" android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>
 </manifest>

@@ -142,6 +142,32 @@ jobs:
         with:
           name: ai-browser-release-apk
           path: ${{ runner.temp }}/apk-release/
+      # NPU packs (phase 2, NOT the default build): one zip per HTP version (V68 V69 V73 V75 V79) = the HTP libraries of the
+      # qnn-runtime AAR + the video models built above, and a lean APK (-Ppacks=true) without them that downloads its pack.
+      # Workflow artifacts only: never a release, never `latest`. The app looks for the packs in release npu-packs-<run number>,
+      # which only exists if someone creates it from these artifacts.
+      - name: Build NPU packs + lean APK (-Ppacks=true)
+        run: |
+          set -e
+          AAR=$(find ~/.gradle/caches/modules-2/files-2.1/com.qualcomm.qti/qnn-runtime -name 'qnn-runtime-*.aar' | sort | tail -1)
+          test -n "$AAR"
+          python3 tools/packs/build_packs.py --aar "$AAR" --models android/app/src/main/assets/model --out "$RUNNER_TEMP/packs"
+          (cd android && gradle --no-daemon :browser-core:assembleDebug -Ppacks=true -PpacksList="$RUNNER_TEMP/packs/packs.txt" -Pvc=${{ github.run_number }})
+          mkdir -p "$RUNNER_TEMP/apk-lean"
+          cp android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk"
+          cp "$RUNNER_TEMP/packs/packs.txt" "$RUNNER_TEMP/apk-lean/"
+          ls -la "$RUNNER_TEMP/packs" "$RUNNER_TEMP/apk-lean" "$RUNNER_TEMP/apk"
+          { echo "### NPU packs (artifacts only)"; echo '```'; ls -l "$RUNNER_TEMP/apk/ai-browser-debug.apk" "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk" "$RUNNER_TEMP"/packs/*.zip; cat "$RUNNER_TEMP/packs/packs.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ai-browser-lean-apk
+          path: ${{ runner.temp }}/apk-lean/
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npu-packs
+          path: ${{ runner.temp }}/packs/
+          retention-days: 14
 
   # Robolectric UI harness (tools/ui-harness): compiles the app sources against android-all, no Android SDK needed
   ui-harness:

@@ -14,6 +14,16 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
 }
 
+// -Ppacks=true -PpacksList=<packs.txt>: lean APK without the Qualcomm HTP libraries and the NPU video models; they come as
+// one downloadable pack per HTP version (tools/packs/build_packs.py writes the zips and packs.txt). NOT the default:
+// the normal build (no -Ppacks) carries libraries and models inside the APK exactly as before.
+val packs = (project.findProperty("packs") as String?) == "true"
+val packsList: String = if (!packs) "" else (project.findProperty("packsList") as String?)?.let { file(it).readText().trim() }
+    ?: throw GradleException("-Ppacks=true needs -PpacksList=<packs.txt from tools/packs/build_packs.py>")
+// GitHub release folder the packs are downloaded from; the tag carries the build number so a pack always matches its app
+val packsUrl: String = (project.findProperty("packsUrl") as String?)
+    ?: "https://github.com/mohamedalanzy30-boop/Ai_brawser/releases/download/npu-packs-${(project.findProperty("vc") as String?) ?: "1"}/"
+
 android {
     namespace = "com.aib.browser"
     compileSdk = 37
@@ -30,7 +40,11 @@ android {
         // the NPU runtime is arm64 only. -Pabi=x86_64 REPLACES the filter (CI emulator self-test: no NPU there, the player uses its GPU path)
         val abi = (project.findProperty("abi") as String?)?.takeIf { it.isNotBlank() }
         ndk { abiFilters.clear(); abiFilters += if (abi != null) listOf(abi) else listOf("arm64-v8a") }
+        // NPU packs (see `packs` below): the pack list (HTP version, size, SHA-256, file) is built into the app; empty = normal build
+        buildConfigField("String", "NPU_PACKS", "\"" + packsList.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\"")
+        buildConfigField("String", "NPU_PACK_URL", "\"$packsUrl\"")
     }
+    buildFeatures { buildConfig = true }
     signingConfigs {
         // fixed key so updates install over previous builds (debug-only key, not a secret)
         getByName("debug") {
@@ -75,8 +89,13 @@ android {
             // If the NPU cannot run a model fast enough (the player tests it first), the GPU path takes over.
             excludes += listOf("**/libQnnDsp*.so", "**/libQnnGpu.so", "**/libQnnHtpV69*.so",
                 "**/libQnnHtpV73*.so", "**/libQnnHtpV75*.so", "**/libQnnHtpV81*.so", "**/libQnnHtpV85*.so")
+            if (packs) excludes += "**/libQnn*.so" // lean build: every HTP library comes from the pack
         }
     }
+    // lean build: the NPU video models (realesr-x4v3-<size>*.onnx) come from the pack; the page engine's
+    // realesr-general-x4v3.onnx (WebGPU image path) stays in the APK
+    // (aapt's default patterns are listed again: a non-empty list replaces them)
+    if (packs) androidResources { ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "<dir>_*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~", "!realesr-x4v3-*") }
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21) } }

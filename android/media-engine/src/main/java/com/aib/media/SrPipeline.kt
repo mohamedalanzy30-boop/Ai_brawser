@@ -11,8 +11,11 @@ import android.view.Surface
  * @param out the window surface to draw into
  * @param onStatus status line for the player (posted about twice a second)
  */
-class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, private val onStatus: (String) -> Unit) {
+class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, mode: Governor.Mode = Governor.Mode.BEST, private val onStatus: (String) -> Unit) {
     @Volatile var aiWanted = true
+    /** Heat / battery governor (Settings: أفضل جودة / متوازن / توفير). The self-test turns it off to measure the paths as they are. */
+    val governor = Governor(mode)
+    @Volatile var governorOn = true
     /** Self-test only: wait for the GPU before timing a frame, so both paths are timed the same way. */
     @Volatile var measureGpu = false
     private val thread = HandlerThread("ai-render").apply { start() }
@@ -20,6 +23,8 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     private val source = SurfaceTextureSource()
     private val presenter = GlPresenter(out, log)
     val enhancer = NpuEnhancer(ctx, h, log)
+    private val thermal = ThermalWatch(ctx, h)
+    private var lastNeural: Boolean? = null
     @Volatile private var vidW = 0; @Volatile private var vidH = 0; @Volatile private var par = 1f
     private val stMatrix = FloatArray(16)
     private val outPix: java.nio.ByteBuffer = java.nio.ByteBuffer.allocateDirect(enhancer.outWidth * enhancer.outHeight * 4).order(java.nio.ByteOrder.nativeOrder())
@@ -33,11 +38,12 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
 
     fun start(onSurface: (Surface) -> Unit) = h.post {
         presenter.start()
+        try { thermal.start() } catch (e: Throwable) { log("[player] thermal watch failed: ${e.message}") }
         source.attach(h) { onFrameAvailable() }
         onSurface(source.surface!!)
         enhancer.prepare()
     }
-    fun stop() { h.post { enhancer.close(); source.release(); presenter.release(); thread.quitSafely() } }
+    fun stop() { h.post { thermal.stop(); enhancer.close(); source.release(); presenter.release(); thread.quitSafely() } }
     fun setViewSize(w: Int, hh: Int) = h.post { presenter.setViewSize(w, hh) }
     fun setVideoSize(w: Int, hh: Int, p: Float) { vidW = w; vidH = hh; par = if (p > 0) p else 1f; h.post { gate.reset() } }
 
@@ -52,8 +58,15 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
         val vw = vidW; val vh = vidH
         if (vw <= 0 || vh <= 0) return
         val dispAspect = vw * par / vh
+        // heat / battery: hand over to the GPU shader before the phone throttles and frames start to stutter
+        val gov = if (aiWanted && governorOn) governor.update(thermal.status, thermal.powerSave, thermal.headroom, now / 1_000_000) else null
+        val neural = aiWanted && gov?.neural != false
+        if (gov != null && gov.neural != lastNeural) {
+            if (lastNeural != null || !gov.neural) log("[player] governor ${governor.mode}: ${if (gov.neural) "neural allowed again" else "GPU (${gov.note})"} thermal=${thermal.status} saver=${thermal.powerSave} headroom=${thermal.headroom}")
+            lastNeural = gov.neural
+        }
         // neural path for sources up to 660p, each through the model of its own size; 720p+ is already sharp on this screen
-        val b = if (aiWanted) enhancer.select(vw * par, vh.toFloat()) else { enhancer.clearSelection(); null }
+        val b = if (neural) enhancer.select(vw * par, vh.toFloat()) else { enhancer.clearSelection(); null }
         if (b !== cur) { cur = b; gate.reset() }
         val t0 = System.nanoTime()
         var ms: Double
@@ -82,7 +95,8 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
             onFrameTimed?.invoke("GPU", ms, b, b == null || b.state == SrPolicy.State.SLOW || b.state == SrPolicy.State.FAILED)
         }
         presenter.swap()
-        if (frames % 15 == 0) onStatus(SrPolicy.statusText(vw, vh, aiWanted, b?.let { it.width to it.height }, b?.state, b?.label ?: "", enhancer.anySlow, gate.emaMs))
+        if (frames % 15 == 0) onStatus(SrPolicy.statusText(vw, vh, aiWanted, b?.let { it.width to it.height }, b?.state, b?.label ?: "", enhancer.anySlow, gate.emaMs,
+            note = gov?.takeIf { !it.neural }?.note ?: enhancer.unavailableNote))
         frames++
     }
 }

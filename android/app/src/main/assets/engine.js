@@ -681,6 +681,11 @@ void main(){
   }
   window.__minEnhance = { cfg, state }
   log('init', window.top === window ? 'TOP' : 'FRAME', location.host, 'enabled=' + cfg.enabled, 'neural=' + cfg.neural, 'target=' + (cfg.target || 'auto'))
-  if (window.top === window && navigator.gpu) navigator.gpu.requestAdapter().then(a => log('webgpu adapter:', a ? 'ok' : 'none')).catch(e => log('webgpu adapter error', String(e)))
+  if (window.top === window) {
+    // the app's device profile keeps whether WebGPU works here (stays on the phone)
+    const gpuSeen = ok => { try { if (NATIVE && NATIVE.webgpu) NATIVE.webgpu(ok) } catch (e) { /* old app */ } }
+    if (navigator.gpu) navigator.gpu.requestAdapter().then(a => { log('webgpu adapter:', a ? 'ok' : 'none'); gpuSeen(!!a) }).catch(e => { log('webgpu adapter error', String(e)); gpuSeen(false) })
+    else gpuSeen(false)
+  }
   scan()
 })()
