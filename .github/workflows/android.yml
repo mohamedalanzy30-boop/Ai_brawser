@@ -148,8 +148,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Robolectric 4.13 instruments classes with an ASM that cannot read Java 25 class files (major 69): run the harness on Java 21
       - uses: actions/setup-java@v6
-        with: { distribution: temurin, java-version: '25' }
+        with: { distribution: temurin, java-version: '21' }
       - uses: gradle/actions/setup-gradle@v6
         with: { gradle-version: '9.9.3' }
       - name: UI harness tests
