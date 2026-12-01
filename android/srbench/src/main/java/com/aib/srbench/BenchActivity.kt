@@ -2,7 +2,7 @@ package com.aib.srbench
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
+import com.aib.media.Npu
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -48,6 +48,7 @@ class BenchActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        Npu.prepare(this) // ADSP_LIBRARY_PATH for the HTP driver, exactly as the browser's player sets it
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 48, 24, 24) }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; setAllCaps(false); setOnClickListener { f() } }
@@ -70,7 +71,7 @@ class BenchActivity : Activity() {
         }
         setContentView(root)
         say("SR Bench. اختر صور سما صافية وحيط أبيض من الكاميرا (اختياري)، بعدين اكبس ابدأ. القياس بياخد 5-15 دقيقة.")
-        say("device ${Build.MODEL} soc ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else "?"} android ${Build.VERSION.RELEASE}")
+        say("device ${Build.MODEL} soc ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else "?"} android ${Build.VERSION.RELEASE} npu-soc ${Npu.SOC}")
     }
 
     private fun say(s: String) {
@@ -245,18 +246,21 @@ class BenchActivity : Activity() {
         return if (mse == 0.0) Double.POSITIVE_INFINITY else 10 * log10(255.0 * 255.0 / mse)
     }
 
-    // ---------------------------------------------------------------- runtime (same options as PlayerActivity.load)
+    // ---------------------------------------------------------------- runtime (same options as the browser: com.aib.media.Npu)
     private val env by lazy { OrtEnvironment.getEnvironment() }
 
     class Run(val out: FloatArray?, val loadMs: Long, val firstMs: Double, val medianMs: Double, val minMs: Double, val allNpu: Boolean, val why: String?)
 
-    private fun opts(backend: String, noFallback: Boolean) = OrtSession.SessionOptions().apply {
-        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        if (backend == "cpu") { setIntraOpNumThreads(4); return@apply }
-        if (noFallback) addConfigEntry("session.disable_cpu_ep_fallback", "1")
-        addQnn(mapOf("backend_path" to "libQnnHtp.so", "htp_performance_mode" to "burst", "htp_graph_finalization_optimization_mode" to "3") +
-            (if (backend == "htp16") mapOf("enable_htp_fp16_precision" to "1") else emptyMap()))
+    /** Bench backend names (manifest.json of release sr-bench) -> the browser's backends. "htp" = quantized model on the HTP:
+     *  A16W8 and W8A8 get the same QNN options, so either works. */
+    private fun npuBackend(backend: String) = when (backend) {
+        "cpu" -> Npu.Backend.CPU
+        "htp16" -> Npu.Backend.FP16
+        else -> Npu.Backend.A16W8
     }
+
+    /** Same options as the browser's player (com.aib.media.Npu); noFallback = fail if any node would leave the NPU. */
+    private fun opts(backend: String, noFallback: Boolean) = Npu.sessionOptions(npuBackend(backend), allowCpuFallback = !noFallback)
 
     private fun run(model: File, backend: String, input: FloatArray, shape: LongArray, runs: Int, keep: Boolean): Run {
         val t0 = System.currentTimeMillis()
@@ -312,7 +316,7 @@ class BenchActivity : Activity() {
     private fun bench() {
         synchronized(report) { report.setLength(0) }
         say("SR 4x4 pattern bench (in app)  ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())}")
-        say("device ${Build.MODEL} soc ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else "?"} android ${Build.VERSION.RELEASE}")
+        say("device ${Build.MODEL} soc ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else "?"} android ${Build.VERSION.RELEASE} npu-soc ${Npu.SOC}")
         val dir = fetchBench()
         val man = JSONObject(File(dir, "manifest.json").readText())
         say("models build ${man.optString("build")}")

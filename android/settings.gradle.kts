@@ -7,3 +7,4 @@ include(":media-engine") // frame source -> enhancer (NPU / GPU) -> presenter; s
 include(":shield")       // ad / tracker blocking and privacy helpers
 include(":data")         // saved state: resume positions, problems log
 include(":ui")           // shared views and styles
+include(":srbench")      // SR Bench test app (com.aib.srbench): measures models through :media-engine, like the browser
