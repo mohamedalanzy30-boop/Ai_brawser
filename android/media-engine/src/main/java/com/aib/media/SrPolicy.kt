@@ -66,9 +66,23 @@ object SrPolicy {
         }
     }
 
-    /** Status line shown in the player (Arabic, as before). */
-    fun statusText(vw: Int, vh: Int, aiWanted: Boolean, chosen: Pair<Int, Int>?, chosenState: String?, backendLabel: String, anySlow: Boolean, emaMs: Double): String = when {
+    /** Default-behaviour switch: sizes the saved device profile already found too slow are not loaded again for every movie. */
+    const val SKIP_KNOWN_SLOW = true
+
+    /**
+     * Starting state of each model size for a new player, from the saved [DeviceProfile]: a size whose measured time is over
+     * the load-test limit starts as SLOW (it would fail the same test again); everything else starts IDLE as before.
+     */
+    fun initialStates(sizes: List<Pair<Int, Int>>, profile: DeviceProfile?, skipKnownSlow: Boolean = SKIP_KNOWN_SLOW): List<String> =
+        sizes.map { (w, h) -> if (skipKnownSlow && profile?.knownSlow(w, h) == true) State.SLOW else State.IDLE }
+
+    /**
+     * Status line shown in the player (Arabic, as before).
+     * @param note why the neural path is not used right now (heat / battery governor, no NPU, no pack), or null
+     */
+    fun statusText(vw: Int, vh: Int, aiWanted: Boolean, chosen: Pair<Int, Int>?, chosenState: String?, backendLabel: String, anySlow: Boolean, emaMs: Double, note: String? = null): String = when {
         !aiWanted -> "${vw}×${vh}  AI مطفأ"
+        note != null && vh <= 680 -> "${vw}×${vh}  $note"
         chosen == null && anySlow && vh <= 660 -> "${vw}×${vh}  العصبي أبطأ من الفيديو على هذا الحجم → تحسين GPU"
         chosen == null -> "${vw}×${vh}  مصدر عالي الدقة → تحسين GPU"
         chosenState == State.READY -> "✨ ${vw}×${vh} → 1440p عصبي ($backendLabel ${chosen.first}×${chosen.second})  ${emaMs.toInt()}ms"

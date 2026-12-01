@@ -101,6 +101,7 @@ class PlayerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ActionLog.init(this)
+        MediaGlue.init(this) // NPU pack list of this build (the player may start without MainActivity)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
@@ -251,7 +252,8 @@ class PlayerActivity : Activity() {
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) {
                 if (hdrDirect) return
-                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog) { s -> ui.post { status.text = s } }.also {
+                val mode = com.aib.media.Governor.Mode.of(getSharedPreferences("enhance", Context.MODE_PRIVATE).getInt(MediaGlue.PREF_MODE, 0))
+                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode) { s -> ui.post { status.text = s } }.also {
                     it.aiWanted = aiWanted
                     if (selfTest) startSelfTest(it)
                     it.start { videoSurface -> ui.post { player.setVideoSurface(videoSurface) } }
@@ -456,6 +458,7 @@ class PlayerActivity : Activity() {
     private fun startSelfTest(r: SrPipeline) {
         val s = stats ?: SelfTestStats().also { stats = it; addLog("[selftest] started") }
         r.measureGpu = true // wait for the GPU on every frame so the GPU and NPU paths are timed the same way
+        r.governorOn = false; r.enhancer.useProfile = false // measure the paths themselves: no heat step-down, no sizes skipped from the profile
         r.onFrameTimed = { path, ms, slot, settled ->
             s.add(path, ms, settled, slot?.let { "${it.width}x${it.height}" })
             if (s.done) ui.post { finishSelfTest(null) }

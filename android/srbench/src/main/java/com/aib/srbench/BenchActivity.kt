@@ -21,12 +21,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.util.zip.ZipInputStream
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -60,8 +57,11 @@ class BenchActivity : Activity() {
         logView = TextView(this).apply { textSize = 11f; setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE; textDirection = TextView.TEXT_DIRECTION_LTR }
         scroll = ScrollView(this).apply { addView(logView) }
         root.addView(row)
+        // phase 2 experiment: can ONNX Runtime QNN load the HTP libraries from the app's own data folder? (own process, see LibDirTestActivity)
+        root.addView(Button(this).apply { text = "اختبار تحميل مكتبات NPU من مجلد التطبيق"; setAllCaps(false)
+            setOnClickListener { startActivity(Intent(this@BenchActivity, LibDirTestActivity::class.java)) } })
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        // targetSdk 35 draws edge to edge: keep the buttons below the status bar / camera cutout and above the navigation bar
+        // targetSdk 35+ draws edge to edge: keep the buttons below the status bar / camera cutout and above the navigation bar
         root.setOnApplyWindowInsetsListener { v, ins ->
             if (Build.VERSION.SDK_INT >= 30) {
                 val i = ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
@@ -113,37 +113,7 @@ class BenchActivity : Activity() {
     }
 
     // ---------------------------------------------------------------- package
-    private fun fetchBench(): File {
-        val dir = File(filesDir, "bench")
-        val zip = File(filesDir, "srq-bench.zip")
-        say("downloading models (release sr-bench)…")
-        var url = URL("https://github.com/mohamedalanzy30-boop/Ai_brawser/releases/download/sr-bench/srq-bench.zip")
-        var c: HttpURLConnection
-        var hops = 0
-        while (true) { // GitHub redirects to its object store
-            c = url.openConnection() as HttpURLConnection
-            c.instanceFollowRedirects = false; c.connectTimeout = 20000; c.readTimeout = 60000
-            val code = c.responseCode
-            if (code in 300..399 && hops++ < 5) { url = URL(url, c.getHeaderField("Location")); c.disconnect(); continue }
-            if (code != 200) throw IllegalStateException("download HTTP $code")
-            break
-        }
-        val len = c.contentLengthLong
-        if (zip.length() != len || !File(dir, "manifest.json").exists()) {
-            c.inputStream.use { inp -> zip.outputStream().use { inp.copyTo(it, 1 shl 16) } }
-            dir.deleteRecursively(); dir.mkdirs()
-            ZipInputStream(zip.inputStream().buffered()).use { z ->
-                while (true) {
-                    val e = z.nextEntry ?: break
-                    val f = File(dir, e.name)
-                    if (!f.canonicalPath.startsWith(dir.canonicalPath)) continue
-                    if (e.isDirectory) f.mkdirs() else { f.parentFile?.mkdirs(); f.outputStream().use { z.copyTo(it) } }
-                }
-            }
-            say("models: ${len / 1048576} MB")
-        } else { c.disconnect(); say("models already here (${len / 1048576} MB)") }
-        return dir
-    }
+    private fun fetchBench(): File = BenchFiles.fetch(this, ::say)
 
     // ---------------------------------------------------------------- inputs (tools/srq/testset.py)
     /** HxWx3 float 0..1 stored as planar CHW for the model. */

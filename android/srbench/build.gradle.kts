@@ -15,7 +15,7 @@ android {
     defaultConfig {
         applicationId = "com.aib.srbench"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36 // same as the browser: the library-folder test must see the browser's rules
         val vc = (project.findProperty("vc") as String?)?.toIntOrNull() ?: 1
         versionCode = vc
         versionName = "0.1.$vc"
