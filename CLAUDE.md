@@ -28,6 +28,14 @@ Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapd
   artifacts only; the app downloads from release `npu-packs-<run>` (not created). Sizes 2026-12-01: lib-only pack 42.6-42.9 MB, lean release APK 20.4 MB vs 70.3 MB
   (both without the page model and video models). SR Bench button «اختبار تحميل مكتبات NPU من مجلد التطبيق» (`LibDirTestActivity`, process :libtest) = the experiment.
 
+## Phase 5 (browsing) and Phase 4 (model ladder), 2026-12-01
+- Phase 5: `TabManager` (+ pure `TabList` in `:data`, live-page limit), `BookmarkList` (`:data`), `SitePolicy` registry (`:shield`, per-site switches + camera/mic/location
+  ASK by default via `PermissionGate`), «الموقع لا يعمل؟» = `SitePolicy.relaxed()`, data saver = 360p only if `MediaGlue.realtime360` (DeviceProfile.realtime(640,360)).
+- Phase 4: `tools/srq/ladder/` (students `unshuf720` 1280x720 pixel-unshuffle, `lite`/`lite_s` 854x480/960x540; distill/export/qat_ladder/eval, `run_all.sh`, Arabic README).
+  Basil trains on his GPU -> `ladder-pack.zip` in release `sr-ladder` -> sr-bench workflow `ladder_release`. Only toy CPU runs so far; app does not use them.
+  PReLU slopes are quantized (8-bit) in the W8A8 QDQ models; `qat.py` trains with float slopes, `qat_ladder.py` with the quantized ones.
+- PRs (stacked, merge in order): #17 phase 1, #18 phase 2, #19 phase 3A, #20 phase 5, #21 phase 4.
+
 ## Video super-resolution (native player) — how it really works (checked in code 2026-11-29)
 - Model: Real-ESRGAN `realesr-general-x4v3` (SRVGGNetCompact: 34 conv 3x3, 64 ch, PReLU, last conv 48 ch -> PixelShuffle(4) + nearest 4x of the input).
   ONNX from huggingface.co/CoderViking/realesr-general-x4v3-onnx (CI).
