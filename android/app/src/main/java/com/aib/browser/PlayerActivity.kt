@@ -1,30 +1,17 @@
 package com.aib.browser
 
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
-import android.graphics.SurfaceTexture
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.net.Uri
-import android.opengl.EGL14
-import android.opengl.EGLConfig
-import android.opengl.EGLContext
-import android.opengl.EGLDisplay
-import android.opengl.EGLSurface
-import android.opengl.GLES11Ext
-import android.opengl.GLES30
 import android.os.Bundle
 import android.os.Handler
-import android.os.HandlerThread
 import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -42,9 +29,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.FloatBuffer
+import com.aib.media.SrPipeline
 
 /**
  * Native movie player: hardware video decoding (MediaCodec via ExoPlayer) + neural 4x super-resolution
@@ -53,10 +38,6 @@ import java.nio.FloatBuffer
  */
 class PlayerActivity : Activity() {
     companion object {
-        const val OUT_W = 2560; const val OUT_H = 1440 // every SR model returns the picture at the screen's height
-        /** Chip name (e.g. SM8350 = Snapdragon 888, SM8750 = 8 Elite): an NPU-compiled model only runs on the chip it was compiled for */
-        val SOC: String by lazy { (if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else android.os.Build.HARDWARE).replace(Regex("[^A-Za-z0-9]"), "").ifEmpty { "soc" } }
-        const val MAX_IN_W = 1174; const val MAX_IN_H = 660
         val log = ArrayDeque<String>()
         fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; problemOf(s) }
         private val srSlowTest = Regex("SR (\\d+x\\d+) test run on (\\S+): (\\d+)ms")
@@ -87,7 +68,7 @@ class PlayerActivity : Activity() {
     private lateinit var controls: View
     private lateinit var toast: TextView
     private val ui = Handler(Looper.getMainLooper())
-    private var renderer: Renderer? = null
+    private var renderer: SrPipeline? = null
     @Volatile private var aiWanted = true
     private var page = ""
     private val startedAt = System.currentTimeMillis()
@@ -263,7 +244,7 @@ class PlayerActivity : Activity() {
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) {
                 if (hdrDirect) return
-                renderer = Renderer(this@PlayerActivity, h.surface) { s -> ui.post { status.text = s } }.also {
+                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog) { s -> ui.post { status.text = s } }.also {
                     it.aiWanted = aiWanted
                     it.start { videoSurface -> ui.post { player.setVideoSurface(videoSurface) } }
                     val vs = player.videoSize; if (vs.width > 0) it.setVideoSize(vs.width, vs.height, vs.pixelWidthHeightRatio)
@@ -464,343 +445,5 @@ class PlayerActivity : Activity() {
         if (::player.isInitialized) player.release()
         renderer?.stop(); renderer = null
         super.onDestroy()
-    }
-
-    /* ======================================================================================== */
-
-    class Renderer(private val ctx: Context, private val out: Surface, private val onStatus: (String) -> Unit) : SurfaceTexture.OnFrameAvailableListener {
-        @Volatile var aiWanted = true
-        private val thread = HandlerThread("ai-render").apply { start() }
-        private val h = Handler(thread.looper)
-        private var egl: EGLDisplay = EGL14.EGL_NO_DISPLAY
-        private var eglCtx: EGLContext = EGL14.EGL_NO_CONTEXT
-        private var eglSurf: EGLSurface = EGL14.EGL_NO_SURFACE
-        private var oesTex = 0; private var st: SurfaceTexture? = null; private var videoSurface: Surface? = null
-        private var progOes = 0; private var progPlanes = 0; private var progDirect = 0
-        private var fbo = 0; private var fboTex = 0; private var outTex = 0
-        private var viewW = 1; private var viewH = 1; @Volatile private var vidW = 0; @Volatile private var vidH = 0; @Volatile private var par = 1f
-        private val stMatrix = FloatArray(16)
-        // neural: one fixed-size model per source class, each fed the video at its own resolution
-        // (squeezing 480p..660p into 640x360 first threw detail away and measured worse than no AI at all)
-        // every model hands back the same 2560x1440 picture: the NPU itself scales the 4x result to the screen
-        inner class Bucket(val w: Int, val h: Int) {
-            @Volatile var state = "idle" // idle | loading | ready | slow | failed
-            var session: OrtSession? = null; var inBuf: FloatBuffer? = null; var inTensor: OnnxTensor? = null
-            var backend = ""; var testMs = 0L; var lastUsed = 0L
-            fun close() { try { session?.close(); inTensor?.close() } catch (e: Exception) { }; session = null; inTensor = null; inBuf = null }
-        }
-        private val buckets = listOf(Bucket(640, 360), Bucket(854, 480), Bucket(960, 540), Bucket(1174, 660))
-        private val loader = java.util.concurrent.Executors.newSingleThreadExecutor()
-        @Volatile private var env: OrtEnvironment? = null
-        private var outBuf: FloatBuffer? = null; private var outTensor: OnnxTensor? = null
-        private var cur: Bucket? = null
-        private val maxIn = buckets.maxOf { it.w * it.h }
-        private val pixels: ByteBuffer = ByteBuffer.allocateDirect(maxIn * 4).order(ByteOrder.nativeOrder())
-        private val rgba = IntArray(maxIn)
-        private val planes = FloatArray(3 * maxIn)
-        private val LUT = FloatArray(256) { it / 255f }
-        // model output packed to RGBA8 on 4 cores: 4x less to upload than 3 float planes (44 MB -> 15 MB a frame) and the GPU filters it itself
-        private val outPix: ByteBuffer = ByteBuffer.allocateDirect(OUT_W * OUT_H * 4).order(ByteOrder.nativeOrder())
-        private val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
-        private val tmp = Array(4) { Array(3) { FloatArray(OUT_W * 16) } }
-        private val tmpI = Array(4) { IntArray(OUT_W * 16) }
-        private val stage = DoubleArray(4); private var stageN = 0
-        private fun parallel(n: Int, body: (Int, Int, Int) -> Unit) {
-            val step = (n + 3) / 4
-            (0 until 4).map { j -> pool.submit(Runnable { val lo = j * step; val hi = Math.min(n, lo + step); if (lo < hi) body(j, lo, hi) }) }.forEach { it.get() }
-        }
-        private var emaMs = 0.0; private var slowSince = 0L; private var slowFrames = 0
-        private var lastFrameNs = 0L; private var fpsEma = 30.0; private var frames = 0
-        private val content = FloatArray(4) // content rect inside the model input (u0,v0,u1,v1)
-
-        fun start(onSurface: (Surface) -> Unit) = h.post {
-            setupEgl(); setupGl()
-            st = SurfaceTexture(oesTex).also { it.setOnFrameAvailableListener(this, h) }
-            videoSurface = Surface(st); onSurface(videoSurface!!)
-            loader.execute { initOrt() }
-        }
-        fun stop() { h.post { loader.shutdownNow(); buckets.forEach { it.close() }; try { outTensor?.close() } catch (e: Exception) { }; st?.release(); videoSurface?.release(); EGL14.eglMakeCurrent(egl, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT); EGL14.eglDestroySurface(egl, eglSurf); EGL14.eglDestroyContext(egl, eglCtx); EGL14.eglTerminate(egl); pool.shutdown(); thread.quitSafely() } }
-        fun setViewSize(w: Int, hh: Int) = h.post { viewW = w; viewH = hh }
-        fun setVideoSize(w: Int, hh: Int, p: Float) { vidW = w; vidH = hh; par = if (p > 0) p else 1f; h.post { slowSince = 0; slowFrames = 0; emaMs = 0.0 } }
-
-        private fun initOrt() {
-            try {
-                // the NPU (Hexagon HTP) user-space driver finds its DSP-side library through ADSP_LIBRARY_PATH
-                android.system.Os.setenv("ADSP_LIBRARY_PATH", ctx.applicationInfo.nativeLibraryDir + ";/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp;/dsp", true)
-                val e = OrtEnvironment.getEnvironment(); env = e
-                val ob = ByteBuffer.allocateDirect(3 * OUT_W * OUT_H * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-                outTensor = OnnxTensor.createTensor(e, ob, longArrayOf(1, 3, OUT_H.toLong(), OUT_W.toLong())); outBuf = ob
-                // compiled copies from older app versions (one name per model before the size classes)
-                ctx.filesDir.listFiles { f -> Regex("sr_ctx_(npu|npu-a16w8)(_\\d+)?\\.onnx").matches(f.name) }?.forEach { it.delete() }
-                // compiled copies made for another chip (restored from a backup of the other phone) or before the chip was in the name
-                ctx.filesDir.listFiles { f -> f.name.startsWith("sr_ctx_") && !f.name.contains("_${SOC}_") }?.forEach { it.delete() }
-            } catch (x: Throwable) { addLog("[player] SR init error: ${x.message?.take(200)}") }
-        }
-
-        /** The smallest model that takes the picture without shrinking it; one that shrinks it at most 15 % if nothing fits.
-         *  Bigger sources (720p+) are already sharp on this screen: GPU path. */
-        private fun pick(dw: Float, dh: Float): Bucket? {
-            if (dh > 680) return null
-            fun scale(b: Bucket) = Math.min(b.w / dw, b.h / dh)
-            val ok = buckets.filter { it.state != "slow" && it.state != "failed" }
-            return ok.firstOrNull { scale(it) >= 0.999f } ?: ok.lastOrNull()?.takeIf { scale(it) >= 0.85f }
-        }
-
-        private fun load(b: Bucket) {
-            val e = env ?: return
-            fun model(n: String) = try { ctx.assets.open("model/$n").use { it.readBytes() } } catch (x: Exception) { null }
-            // 8-bit QAT model first (no 4x4 squares, fastest: 25 ms at 360p on the S25 Ultra), then 16-bit activations / 8-bit weights,
-            // then the float model on the NPU (fp16). No CPU: seconds per frame.
-            val tries = listOf("npu-w8a8" to "realesr-x4v3-${b.w}x${b.h}-w8a8qat.onnx", "npu-a16w8" to "realesr-x4v3-${b.w}x${b.h}-a16w8.onnx",
-                "npu" to "realesr-x4v3-${b.w}x${b.h}.onnx")
-            for ((t, file) in tries) {
-                val bytes = model(file) ?: continue
-                val tag = "sr_ctx_${t}_${b.w}x${b.h}_${SOC}_" // compiled for this chip only (Snapdragon 888 and 8 Elite differ)
-                val ctxFile = java.io.File(ctx.filesDir, "$tag${bytes.size}.onnx") // new model in an update = new compiled copy
-                ctx.filesDir.listFiles { f -> f.name.startsWith(tag) && f.name != ctxFile.name }?.forEach { it.delete() }
-                try {
-                    fun opts(dump: Boolean) = OrtSession.SessionOptions().apply {
-                        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                        // the few layers the NPU cannot run (seen on the phone: the float model) run on the CPU instead of failing the whole model
-                        // first run compiles the graph for the NPU (slow) and saves it; later runs load the saved one
-                        if (dump) { addConfigEntry("ep.context_enable", "1"); addConfigEntry("ep.context_file_path", ctxFile.absolutePath) }
-                        addQnn(mapOf("backend_path" to "libQnnHtp.so", "htp_performance_mode" to "burst", "htp_graph_finalization_optimization_mode" to "3") + (if (t == "npu") mapOf("enable_htp_fp16_precision" to "1") else emptyMap()))
-                    }
-                    val t0 = System.currentTimeMillis()
-                    val s = if (ctxFile.exists() && ctxFile.length() > 0)
-                        try { e.createSession(ctxFile.absolutePath, opts(false)) } catch (x: Exception) { ctxFile.delete(); e.createSession(bytes, opts(true)) }
-                    else e.createSession(bytes, opts(true))
-                    addLog("[player] SR ${b.w}x${b.h} session on $t in ${System.currentTimeMillis() - t0}ms")
-                    val ib = ByteBuffer.allocateDirect(3 * b.w * b.h * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-                    val tin = OnnxTensor.createTensor(e, ib, longArrayOf(1, 3, b.h.toLong(), b.w.toLong()))
-                    // speed test on the render thread (it owns the shared output buffer): two runs, the first warms the NPU up
-                    val done = java.util.concurrent.CountDownLatch(1); var testMs = Long.MAX_VALUE
-                    h.post {
-                        try { for (k in 0 until 2) { val w0 = System.currentTimeMillis(); s.run(mapOf(s.inputNames.first() to tin), mapOf(s.outputNames.first() to outTensor!!)).close(); testMs = System.currentTimeMillis() - w0 } }
-                        catch (x: Throwable) { addLog("[player] SR ${b.w}x${b.h} test failed: ${x.message?.take(200)}") }
-                        done.countDown()
-                    }
-                    if (!done.await(20, java.util.concurrent.TimeUnit.SECONDS)) { s.close(); tin.close(); b.state = "idle"; return }
-                    addLog("[player] SR ${b.w}x${b.h} test run on $t: ${testMs}ms per frame")
-                    if (testMs > 55) { // slower than a 24 fps movie needs: never stutter, a smaller model or the GPU path takes over
-                        s.close(); tin.close(); b.testMs = testMs; b.state = "slow"; return
-                    }
-                    b.session = s; b.inBuf = ib; b.inTensor = tin; b.backend = t; b.testMs = testMs; b.state = "ready"
-                    // keep at most two compiled models in memory (ABR streams switch between two sizes)
-                    buckets.filter { it !== b && it.session != null }.sortedBy { it.lastUsed }.dropLast(1).forEach { o -> h.post { if (cur !== o) { o.close(); o.state = "idle" } } }
-                    return
-                } catch (x: InterruptedException) { return // player closing: keep the compiled copy
-                } catch (x: Throwable) { addLog("[player] SR ${b.w}x${b.h} on $t failed: ${x.message?.take(200)}"); ctxFile.delete() }
-            }
-            b.state = "failed"
-        }
-
-        override fun onFrameAvailable(s: SurfaceTexture) {
-            try { render() } catch (e: Throwable) { addLog("[player] render error: ${e.message}") }
-        }
-
-        private fun render() {
-            val tex = st ?: return
-            tex.updateTexImage(); tex.getTransformMatrix(stMatrix)
-            val now = System.nanoTime(); if (lastFrameNs > 0) { val dt = (now - lastFrameNs) / 1e6; if (dt in 5.0..200.0) fpsEma = fpsEma * 0.9 + (1000 / dt) * 0.1 }; lastFrameNs = now
-            val vw = vidW; val vh = vidH
-            if (vw <= 0 || vh <= 0) return
-            val dispAspect = vw * par / vh
-            // neural path for sources up to 660p, each through the model of its own size; 720p+ is already sharp on this screen
-            val b = if (aiWanted && env != null) pick(vw * par, vh.toFloat()) else null
-            if (b != null && b.state == "idle") { b.state = "loading"; loader.execute { load(b) } }
-            val s = b?.session?.takeIf { b.state == "ready" }
-            if (b !== cur) { cur = b; emaMs = 0.0; slowSince = 0; slowFrames = 0 }
-            val useAi = s != null
-            var ms = 0.0
-            if (useAi) {
-                val bk = b!!; bk.lastUsed = now
-                val IN_W = bk.w; val IN_H = bk.h
-                val t0 = System.nanoTime()
-                // 1) video frame -> model input (aspect kept, black bars), rows top-first for the model
-                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo); GLES30.glViewport(0, 0, IN_W, IN_H)
-                GLES30.glClearColor(0f, 0f, 0f, 1f); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-                val fit = fitRect(IN_W, IN_H, dispAspect)
-                content[0] = fit[0] / IN_W; content[1] = fit[1] / IN_H; content[2] = (fit[0] + fit[2]) / IN_W; content[3] = (fit[1] + fit[3]) / IN_H
-                GLES30.glViewport(fit[0].toInt(), fit[1].toInt(), fit[2].toInt(), fit[3].toInt())
-                drawOes(progOes, flipY = true)
-                GLES30.glReadPixels(0, 0, IN_W, IN_H, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels.rewind())
-                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-                // 2) RGBA bytes -> NCHW float planes
-                // bulk copy into plain arrays first: per-pixel buffer calls cost ~10x more on every frame
-                val inb = bk.inBuf!!; val px = IN_W * IN_H; pixels.rewind()
-                pixels.asIntBuffer().get(rgba, 0, px); pixels.rewind()
-                val pl = planes; val little = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
-                val t1 = System.nanoTime()
-                parallel(px) { _, lo, hi ->
-                    for (i in lo until hi) {
-                        val c = rgba[i]
-                        val r = if (little) c and 255 else (c ushr 24) and 255
-                        val g = (if (little) c ushr 8 else c ushr 16) and 255
-                        val b = (if (little) c ushr 16 else c ushr 8) and 255
-                        pl[i] = LUT[r]; pl[px + i] = LUT[g]; pl[2 * px + i] = LUT[b]
-                    }
-                }
-                inb.position(0); inb.put(pl, 0, 3 * px); inb.position(0)
-                // 3) NPU inference into the pinned output buffer
-                val t2 = System.nanoTime()
-                s!!.run(mapOf(s.inputNames.first() to bk.inTensor!!), mapOf(s.outputNames.first() to outTensor!!)).close()
-                // 4) float planes -> RGBA8 (4 cores, 16 rows at a time), one 15 MB upload, GPU bilinear
-                val t3 = System.nanoTime()
-                val ob = outBuf!!; val n = OUT_W * OUT_H; val opx = outPix.asIntBuffer()
-                parallel(OUT_H) { j, r0, r1 ->
-                    val src = ob.duplicate(); val dst = opx.duplicate(); val tr = tmp[j]; val ti = tmpI[j]
-                    var row = r0
-                    while (row < r1) {
-                        val rows = Math.min(16, r1 - row); val off = row * OUT_W; val len = rows * OUT_W
-                        for (c in 0 until 3) { src.position(c * n + off); src.get(tr[c], 0, len) }
-                        val rr = tr[0]; val gg = tr[1]; val bb = tr[2]
-                        for (i in 0 until len) {
-                            val r = (rr[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
-                            val g = (gg[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
-                            val b = (bb[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
-                            ti[i] = if (little) r or (g shl 8) or (b shl 16) or (255 shl 24) else (r shl 24) or (g shl 16) or (b shl 8) or 255
-                        }
-                        dst.position(off); dst.put(ti, 0, len)
-                        row += rows
-                    }
-                }
-                GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, outTex)
-                GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, OUT_W, OUT_H, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, outPix.rewind())
-                drawToScreen(progPlanes, dispAspect)
-                val t4 = System.nanoTime()
-                stage[0] += (t1 - t0) / 1e6; stage[1] += (t2 - t1) / 1e6; stage[2] += (t3 - t2) / 1e6; stage[3] += (t4 - t3) / 1e6
-                if (++stageN == 120) { addLog("[player] SR ${IN_W}x${IN_H} per frame: read ${"%.1f".format(stage[0] / 120)}ms, in ${"%.1f".format(stage[1] / 120)}ms, NPU ${"%.1f".format(stage[2] / 120)}ms, out ${"%.1f".format(stage[3] / 120)}ms"); stage.fill(0.0); stageN = 0 }
-                ms = (System.nanoTime() - t0) / 1e6
-                emaMs = if (emaMs == 0.0) ms else emaMs * 0.85 + ms * 0.15
-                // too slow for this video's frame rate for 1 s -> this size is marked slow: a smaller model (if the picture
-                // fits it) or the GPU shader takes over, so playback never stutters
-                val budget = 1000.0 / Math.max(fpsEma, 1.0)
-                if (emaMs > budget * 1.15 && ++slowFrames > 5) { if (slowSince == 0L) slowSince = now else if (now - slowSince > 1_000_000_000L || ms > budget * 4) { bk.state = "slow"; bk.close(); addLog("[player] SR ${IN_W}x${IN_H} too slow (${emaMs.toInt()}ms > ${budget.toInt()}ms)") } } else slowSince = 0L
-            } else drawToScreen(progDirect, dispAspect)
-            EGL14.eglSwapBuffers(egl, eglSurf)
-            if (frames % 15 == 0) onStatus(statusText(vw, vh, b))
-            frames++
-        }
-
-        private fun statusText(vw: Int, vh: Int, b: Bucket?): String {
-            val be = when (b?.backend) { "npu-w8a8" -> "NPU 8bit"; "npu-a16w8" -> "NPU"; "npu" -> "NPU fp16"; else -> "" }
-            return when {
-                !aiWanted -> "${vw}×${vh}  AI مطفأ"
-                b == null && buckets.any { it.state == "slow" } && vh <= 660 -> "${vw}×${vh}  العصبي أبطأ من الفيديو على هذا الحجم → تحسين GPU"
-                b == null -> "${vw}×${vh}  مصدر عالي الدقة → تحسين GPU"
-                b.state == "ready" -> "✨ ${vw}×${vh} → 1440p عصبي ($be ${b.w}×${b.h})  ${emaMs.toInt()}ms"
-                b.state == "loading" || b.state == "idle" -> "${vw}×${vh}  تجهيز النموذج العصبي ${b.w}×${b.h}…"
-                else -> "${vw}×${vh}  العصبي غير متاح → تحسين GPU"
-            }
-        }
-
-        private fun fitRect(w: Int, hh: Int, aspect: Float): FloatArray {
-            var cw = w.toFloat(); var ch = cw / aspect
-            if (ch > hh) { ch = hh.toFloat(); cw = ch * aspect }
-            return floatArrayOf((w - cw) / 2f, (hh - ch) / 2f, cw, ch)
-        }
-
-        private val quad: FloatBuffer = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0) }
-        private fun drawOes(p: Int, flipY: Boolean) {
-            GLES30.glUseProgram(p)
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex)
-            GLES30.glUniform1i(GLES30.glGetUniformLocation(p, "tex"), 0)
-            GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(p, "stm"), 1, false, stMatrix, 0)
-            GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "flip"), if (flipY) 1f else 0f)
-            drawQuad(p)
-        }
-        private fun drawQuad(p: Int) {
-            val loc = GLES30.glGetAttribLocation(p, "pos")
-            GLES30.glEnableVertexAttribArray(loc); GLES30.glVertexAttribPointer(loc, 2, GLES30.GL_FLOAT, false, 0, quad)
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
-        }
-        private fun drawToScreen(p: Int, aspect: Float) {
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-            GLES30.glViewport(0, 0, viewW, viewH); GLES30.glClearColor(0f, 0f, 0f, 1f); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-            val f = fitRect(viewW, viewH, aspect)
-            GLES30.glViewport(f[0].toInt(), f[1].toInt(), f[2].toInt(), f[3].toInt())
-            if (p == progDirect) {
-                GLES30.glUseProgram(p)
-                GLES30.glUniform2f(GLES30.glGetUniformLocation(p, "texel"), 1f / Math.max(vidW, 1), 1f / Math.max(vidH, 1))
-                drawOes(p, flipY = false)
-            } else {
-                GLES30.glUseProgram(p)
-                GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, outTex); GLES30.glUniform1i(GLES30.glGetUniformLocation(p, "img"), 0)
-                GLES30.glUniform4f(GLES30.glGetUniformLocation(p, "crop"), content[0], content[1], content[2], content[3])
-                drawQuad(p)
-            }
-        }
-
-        private fun setupEgl() {
-            egl = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY); val v = IntArray(2); EGL14.eglInitialize(egl, v, 0, v, 1)
-            val attrs = intArrayOf(EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_RENDERABLE_TYPE, 0x40 /* ES3 */, EGL14.EGL_NONE)
-            val cfgs = arrayOfNulls<EGLConfig>(1); val n = IntArray(1); EGL14.eglChooseConfig(egl, attrs, 0, cfgs, 0, 1, n, 0)
-            eglCtx = EGL14.eglCreateContext(egl, cfgs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
-            eglSurf = EGL14.eglCreateWindowSurface(egl, cfgs[0], out, intArrayOf(EGL14.EGL_NONE), 0)
-            EGL14.eglMakeCurrent(egl, eglSurf, eglSurf, eglCtx)
-            val wh = IntArray(1); EGL14.eglQuerySurface(egl, eglSurf, EGL14.EGL_WIDTH, wh, 0); viewW = wh[0]; EGL14.eglQuerySurface(egl, eglSurf, EGL14.EGL_HEIGHT, wh, 0); viewH = wh[0]
-        }
-
-        private fun compile(type: Int, src: String): Int {
-            val s = GLES30.glCreateShader(type); GLES30.glShaderSource(s, src); GLES30.glCompileShader(s)
-            val ok = IntArray(1); GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
-            if (ok[0] == 0) addLog("[player] shader: " + GLES30.glGetShaderInfoLog(s))
-            return s
-        }
-        private fun program(vs: String, fs: String): Int {
-            val p = GLES30.glCreateProgram(); GLES30.glAttachShader(p, compile(GLES30.GL_VERTEX_SHADER, vs)); GLES30.glAttachShader(p, compile(GLES30.GL_FRAGMENT_SHADER, fs)); GLES30.glLinkProgram(p); return p
-        }
-
-        private fun setupGl() {
-            val t = IntArray(1); GLES30.glGenTextures(1, t, 0); oesTex = t[0]
-            GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex)
-            GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-            GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-            GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-            GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-            // model input FBO
-            GLES30.glGenTextures(1, t, 0); fboTex = t[0]; GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTex)
-            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, MAX_IN_W, MAX_IN_H, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
-            GLES30.glGenFramebuffers(1, t, 0); fbo = t[0]; GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo)
-            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, fboTex, 0)
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-            // model output as one RGBA8 texture (filterable everywhere: hardware bilinear)
-            GLES30.glGenTextures(1, t, 0); outTex = t[0]; GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, outTex)
-            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, OUT_W, OUT_H, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR); GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE); GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
-            val vsOes = """#version 300 es
-in vec2 pos; uniform mat4 stm; uniform float flip; out vec2 uv;
-void main(){ vec2 t = pos*0.5+0.5; if (flip > 0.5) t.y = 1.0 - t.y; uv = (stm*vec4(t,0.,1.)).xy; gl_Position = vec4(pos,0.,1.); }"""
-            progOes = program(vsOes, """#version 300 es
-#extension GL_OES_EGL_image_external_essl3 : require
-precision mediump float; uniform samplerExternalOES tex; in vec2 uv; out vec4 o;
-void main(){ o = vec4(texture(tex, uv).rgb, 1.); }""")
-            // GPU path (720p+, AI off, model loading or too slow): Catmull-Rom upscale (sharper than the bilinear stretch)
-            // + contrast-adaptive sharpening; clamped to the local min/max so the bicubic never rings
-            progDirect = program(vsOes, """#version 300 es
-#extension GL_OES_EGL_image_external_essl3 : require
-precision highp float; uniform samplerExternalOES tex; uniform vec2 texel; in vec2 uv; out vec4 o;
-vec3 T(vec2 p){ return texture(tex,p).rgb; }
-vec3 cr(vec2 u){ vec2 sp=u/texel; vec2 t1=floor(sp-0.5)+0.5; vec2 f=sp-t1;
-  vec2 w0=f*(-0.5+f*(1.0-0.5*f)), w1=1.0+f*f*(-2.5+1.5*f), w2=f*(0.5+f*(2.0-1.5*f)), w3=f*f*(-0.5+0.5*f);
-  vec2 w12=w1+w2; vec2 p0=(t1-1.0)*texel, p3=(t1+2.0)*texel, p12=(t1+w2/w12)*texel;
-  return (T(vec2(p0.x,p0.y))*w0.x + T(vec2(p12.x,p0.y))*w12.x + T(vec2(p3.x,p0.y))*w3.x)*w0.y
-       + (T(vec2(p0.x,p12.y))*w0.x + T(vec2(p12.x,p12.y))*w12.x + T(vec2(p3.x,p12.y))*w3.x)*w12.y
-       + (T(vec2(p0.x,p3.y))*w0.x + T(vec2(p12.x,p3.y))*w12.x + T(vec2(p3.x,p3.y))*w3.x)*w3.y; }
-void main(){ vec3 b=T(uv); vec3 n=T(uv+vec2(0.,texel.y)), s=T(uv-vec2(0.,texel.y)), e=T(uv+vec2(texel.x,0.)), w=T(uv-vec2(texel.x,0.));
-  vec3 mn=min(b,min(min(n,s),min(e,w))), mx=max(b,max(max(n,s),max(e,w)));
-  vec3 c=clamp(cr(uv), mn, mx);
-  vec3 amp=sqrt(clamp(min(mn,2.-mx)/max(mx,1e-4),0.,1.)); vec3 k=-amp/mix(8.,5.,0.5);
-  o=vec4(clamp((c+(n+s+e+w)*k)/(1.+4.*k),0.,1.),1.); }""")
-            // neural path: model output (rows top-first), cropped to the real picture
-            progPlanes = program("""#version 300 es
-in vec2 pos; uniform vec4 crop; out vec2 uv;
-void main(){ vec2 t = pos*0.5+0.5; t.y = 1.0 - t.y; uv = mix(crop.xy, crop.zw, t); gl_Position = vec4(pos,0.,1.); }""", """#version 300 es
-precision mediump float; uniform sampler2D img; in vec2 uv; out vec4 o;
-void main(){ o = vec4(texture(img, uv).rgb, 1.); }""")
-        }
     }
 }

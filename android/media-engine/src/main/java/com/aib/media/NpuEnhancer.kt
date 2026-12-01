@@ -1,0 +1,195 @@
+package com.aib.media
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.content.Context
+import android.os.Handler
+import com.aib.media.SrPolicy.OUT_H
+import com.aib.media.SrPolicy.OUT_W
+import com.aib.media.SrPolicy.State
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+
+/**
+ * Real-ESRGAN general x4v3 on the Snapdragon NPU (ONNX Runtime QNN EP), one fixed-size model per source class.
+ * Each model takes the video at its own size and hands back the same 2560x1440 picture.
+ * Moved unchanged from PlayerActivity.Renderer: model order W8A8 QAT -> A16W8 -> fp16, compiled copy per chip,
+ * blank-frame speed test (> 55 ms = not used), at most two models kept in memory.
+ *
+ * @param render the render thread: the speed test runs there because it owns the shared output buffer
+ * @param modelBytes loads a model by file name (app assets today; downloaded packs later), null if absent
+ */
+class NpuEnhancer(
+    private val ctx: Context,
+    private val render: Handler,
+    private val log: (String) -> Unit,
+    private val modelBytes: (String) -> ByteArray? = { n -> try { ctx.assets.open("model/$n").use { it.readBytes() } } catch (x: Exception) { null } },
+) : Enhancer {
+    override val outWidth = OUT_W
+    override val outHeight = OUT_H
+
+    inner class Bucket(override val width: Int, override val height: Int) : Enhancer.Slot {
+        @Volatile var state = State.IDLE
+        var session: OrtSession? = null; var inBuf: FloatBuffer? = null; var inTensor: OnnxTensor? = null
+        var backend = ""; var testMs = 0L; var lastUsed = 0L
+        override val ready get() = state == State.READY && session != null
+        override val label get() = Npu.Backend.ofTag(backend)?.label ?: ""
+        fun close() { try { session?.close(); inTensor?.close() } catch (e: Exception) { }; session = null; inTensor = null; inBuf = null }
+    }
+
+    val buckets = SrPolicy.SIZES.map { (w, h) -> Bucket(w, h) }
+    private val loader = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var env: OrtEnvironment? = null
+    private var outBuf: FloatBuffer? = null; private var outTensor: OnnxTensor? = null
+    private var cur: Bucket? = null
+    private val maxIn = buckets.maxOf { it.width * it.height }
+    private val rgba = IntArray(maxIn)
+    private val planes = FloatArray(3 * maxIn)
+    private val LUT = FloatArray(256) { it / 255f }
+    // model output packed to RGBA8 on 4 cores: 4x less to upload than 3 float planes (44 MB -> 15 MB a frame) and the GPU filters it itself
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+    private val tmp = Array(4) { Array(3) { FloatArray(OUT_W * 16) } }
+    private val tmpI = Array(4) { IntArray(OUT_W * 16) }
+    /** Milliseconds of the last [run]: copy of the input pixels, conversion to planes, NPU, conversion back to RGBA8. */
+    val lastStages = DoubleArray(4)
+
+    /** True once ONNX Runtime is up (false on devices / emulators without its native library). */
+    val available get() = env != null
+    /** Any size was found too slow for the video (status line). */
+    val anySlow get() = buckets.any { it.state == State.SLOW }
+
+    private fun parallel(n: Int, body: (Int, Int, Int) -> Unit) {
+        val step = (n + 3) / 4
+        (0 until 4).map { j -> pool.submit(Runnable { val lo = j * step; val hi = Math.min(n, lo + step); if (lo < hi) body(j, lo, hi) }) }.forEach { it.get() }
+    }
+
+    override fun prepare() { loader.execute { initOrt() } }
+
+    private fun initOrt() {
+        try {
+            Npu.prepare(ctx)
+            val e = OrtEnvironment.getEnvironment(); env = e
+            val ob = ByteBuffer.allocateDirect(3 * OUT_W * OUT_H * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            outTensor = OnnxTensor.createTensor(e, ob, longArrayOf(1, 3, OUT_H.toLong(), OUT_W.toLong())); outBuf = ob
+            // compiled copies from older app versions (one name per model before the size classes)
+            ctx.filesDir.listFiles { f -> Regex("sr_ctx_(npu|npu-a16w8)(_\\d+)?\\.onnx").matches(f.name) }?.forEach { it.delete() }
+            // compiled copies made for another chip (restored from a backup of the other phone) or before the chip was in the name
+            ctx.filesDir.listFiles { f -> f.name.startsWith("sr_ctx_") && !f.name.contains("_${Npu.SOC}_") }?.forEach { it.delete() }
+        } catch (x: Throwable) { log("[player] SR init error: ${x.message?.take(200)}") }
+    }
+
+    /** Render thread. Picks the model for this picture and starts loading it if needed. */
+    override fun select(dw: Float, dh: Float): Bucket? {
+        val b = if (env != null) SrPolicy.pick(SrPolicy.SIZES, buckets.map { it.state }, dw, dh).let { if (it < 0) null else buckets[it] } else null
+        if (b != null && b.state == State.IDLE) { b.state = State.LOADING; loader.execute { load(b) } }
+        cur = b
+        return b
+    }
+    /** AI switched off: nothing selected. */
+    fun clearSelection() { cur = null }
+
+    private fun load(b: Bucket) {
+        val e = env ?: return
+        // 8-bit QAT model first (no 4x4 squares, fastest: 25 ms at 360p on the S25 Ultra), then 16-bit activations / 8-bit weights,
+        // then the float model on the NPU (fp16). No CPU: seconds per frame.
+        val tries = listOf(Npu.Backend.W8A8 to "realesr-x4v3-${b.width}x${b.height}-w8a8qat.onnx", Npu.Backend.A16W8 to "realesr-x4v3-${b.width}x${b.height}-a16w8.onnx",
+            Npu.Backend.FP16 to "realesr-x4v3-${b.width}x${b.height}.onnx")
+        for ((be, file) in tries) {
+            val t = be.tag
+            val bytes = modelBytes(file) ?: continue
+            val tag = "sr_ctx_${t}_${b.width}x${b.height}_${Npu.SOC}_" // compiled for this chip only (Snapdragon 888 and 8 Elite differ)
+            val ctxFile = java.io.File(ctx.filesDir, "$tag${bytes.size}.onnx") // new model in an update = new compiled copy
+            ctx.filesDir.listFiles { f -> f.name.startsWith(tag) && f.name != ctxFile.name }?.forEach { it.delete() }
+            try {
+                // the few layers the NPU cannot run (seen on the phone: the float model) run on the CPU instead of failing the whole model
+                // first run compiles the graph for the NPU (slow) and saves it; later runs load the saved one
+                fun opts(dump: Boolean) = Npu.sessionOptions(be, contextFile = if (dump) ctxFile else null)
+                val t0 = System.currentTimeMillis()
+                val s = if (ctxFile.exists() && ctxFile.length() > 0)
+                    try { e.createSession(ctxFile.absolutePath, opts(false)) } catch (x: Exception) { ctxFile.delete(); e.createSession(bytes, opts(true)) }
+                else e.createSession(bytes, opts(true))
+                log("[player] SR ${b.width}x${b.height} session on $t in ${System.currentTimeMillis() - t0}ms")
+                val ib = ByteBuffer.allocateDirect(3 * b.width * b.height * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                val tin = OnnxTensor.createTensor(e, ib, longArrayOf(1, 3, b.height.toLong(), b.width.toLong()))
+                // speed test on the render thread (it owns the shared output buffer): two runs, the first warms the NPU up
+                val done = java.util.concurrent.CountDownLatch(1); var testMs = Long.MAX_VALUE
+                render.post {
+                    try { for (k in 0 until 2) { val w0 = System.currentTimeMillis(); s.run(mapOf(s.inputNames.first() to tin), mapOf(s.outputNames.first() to outTensor!!)).close(); testMs = System.currentTimeMillis() - w0 } }
+                    catch (x: Throwable) { log("[player] SR ${b.width}x${b.height} test failed: ${x.message?.take(200)}") }
+                    done.countDown()
+                }
+                if (!done.await(20, java.util.concurrent.TimeUnit.SECONDS)) { s.close(); tin.close(); b.state = State.IDLE; return }
+                log("[player] SR ${b.width}x${b.height} test run on $t: ${testMs}ms per frame")
+                if (testMs > SrPolicy.LOAD_TEST_MAX_MS) { // slower than a 24 fps movie needs: never stutter, a smaller model or the GPU path takes over
+                    s.close(); tin.close(); b.testMs = testMs; b.state = State.SLOW; return
+                }
+                b.session = s; b.inBuf = ib; b.inTensor = tin; b.backend = t; b.testMs = testMs; b.state = State.READY
+                // keep at most two compiled models in memory (ABR streams switch between two sizes)
+                buckets.filter { it !== b && it.session != null }.sortedBy { it.lastUsed }.dropLast(1).forEach { o -> render.post { if (cur !== o) { o.close(); o.state = State.IDLE } } }
+                return
+            } catch (x: InterruptedException) { return // player closing: keep the compiled copy
+            } catch (x: Throwable) { log("[player] SR ${b.width}x${b.height} on $t failed: ${x.message?.take(200)}"); ctxFile.delete() }
+        }
+        b.state = State.FAILED
+    }
+
+    /** Render thread. RGBA8 input (rows top-first) -> NCHW float planes -> NPU -> RGBA8 output. */
+    override fun run(slot: Enhancer.Slot, rgba: ByteBuffer, out: ByteBuffer) {
+        val bk = slot as Bucket
+        val s = bk.session!!
+        bk.lastUsed = System.nanoTime()
+        val t0 = System.nanoTime()
+        // bulk copy into plain arrays first: per-pixel buffer calls cost ~10x more on every frame
+        val inb = bk.inBuf!!; val px = bk.width * bk.height; rgba.rewind()
+        rgba.asIntBuffer().get(this.rgba, 0, px); rgba.rewind()
+        val src = this.rgba; val pl = planes; val little = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
+        val t1 = System.nanoTime()
+        parallel(px) { _, lo, hi ->
+            for (i in lo until hi) {
+                val c = src[i]
+                val r = if (little) c and 255 else (c ushr 24) and 255
+                val g = (if (little) c ushr 8 else c ushr 16) and 255
+                val b = (if (little) c ushr 16 else c ushr 8) and 255
+                pl[i] = LUT[r]; pl[px + i] = LUT[g]; pl[2 * px + i] = LUT[b]
+            }
+        }
+        inb.position(0); inb.put(pl, 0, 3 * px); inb.position(0)
+        // NPU inference into the pinned output buffer
+        val t2 = System.nanoTime()
+        s.run(mapOf(s.inputNames.first() to bk.inTensor!!), mapOf(s.outputNames.first() to outTensor!!)).close()
+        // float planes -> RGBA8 (4 cores, 16 rows at a time)
+        val t3 = System.nanoTime()
+        val ob = outBuf!!; val n = OUT_W * OUT_H; val opx = out.asIntBuffer()
+        parallel(OUT_H) { j, r0, r1 ->
+            val sb = ob.duplicate(); val dst = opx.duplicate(); val tr = tmp[j]; val ti = tmpI[j]
+            var row = r0
+            while (row < r1) {
+                val rows = Math.min(16, r1 - row); val off = row * OUT_W; val len = rows * OUT_W
+                for (c in 0 until 3) { sb.position(c * n + off); sb.get(tr[c], 0, len) }
+                val rr = tr[0]; val gg = tr[1]; val bb = tr[2]
+                for (i in 0 until len) {
+                    val r = (rr[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    val g = (gg[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    val b = (bb[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
+                    ti[i] = if (little) r or (g shl 8) or (b shl 16) or (255 shl 24) else (r shl 24) or (g shl 16) or (b shl 8) or 255
+                }
+                dst.position(off); dst.put(ti, 0, len)
+                row += rows
+            }
+        }
+        val t4 = System.nanoTime()
+        lastStages[0] = (t1 - t0) / 1e6; lastStages[1] = (t2 - t1) / 1e6; lastStages[2] = (t3 - t2) / 1e6; lastStages[3] = (t4 - t3) / 1e6
+    }
+
+    override fun dropSlow(slot: Enhancer.Slot, emaMs: Double, budgetMs: Double) {
+        val bk = slot as Bucket
+        bk.state = State.SLOW; bk.close(); log("[player] SR ${bk.width}x${bk.height} too slow (${emaMs.toInt()}ms > ${budgetMs.toInt()}ms)")
+    }
+
+    /** Render thread. */
+    override fun close() {
+        loader.shutdownNow(); buckets.forEach { it.close() }; try { outTensor?.close() } catch (e: Exception) { }; pool.shutdown()
+    }
+}
