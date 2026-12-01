@@ -3,11 +3,23 @@
 Reply to Basil in Arabic. Do not build or publish the app (`latest` release) unless he asks.
 Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapdragon 888 (HTP v68)** only.
 
+## Modules (Phase 1 of the "adapt to every phone" plan, 2026-12-01, branch claude/project-thread-58y7oc)
+- Gradle (android/): `:browser-core` = the app (folder `android/app`, APK name browser-core-*.apk), `:media-engine` (com.aib.media: FrameSource
+  `SurfaceTextureSource`, Enhancer `NpuEnhancer`, Presenter `GlPresenter`, `SrPipeline` = old PlayerActivity.Renderer, pure `SrPolicy` + `SelfTestStats`,
+  `Npu` = the only place that builds QNN session options), `:shield` (HostLists / UrlCleaner / Stealth), `:data` (ActionLog, Resume), `:ui` (Ui.kt + ic_chevron),
+  `:srbench` (SR Bench, moved from tools/srq/benchapp; opens models via `Npu`, ships the same HTP libs as the browser, QNN 2.52).
+- Self-test: Settings > عام > «اختبار الذكاء الاصطناعي» = PlayerActivity with extra `selftest` on `assets/selftest/clip360.mp4` (generated testsrc2, 640x360 24 fps 8 s).
+  Report: `path:` GPU / NPU 8bit / NPU / NPU fp16, average / worst / p95 ms, 24 and 30 fps verdicts; logcat tag `AIBSelfTest`, `files/selftest.txt`.
+  CI job `selftest-emulator` (x86_64 emulator, `-Pabi=x86_64`, no ORT libs => GPU path) starts it with `am start ... --ez aib_selftest true`.
+- Release: R8 + shrink, not debuggable, signed only from secrets RELEASE_KEYSTORE_BASE64 / RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD
+  (Basil chose a NEW key 2026-12-01: the old debug.keystore is public). `latest` stays the debug APK until Basil asks; switching to the release key needs one uninstall.
+- Local build in the Claude sandbox works: SDK from dl.google.com (cmdline-tools -> /home/user/sdk), Gradle 9.9.3, Maven Central via the googleapis mirror (init script).
+
 ## Video super-resolution (native player) — how it really works (checked in code 2026-11-29)
 - Model: Real-ESRGAN `realesr-general-x4v3` (SRVGGNetCompact: 34 conv 3x3, 64 ch, PReLU, last conv 48 ch -> PixelShuffle(4) + nearest 4x of the input).
   ONNX from huggingface.co/CoderViking/realesr-general-x4v3-onnx (CI).
-- Runtime: ONNX Runtime 1.29 `onnxruntime-android-qnn` (QNN 2.42) with the QNN EP on the HTP: `backend_path=libQnnHtp.so`, `htp_performance_mode=burst`,
-  `htp_graph_finalization_optimization_mode=3`, CPU fallback allowed, compiled context cached in filesDir (`PlayerActivity.kt` `load()`).
+- Runtime: ONNX Runtime 1.29 `onnxruntime-android-qnn` (+ qnn-runtime 2.52) with the QNN EP on the HTP: `backend_path=libQnnHtp.so`, `htp_performance_mode=burst`,
+  `htp_graph_finalization_optimization_mode=3`, CPU fallback allowed, compiled context cached in filesDir (`media-engine` `NpuEnhancer.load()`, options in `Npu.kt`).
 - Models: fixed sizes 640x360, 854x480, 960x540, 1174x660 (`tools/fix_model.py`); the NPU returns 2560x1440 directly (AvgPool + Resize appended). Whole frame, no tiles.
 - Quantization (CI, `tools/quantize_qnn.py`): **A16W8** (uint16 activations, int8 per-channel weights), QDQ, ORT `quantize_static`, MinMax,
   24 Big Buck Bunny frames at 640x360, ranges measured on a 640x360 proxy of each model. Resize scales kept exact (quantized scales gave a colour cast).
