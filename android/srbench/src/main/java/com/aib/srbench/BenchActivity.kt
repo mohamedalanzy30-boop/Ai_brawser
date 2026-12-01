@@ -310,10 +310,14 @@ class BenchActivity : Activity() {
             try {
                 var amax = 0.0; var pmin = Double.POSITIVE_INFINITY; var all = true; var why: String? = null
                 val parts = StringBuilder()
+                // phase 4 ladder students (tools/srq/ladder): their own float model is the reference, output size from the manifest
+                val ow = c.optJSONArray("out")?.getInt(0) ?: 256; val oh = c.optJSONArray("out")?.getInt(1) ?: 256
+                val ownRef = c.optString("ref", "").takeIf { it.isNotEmpty() }
                 for ((k, v) in inputs) {
                     val r = run(File(acc, "$id.onnx"), be, v.chw, shape64, 1, true)
                     all = all && r.allNpu; if (why == null) why = r.why
-                    val a = amplitude(r.out!!, 256, 256); val p = psnr(r.out, ref[k]!!)
+                    val rf = if (ownRef == null) ref[k]!! else run(File(acc, ownRef), "cpu", v.chw, shape64, 1, true).out!!
+                    val a = amplitude(r.out!!, ow, oh); val p = psnr(r.out, rf)
                     amax = max(amax, a); pmin = min(pmin, p); parts.append(" $k:${f(a)}/${f(p, 1)}")
                 }
                 say("%-22s %7s %8s %-5s%s".format(id, f(amax), f(pmin), if (all) "all" else "PART", parts))

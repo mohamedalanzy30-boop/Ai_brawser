@@ -6,6 +6,15 @@ on:
     branches: [claude/project-thread-vr6re8]
     paths: ['tools/srq/**', '!tools/srq/phone/**', '!tools/srq/texture_eval.py', 'tools/fix_model.py', '.github/workflows/sr-bench.yml']
   workflow_dispatch:
+    inputs:
+      ladder_release:
+        description: 'Phase 4: release tag holding ladder-pack.zip (tools/srq/ladder/README.md), e.g. sr-ladder; empty = none'
+        required: false
+        default: ''
+      ladder_only:
+        description: 'Phase 4: bench only the ladder students + x4v3 references (short phone run)'
+        type: boolean
+        default: true
 permissions:
   contents: write
   actions: read
@@ -28,6 +37,17 @@ jobs:
           cp $RUNNER_TEMP/sweep/F_real_flat07/F_real_flat07.onnx $RUNNER_TEMP/extra/qat_real.onnx
           cp $RUNNER_TEMP/sweep/C_mix_lr5e5/C_mix_lr5e5.onnx $RUNNER_TEMP/extra/qat_mix_long.onnx
           cp $RUNNER_TEMP/sweep/A_bbb_ref/A_bbb_ref.onnx $RUNNER_TEMP/extra/a8w8_qat.onnx   # same recipe as the phone-tested a8w8_qat
+      - name: Ladder pack (phase 4 students)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ladder_release != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.ladder_release }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p ladder-pack.zip -D "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/ladder" && unzip -q "$RUNNER_TEMP/ladder-pack.zip" -d "$RUNNER_TEMP/ladder"
+          test -f "$RUNNER_TEMP/ladder/ladder.json" && cat "$RUNNER_TEMP/ladder/ladder.json" | head -40
+          echo "LADDER_DIR=$RUNNER_TEMP/ladder" >> "$GITHUB_ENV"
+          if [ "${{ inputs.ladder_only }}" = "true" ]; then echo "LADDER_ONLY=1" >> "$GITHUB_ENV"; fi
       - name: Model, calibration frames (same as the app build), candidates
         run: |
           set -e
