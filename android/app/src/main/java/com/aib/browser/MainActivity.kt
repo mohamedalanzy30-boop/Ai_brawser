@@ -48,6 +48,7 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.aib.media.StreamPick
 import com.aib.browser.shield.HostLists
 import com.aib.browser.shield.SitePolicies
 import com.aib.browser.shield.SitePolicy
@@ -260,10 +261,58 @@ class MainActivity : Activity() {
     private val noNative = java.util.Collections.synchronizedSet(HashSet<String?>())
     private var nativeHost: String? = null
     private var nativeOpen = false
-    private fun openNative(src: String, posSec: Double) {
+    /** fetches candidate playlists (StreamPick) off the UI thread */
+    private val pickIo = java.util.concurrent.Executors.newFixedThreadPool(4)
+    @Volatile private var picking = false
+    /**
+     * @param durSec the page video's duration (0 = unknown). With a blob: source the page's stream is one of the playlists it
+     *   loaded; movie sites load a trailer first, so the film is the playlist whose length matches the video (StreamPick).
+     */
+    private fun openNative(src: String, posSec: Double, durSec: Double = 0.0) {
+        if (picking) return
         val direct = if (src.startsWith("http")) Media(src, web.url, src.contains(".m3u8", true)) else null
-        // HLS players request the master playlist first, so the first .m3u8 is the best choice
-        val m = direct ?: media.firstOrNull { it.hls } ?: media.lastOrNull()
+        val hls = media.filter { it.hls }
+        if (direct != null || hls.size <= 1) { launchNative(direct ?: hls.firstOrNull() ?: media.lastOrNull(), src, posSec); return }
+        picking = true
+        val ua = web.settings.userAgentString; val page = web.url ?: ""
+        val cands = hls.takeLast(8)
+        Thread {
+            val m = try {
+                val futures = cands.map { c -> pickIo.submit(java.util.concurrent.Callable { describe(c, ua, page) }) }
+                val described = futures.mapIndexed { k, f ->
+                    try { f.get(6, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { StreamPick.Candidate(cands[k].url, false, -1.0) }
+                }
+                val pick = StreamPick.choose(described, durSec)
+                val note = ("[AIB] native player: ${described.size} playlists, video ${durSec.toInt()}s -> " +
+                    described.joinToString { "${if (it.master) "M" else "V"}${it.durationSec.toInt()}s" + if (it == pick) "*" else "" })
+                ui.post { addLog(note) }
+                cands.firstOrNull { it.url == pick?.url }
+            } catch (e: Exception) { null }
+            ui.post { picking = false; launchNative(m ?: hls.last(), src, posSec) }
+        }.start()
+    }
+    /** one candidate's kind and length (a master: the length of its first variant); -1 = could not read */
+    private fun describe(c: Media, ua: String, page: String): StreamPick.Candidate {
+        val p = fetchPlaylist(c.url, c.referer ?: page, ua)?.let { StreamPick.parse(it, c.url) } ?: return StreamPick.Candidate(c.url, false, -1.0)
+        if (!p.master) return StreamPick.Candidate(c.url, false, if (p.live) -1.0 else p.durationSec)
+        val v = p.firstVariant?.let { u -> fetchPlaylist(u, c.referer ?: page, ua)?.let { StreamPick.parse(it, u) } }
+        return StreamPick.Candidate(c.url, true, if (v == null || v.master || v.live) -1.0 else v.durationSec)
+    }
+    private fun fetchPlaylist(url: String, referer: String, ua: String): String? = try {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 3000; c.readTimeout = 3000
+        c.setRequestProperty("User-Agent", ua); c.setRequestProperty("Referer", referer)
+        CookieManager.getInstance().getCookie(url)?.let { c.setRequestProperty("Cookie", it) }
+        try {
+            if (c.responseCode !in 200..299) null
+            else c.inputStream.use { inp -> // playlists are text; 4 MB cap (readNBytes needs API 33)
+                val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384)
+                while (out.size() < (4 shl 20)) { val n = inp.read(buf); if (n < 0) break; out.write(buf, 0, n) }
+                out.toString("UTF-8")
+            }
+        } finally { c.disconnect() }
+    } catch (e: Exception) { null }
+    private fun launchNative(m: Media?, src: String, posSec: Double) {
         if (m == null) {
             addLog("[AIB] native player: no video address found (src=${src.take(40)}, seen=${media.size})")
             Toast.makeText(this, "لم أجد رابط الفيديو الحقيقي (قد يكون محمياً)", Toast.LENGTH_LONG).show(); return
@@ -285,12 +334,12 @@ class MainActivity : Activity() {
     inner class Bridge(private val owner: WebView) {
         /** pages in background tabs cannot open the player, keep the screen on or enter PiP */
         private fun front() = owner === web
-        @android.webkit.JavascriptInterface fun openNative(src: String, pos: Double) { ui.post { if (front()) this@MainActivity.openNative(src, pos) } }
+        @android.webkit.JavascriptInterface fun openNative(src: String, pos: Double, dur: Double) { ui.post { if (front()) this@MainActivity.openNative(src, pos, dur) } }
         /** auto mode: only switches when a real video address is known; otherwise the page keeps playing */
-        @android.webkit.JavascriptInterface fun autoNative(src: String, pos: Double): Boolean {
+        @android.webkit.JavascriptInterface fun autoNative(src: String, pos: Double, dur: Double): Boolean {
             if (!front() || !on("autoNative") || pageHost in noNative) return false
             if (!src.startsWith("http") && media.isEmpty()) return false
-            ui.post { this@MainActivity.openNative(src, pos) }
+            ui.post { this@MainActivity.openNative(src, pos, dur) }
             return true
         }
         /** true when openNative would find a real address for this video (an http source, or a stream the page loaded) */
