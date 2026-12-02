@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Phase 4 on a GPU machine: distil -> export (float + W8A8) -> QAT -> desktop check -> ladder-pack.zip for SR Bench.
 #   bash run_all.sh VIDEOS_OR_FOLDERS...        (Linux, macOS, or Git Bash on Windows)
-# env: MODELS ("unshuf720 lite"), STEPS (60000), QAT_STEPS (2000), BATCH (16), IMAGES (side-by-side pictures, >= 2560x1440 best),
-#      PY (python), OUT (tools/srq/ladder/out)
+# env: PRESET (strong), MODELS ("unshuf720 lite"), STEPS (60000), QAT_STEPS (2000), BATCH (16), MAX_GB (6, RAM for frames),
+#      IMAGES (side-by-side pictures, >= 2560x1440 best), PY (python), OUT (tools/srq/ladder/out)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 PY=${PY:-python}; OUT=${OUT:-$HERE/out}
+# PRESET=strong: the long recipe for the best result (each value can still be overridden):
+#   all three students (the phone keeps the fastest one that passes), 150000 distillation steps, and QAT like sweep C, the
+#   recipe that passed on the S25 Ultra (longer, lr 5e-5: amplitude 0.42 / PSNR 42.3 vs 0.47 / 41.0 for the short one).
+if [ "${PRESET:-}" = strong ]; then
+  MODELS=${MODELS:-unshuf720 lite lite_s}; STEPS=${STEPS:-150000}; QAT_STEPS=${QAT_STEPS:-6000}; export QAT_LR=${QAT_LR:-5e-5}
+fi
 MODELS=${MODELS:-unshuf720 lite}; STEPS=${STEPS:-60000}; QAT_STEPS=${QAT_STEPS:-2000}; BATCH=${BATCH:-16}
 [ $# -ge 1 ] || { echo "usage: bash run_all.sh VIDEOS_OR_FOLDERS..."; exit 1; }
 for M in $MODELS; do
