@@ -1,4 +1,4 @@
-package com.aib.media
+package com.aib.browser
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

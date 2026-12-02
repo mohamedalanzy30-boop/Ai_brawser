@@ -1,4 +1,4 @@
-package com.aib.media
+package com.aib.browser
 
 /**
  * Which stream the page is really playing, when its <video> only shows a blob: address (hls.js, video.js, Shaka...).

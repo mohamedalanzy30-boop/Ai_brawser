@@ -48,7 +48,6 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import com.aib.media.StreamPick
 import com.aib.browser.shield.HostLists
 import com.aib.browser.shield.SitePolicies
 import com.aib.browser.shield.SitePolicy
@@ -278,9 +277,9 @@ class MainActivity : Activity() {
         val cands = hls.takeLast(8)
         Thread {
             val m = try {
-                val futures = cands.map { c -> pickIo.submit(java.util.concurrent.Callable { describe(c, ua, page) }) }
+                val futures: List<java.util.concurrent.Future<StreamPick.Candidate>> = cands.map { c -> pickIo.submit(java.util.concurrent.Callable { describe(c, ua, page) }) }
                 val described = futures.mapIndexed { k, f ->
-                    try { f.get(6, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { StreamPick.Candidate(cands[k].url, false, -1.0) }
+                    try { f.get(6L, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { StreamPick.Candidate(cands[k].url, false, -1.0) }
                 }
                 val pick = StreamPick.choose(described, durSec)
                 val note = ("[AIB] native player: ${described.size} playlists, video ${durSec.toInt()}s -> " +
