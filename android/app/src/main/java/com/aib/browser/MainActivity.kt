@@ -987,6 +987,7 @@ class MainActivity : Activity() {
         override fun onConsoleMessage(m: ConsoleMessage): Boolean {
             val msg = m.message()
             val noise = msg.startsWith("Permissions policy violation") || msg.contains("VerifyEachNodeIsAssignedToAnEp") || msg.startsWith("ResizeObserver loop")
+            htmlInsteadOfFile(msg)
             if (!noise && (msg.startsWith("[AIB]") || m.messageLevel() == ConsoleMessage.MessageLevel.ERROR)) addLog("[${m.messageLevel()}] $msg (${m.sourceId().substringAfterLast('/')}:${m.lineNumber()})")
             return true
         }
@@ -1098,6 +1099,7 @@ class MainActivity : Activity() {
         }
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             val host = Uri.parse(url).host
+            if (view === web) htmlAsFiles = 0
             applySite(view, host)
             if (view !== web) { // a background tab: its own videos, nothing on screen changes
                 if (site(host) != site(tabs.hostOf(view))) { mediaOf(view).clear(); subsOf(view).clear() }
@@ -1116,6 +1118,7 @@ class MainActivity : Activity() {
         }
         override fun onPageFinished(view: WebView, url: String) {
             tabs.note(view, url, view.title)
+            if (view.settings.cacheMode == WebSettings.LOAD_NO_CACHE) view.settings.cacheMode = WebSettings.LOAD_DEFAULT // back after a fresh reload
             if (view !== web) { // a background tab finished loading: it counts as a visit, nothing on screen changes
                 Uri.parse(url).host?.let { upgraded.remove(it) }
                 recordHistory(url, view.title)
@@ -1722,6 +1725,25 @@ class MainActivity : Activity() {
 
     /** The browser is fully hidden (native player on top, or the app in the background but not in PiP): page timers stop,
      *  so site players stop buffering and scripts stop using battery and data. */
+    /* ======================= stale page: the site's own files come back as HTML ======================= */
+    // A page shown from the cache (a restored session, back/forward) whose session token or anti-bot cookie has expired:
+    // the site answers its own .css/.js with an HTML page (login / challenge / error), so nothing works ("jQuery is not defined").
+    // Two such files from the page's own site => reload it once from the network, bypassing the cache.
+    private var htmlAsFiles = 0
+    private var healedUrl: String? = null
+    private val htmlAsFile = Regex("^Refused to (?:apply style|execute script) from '([^']+)' because its MIME type \\('text/html'\\)")
+    private fun htmlInsteadOfFile(msg: String) {
+        val f = htmlAsFile.find(msg)?.groupValues?.get(1) ?: return
+        ui.post {
+            val page = web.url ?: return@post
+            if (site(Uri.parse(f).host) != site(Uri.parse(page).host) || ++htmlAsFiles < 2 || healedUrl == page) return@post
+            healedUrl = page
+            addLog("[AIB] the site sent HTML instead of its own files (expired page / session): reloading fresh from the network")
+            web.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            web.reload()
+        }
+    }
+
     /* ======================= session: Android may close the browser in the background; reopening continues ======================= */
     private val sessFile by lazy { java.io.File(filesDir, "session.bin") }
     private fun saveSession() {
