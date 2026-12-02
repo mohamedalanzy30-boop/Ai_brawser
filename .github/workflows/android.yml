@@ -34,10 +34,13 @@ jobs:
           rm -rf package onnxruntime-web-*.tgz
           curl -fL -o model/realesr-general-x4v3.onnx \
             https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx
-          # fixed-size copies of the SR model for the NPU (native player), one per source class (360p..660p);
-          # each takes the video at its own size and returns 2560x1440 (the NPU scales the 4x result to the screen)
+          # fixed-size copy of the SR model for the NPU (native player); it takes the video at its own size and returns 2560x1440
+          # (the NPU scales the 4x result to the screen). Only 640x360: measured on the S25 Ultra NPU, 854x480 / 960x540 / 1174x660
+          # take 61-397 ms per frame with every model kind (W8A8, A16W8, fp16), above the player's 55 ms load gate, so they were
+          # never used and only made the APK ~24 MB bigger (the Snapdragon 888 is slower still). Bigger sizes return with the
+          # lighter Phase 4 ladder models.
           pip install --quiet --only-binary=:all: onnx pillow
-          SIZES="640x360 854x480 960x540 1174x660"
+          SIZES="640x360"
           for S in $SIZES; do W=${S%x*}; H=${S#*x}
             python3 "$GITHUB_WORKSPACE/tools/fix_model.py" model/realesr-general-x4v3.onnx model/realesr-x4v3-$S.onnx $H $W 1440 2560; done
           # A16W8 quantized copies for the NPU, calibrated on real video frames (Big Buck Bunny, CC-BY Blender Foundation; first mirror that answers).
@@ -61,6 +64,10 @@ jobs:
               python3 "$GITHUB_WORKSPACE/tools/srq/quantize.py" --act 8 --frames "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S.onnx:"$RUNNER_TEMP/w8-$S.onnx" &&
               python3 "$GITHUB_WORKSPACE/tools/srq/transplant.py" "$GITHUB_WORKSPACE/tools/srq/models/x4v3-w8a8-qat-64.onnx" "$RUNNER_TEMP/w8-$S.onnx" model/realesr-x4v3-$S-w8a8qat.onnx || exit 1; done
           ) || { echo "::warning::W8A8 QAT models skipped"; rm -f model/*-w8a8qat.onnx; }
+          # the float (fp16) copy was only the input of the two steps above: on the NPU it takes 73-79 ms at 360p (S25 Ultra),
+          # above the 55 ms gate, and the Snapdragon 888 (HTP v68) has no fp16. Kept only if both quantized copies failed.
+          for S in $SIZES; do
+            if [ -s model/realesr-x4v3-$S-w8a8qat.onnx ] || [ -s model/realesr-x4v3-$S-a16w8.onnx ]; then rm -f model/realesr-x4v3-$S.onnx; fi; done
           ls -la model/
           # ad/tracker host list (StevenBlack/hosts, MIT), bundled so blocking needs no network at runtime
           # + HaGeZi Pro (GPL-3.0): covers the pop-under / redirect ad networks used by movie sites

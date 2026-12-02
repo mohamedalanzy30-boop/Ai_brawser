@@ -41,7 +41,8 @@ Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapd
   ONNX from huggingface.co/CoderViking/realesr-general-x4v3-onnx (CI).
 - Runtime: ONNX Runtime 1.29 `onnxruntime-android-qnn` (+ qnn-runtime 2.52) with the QNN EP on the HTP: `backend_path=libQnnHtp.so`, `htp_performance_mode=burst`,
   `htp_graph_finalization_optimization_mode=3`, CPU fallback allowed, compiled context cached in filesDir (`media-engine` `NpuEnhancer.load()`, options in `Npu.kt`).
-- Models: fixed sizes 640x360, 854x480, 960x540, 1174x660 (`tools/fix_model.py`); the NPU returns 2560x1440 directly (AvgPool + Resize appended). Whole frame, no tiles.
+- Models: fixed sizes 640x360, 854x480, 960x540, 1174x660 (`tools/fix_model.py`; **since 2026-12-02 the APK ships only 640x360 W8A8 QAT + A16W8**:
+  the other sizes and the fp16 copies never passed the 55 ms gate on the phone, ~24 MB; fp16 kept only if both quantized copies fail in CI); the NPU returns 2560x1440 directly (AvgPool + Resize appended). Whole frame, no tiles.
 - Quantization (CI, `tools/quantize_qnn.py`): **A16W8** (uint16 activations, int8 per-channel weights), QDQ, ORT `quantize_static`, MinMax,
   24 Big Buck Bunny frames at 640x360, ranges measured on a 640x360 proxy of each model. Resize scales kept exact (quantized scales gave a colour cast).
   **Since 2026-11-30 (release `latest` 20:50 UTC, run 46508190606, branch claude/project-thread-vr6re8):** the app also ships `*-w8a8qat.onnx` per size
