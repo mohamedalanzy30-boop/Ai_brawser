@@ -35,6 +35,12 @@ Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapd
   Basil trains on his GPU -> `ladder-pack.zip` in release `sr-ladder` -> sr-bench workflow `ladder_release`. Only toy CPU runs so far; app does not use them.
   PReLU slopes are quantized (8-bit) in the W8A8 QDQ models; `qat.py` trains with float slopes, `qat_ladder.py` with the quantized ones.
 - PRs (stacked, merge in order): #17 phase 1, #18 phase 2, #19 phase 3A, #20 phase 5, #21 phase 4.
+- **Strong ladder recipe (2026-12-02, PR #23 branch):** `PRESET=strong` = teacher Real-ESRGAN x4plus (`net.RRDBNet`, on the 2nd GPU via a replay
+  buffer `distill.TeacherFeed`, reuse <= 8 with dihedral aug), 70 % JPEG q30-90 inputs (teacher sees the same), FFT L1 0.05, RepConv branches
+  (`models.RepConv`, fused in `from_checkpoint`; `test_ladder.py` checks the merge), 150k steps, QAT 6000 @ 5e-5. CPU end-to-end tested (toy).
+- **Kaggle** (account `basil64`, token in ~/.kaggle/access_token of the session only; environment `Ai_brawser` allows www.kaggle.com, api.kaggle.com,
+  storage.googleapis.com): `tools/srq/ladder/kaggle/push.sh` (KUSER=basil64, KAGGLE=<cli>). First smoke run 2026-12-02: NO GPU and NO internet =
+  the account's phone number is not verified yet; Basil must verify (Kaggle Settings > Phone verification).
 
 ## Video super-resolution (native player) — how it really works (checked in code 2026-11-29)
 - Model: Real-ESRGAN `realesr-general-x4v3` (SRVGGNetCompact: 34 conv 3x3, 64 ch, PReLU, last conv 48 ch -> PixelShuffle(4) + nearest 4x of the input).

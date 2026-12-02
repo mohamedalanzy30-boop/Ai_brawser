@@ -23,7 +23,12 @@ def sh(cmd, **kw):
 
 
 t0 = time.time()
-sh('nvidia-smi --query-gpu=name,memory.total --format=csv')
+# no GPU / no internet = the Kaggle account's phone number is not verified (Settings > Phone verification): stop at once
+# instead of spending hours training on the CPU
+if sh('nvidia-smi --query-gpu=name,memory.total --format=csv').returncode != 0:
+    sys.exit('NO GPU in this session: verify the phone number of the Kaggle account (Settings > Phone verification), then push again')
+if sh('curl -fsS -o /dev/null --max-time 20 https://github.com').returncode != 0:
+    sys.exit('NO INTERNET in this session: verify the phone number of the Kaggle account, then push again')
 sh(f'{sys.executable} -m pip install -q onnx onnxruntime==1.29.0 onnxscript imageio-ffmpeg pillow numpy')
 sh(f'rm -rf {TMP} && git clone -q --depth 1 -b {CFG["BRANCH"]} {REPO} {TMP}/repo', check=True)
 

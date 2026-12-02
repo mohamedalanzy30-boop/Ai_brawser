@@ -172,6 +172,10 @@ class Crops:
         self.s, self.rng = size, np.random.default_rng(seed)
 
     def __call__(self, n):
+        return self.uint8(n).transpose(0, 3, 1, 2).astype(np.float32) / 255
+
+    def uint8(self, n):
+        """N x S x S x 3 uint8 crops (augmented)."""
         out = np.empty((n, self.s, self.s, 3), np.uint8)
         for i in range(n):
             f = self.f[self.rng.integers(len(self.f))]
@@ -182,4 +186,4 @@ class Crops:
             if self.rng.random() < 0.5: c = c[::-1]
             if self.rng.random() < 0.5: c = c.transpose(1, 0, 2)
             out[i] = c
-        return out.transpose(0, 3, 1, 2).astype(np.float32) / 255
+        return out

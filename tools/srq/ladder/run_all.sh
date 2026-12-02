@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phase 4 on a GPU machine: distil -> export (float + W8A8) -> QAT -> desktop check -> ladder-pack.zip for SR Bench.
 #   bash run_all.sh VIDEOS_OR_FOLDERS...        (Linux, macOS, or Git Bash on Windows)
-# env: PRESET (strong), MODELS ("unshuf720 lite"), STEPS (60000), QAT_STEPS (2000), BATCH (16), MAX_GB (6, RAM for frames),
+# env: PRESET (strong), DISTILL_ARGS (extra distill.py options), MODELS ("unshuf720 lite"), STEPS (60000), QAT_STEPS (2000), BATCH (16), MAX_GB (6, RAM for frames),
 #      IMAGES (side-by-side pictures, >= 2560x1440 best), PY (python), OUT (tools/srq/ladder/out)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -9,15 +9,18 @@ PY=${PY:-python}; OUT=${OUT:-$HERE/out}
 # PRESET=strong: the long recipe for the best result (each value can still be overridden):
 #   all three students (the phone keeps the fastest one that passes), 150000 distillation steps, and QAT like sweep C, the
 #   recipe that passed on the S25 Ultra (longer, lr 5e-5: amplitude 0.42 / PSNR 42.3 vs 0.47 / 41.0 for the short one).
+#   Distillation: teacher Real-ESRGAN x4plus (stronger than x4v3; on the 2nd GPU when there is one), 70 % of the inputs
+#   JPEG-damaged like web video, spectrum loss for fine detail, RepConv branches merged at export (same phone speed).
 if [ "${PRESET:-}" = strong ]; then
   MODELS=${MODELS:-unshuf720 lite lite_s}; STEPS=${STEPS:-150000}; QAT_STEPS=${QAT_STEPS:-6000}; export QAT_LR=${QAT_LR:-5e-5}
+  DISTILL_ARGS=${DISTILL_ARGS:---teacher-arch x4plus --jpeg 0.7 --jpeg-q 30,90 --fft 0.05 --rep}
 fi
 MODELS=${MODELS:-unshuf720 lite}; STEPS=${STEPS:-60000}; QAT_STEPS=${QAT_STEPS:-2000}; BATCH=${BATCH:-16}
 EVERY=${EVERY:-15} # every N-th video frame; long films: 60-120, so the frames come from the whole film, not its first minutes
 [ $# -ge 1 ] || { echo "usage: bash run_all.sh VIDEOS_OR_FOLDERS..."; exit 1; }
 for M in $MODELS; do
   echo "=== $M: distillation ($STEPS steps; resumes if stopped) ==="
-  "$PY" "$HERE/distill.py" --arch "$M" --data "$@" --out "$OUT/$M" --steps "$STEPS" --batch "$BATCH" --every "$EVERY" --resume
+  "$PY" "$HERE/distill.py" --arch "$M" --data "$@" --out "$OUT/$M" --steps "$STEPS" --batch "$BATCH" --every "$EVERY" --resume ${DISTILL_ARGS:-}
   echo "=== $M: export float + W8A8 MinMax ==="
   "$PY" "$HERE/export.py" --ckpt "$OUT/$M/best.pt" --name "$M" --data "$@" --pack "$OUT/pack" --every "$EVERY" --float-timing
   echo "=== $M: QAT ($QAT_STEPS steps) ==="
