@@ -13,12 +13,13 @@ if [ "${PRESET:-}" = strong ]; then
   MODELS=${MODELS:-unshuf720 lite lite_s}; STEPS=${STEPS:-150000}; QAT_STEPS=${QAT_STEPS:-6000}; export QAT_LR=${QAT_LR:-5e-5}
 fi
 MODELS=${MODELS:-unshuf720 lite}; STEPS=${STEPS:-60000}; QAT_STEPS=${QAT_STEPS:-2000}; BATCH=${BATCH:-16}
+EVERY=${EVERY:-15} # every N-th video frame; long films: 60-120, so the frames come from the whole film, not its first minutes
 [ $# -ge 1 ] || { echo "usage: bash run_all.sh VIDEOS_OR_FOLDERS..."; exit 1; }
 for M in $MODELS; do
   echo "=== $M: distillation ($STEPS steps; resumes if stopped) ==="
-  "$PY" "$HERE/distill.py" --arch "$M" --data "$@" --out "$OUT/$M" --steps "$STEPS" --batch "$BATCH" --resume
+  "$PY" "$HERE/distill.py" --arch "$M" --data "$@" --out "$OUT/$M" --steps "$STEPS" --batch "$BATCH" --every "$EVERY" --resume
   echo "=== $M: export float + W8A8 MinMax ==="
-  "$PY" "$HERE/export.py" --ckpt "$OUT/$M/best.pt" --name "$M" --data "$@" --pack "$OUT/pack" --float-timing
+  "$PY" "$HERE/export.py" --ckpt "$OUT/$M/best.pt" --name "$M" --data "$@" --pack "$OUT/pack" --every "$EVERY" --float-timing
   echo "=== $M: QAT ($QAT_STEPS steps) ==="
   "$PY" "$HERE/qat_ladder.py" --pack "$OUT/pack" --name "$M" --data "$@" --steps "$QAT_STEPS"
 done
