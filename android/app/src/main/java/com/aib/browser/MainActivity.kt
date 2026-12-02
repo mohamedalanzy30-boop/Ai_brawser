@@ -463,6 +463,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         ActionLog.init(this) // first, so a crash while the screen is built is logged too
+        ExitReport.init(this); ExitReport.check(this) // a native crash / low-memory kill of the last run (the Java handler cannot see those)
         super.onCreate(savedInstanceState)
         MediaGlue.init(this) // device profile (re-measured after an app / system update), NPU pack list
         window.statusBarColor = Ui.BG

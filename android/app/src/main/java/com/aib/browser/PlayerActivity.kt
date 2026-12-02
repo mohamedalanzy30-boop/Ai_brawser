@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -44,7 +45,7 @@ class PlayerActivity : Activity() {
         const val EXTRA_DATA_SAVER = "dataSaver"
         const val SELFTEST_CLIP = "asset:///selftest/clip360.mp4"
         const val SELFTEST_TAG = "AIBSelfTest"
-        fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; problemOf(s) }
+        fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; ExitReport.note(s); problemOf(s) }
         private val srSlowTest = Regex("SR (\\d+x\\d+) test run on (\\S+): (\\d+)ms")
         /** The player's own diagnostics that are real problems also go to the problems log (AI fallbacks, playback errors). */
         private fun problemOf(s: String) {
@@ -104,6 +105,7 @@ class PlayerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ActionLog.init(this)
+        ExitReport.init(this); ExitReport.note("[player] opened ${Build.MODEL} ${intent.getStringExtra("url")?.take(100) ?: ""}")
         MediaGlue.init(this) // NPU pack list of this build (the player may start without MainActivity)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
@@ -521,6 +523,7 @@ class PlayerActivity : Activity() {
         try { eq?.release(); loud?.release() } catch (e: Throwable) { }
         if (::player.isInitialized) player.release()
         renderer?.stop(); renderer = null
+        ExitReport.note("[player] closed")
         super.onDestroy()
     }
 }
