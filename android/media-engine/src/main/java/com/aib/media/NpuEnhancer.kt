@@ -111,7 +111,8 @@ class NpuEnhancer(
     private fun load(b: Bucket) {
         val e = env ?: return
         // 8-bit QAT model first (no 4x4 squares, fastest: 25 ms at 360p on the S25 Ultra), then 16-bit activations / 8-bit weights,
-        // then the float model on the NPU (fp16). No CPU: seconds per frame.
+        // then the float model on the NPU (fp16). No CPU: seconds per frame. The APK ships only 640x360, and the float copy only when
+        // both quantized ones failed in CI (the other sizes and fp16 never passed the 55 ms gate on the phone); a missing file is skipped.
         val tries = listOf(Npu.Backend.W8A8 to "realesr-x4v3-${b.width}x${b.height}-w8a8qat.onnx", Npu.Backend.A16W8 to "realesr-x4v3-${b.width}x${b.height}-a16w8.onnx",
             Npu.Backend.FP16 to "realesr-x4v3-${b.width}x${b.height}.onnx")
         for ((be, file) in tries) {

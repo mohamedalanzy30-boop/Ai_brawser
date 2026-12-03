@@ -33,6 +33,8 @@
     window.addEventListener('load', () => hook(window.Hls)) // players that load later through a bundler
   })()
   function boostBuffer (v) { if (v.__aibHls) tuneHlsInst(v.__aibHls); tuneVjs(window.videojs) }
+  // the video's length (0 = unknown / live): the app uses it to tell the film's stream from a trailer the page loaded first
+  const durOf = (v) => (isFinite(v.duration) && v.duration > 0 ? v.duration : 0)
   const srcOf = (v) => { try { const u = v.__aibHls && v.__aibHls.url; if (u && /^https?:/.test(u)) return u } catch (e) { /* ignore */ } return v.currentSrc || v.src || '' }
   const nativeShort = () => Math.round(Math.min(screen.width, screen.height) * (window.devicePixelRatio || 1))
   const effTarget = () => cfg.target || nativeShort()
@@ -438,7 +440,7 @@ void main(){
   const pipBtn = mkBtn('⧉', 'picture in picture', () => { if (NATIVE && NATIVE.pip) NATIVE.pip(); else if (fsTarget && fsTarget.requestPictureInPicture) fsTarget.requestPictureInPicture().catch(() => {}) })
   const lockBtn = mkBtn('🔒', 'lock', () => lockScreen(true))
   // native player: hardware decoding + neural upscaling on the phone's NPU
-  const nativeBtn = mkBtn('AI ▶', 'native AI player', () => { if (!fsTarget || !NATIVE || !NATIVE.openNative) return; const v = fsTarget; NATIVE.openNative(srcOf(v), v.currentTime || 0); try { v.pause() } catch (e) { /* ignore */ } })
+  const nativeBtn = mkBtn('AI ▶', 'native AI player', () => { if (!fsTarget || !NATIVE || !NATIVE.openNative) return; const v = fsTarget; NATIVE.openNative(srcOf(v), v.currentTime || 0, durOf(v)); try { v.pause() } catch (e) { /* ignore */ } })
   nativeBtn.style.background = 'rgba(124,92,255,.85)'
   ctl.append(fsBtn, pipBtn, speedBtn, lockBtn, nativeBtn)
 
@@ -554,7 +556,7 @@ void main(){
       const r = v.getBoundingClientRect()
       if (!(v.duration >= 600) || r.width < 200) return
       v.__aibAuto = true
-      try { if (NATIVE.autoNative(srcOf(v), v.currentTime || 0)) v.pause() } catch (err) { /* ignore */ }
+      try { if (NATIVE.autoNative(srcOf(v), v.currentTime || 0, durOf(v))) v.pause() } catch (err) { /* ignore */ }
     }
     if (v.duration >= 600) go(); else v.addEventListener('durationchange', go, { once: true })
   }
