@@ -19,12 +19,14 @@ MODELS=${MODELS:-unshuf720 lite}; STEPS=${STEPS:-60000}; QAT_STEPS=${QAT_STEPS:-
 EVERY=${EVERY:-15} # every N-th video frame; long films: 60-120, so the frames come from the whole film, not its first minutes
 [ $# -ge 1 ] || { echo "usage: bash run_all.sh VIDEOS_OR_FOLDERS..."; exit 1; }
 for M in $MODELS; do
+  if [ -f "$OUT/$M/.done" ] && [ -f "$OUT/pack/acc/${M}_qat.onnx" ]; then echo "=== $M: already finished in an earlier session (delete $OUT/$M/.done to redo) ==="; continue; fi
   echo "=== $M: distillation ($STEPS steps; resumes if stopped) ==="
   "$PY" "$HERE/distill.py" --arch "$M" --data "$@" --out "$OUT/$M" --steps "$STEPS" --batch "$BATCH" --every "$EVERY" --resume ${DISTILL_ARGS:-}
   echo "=== $M: export float + W8A8 MinMax ==="
   "$PY" "$HERE/export.py" --ckpt "$OUT/$M/best.pt" --name "$M" --data "$@" --pack "$OUT/pack" --every "$EVERY" --float-timing
   echo "=== $M: QAT ($QAT_STEPS steps) ==="
   "$PY" "$HERE/qat_ladder.py" --pack "$OUT/pack" --name "$M" --data "$@" --steps "$QAT_STEPS"
+  touch "$OUT/$M/.done"
 done
 echo "=== desktop check (prediction; the phone decides) ==="
 "$PY" "$HERE/eval.py" --pack "$OUT/pack" --out "$OUT/eval" ${IMAGES:+--images $IMAGES} || echo "(eval failed: the pack is still usable)"

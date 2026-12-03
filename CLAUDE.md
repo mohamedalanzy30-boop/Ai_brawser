@@ -40,7 +40,10 @@ Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapd
   (`models.RepConv`, fused in `from_checkpoint`; `test_ladder.py` checks the merge), 150k steps, QAT 6000 @ 5e-5. CPU end-to-end tested (toy).
 - **Kaggle** (account `basil64`, token in ~/.kaggle/access_token of the session only; environment `Ai_brawser` allows www.kaggle.com, api.kaggle.com,
   storage.googleapis.com): `tools/srq/ladder/kaggle/push.sh` (KUSER=basil64, KAGGLE=<cli>). First smoke run 2026-12-02: NO GPU and NO internet =
-  the account's phone number is not verified yet; Basil must verify (Kaggle Settings > Phone verification).
+  the account's phone number is not verified; **Basil refuses phone verification (2026-12-03)** => Kaggle dropped.
+- **Colab instead (Basil's choice 2026-12-03):** `tools/srq/ladder/colab/train.ipynb` (T4, PRESET=strong, checkpoints + pack in Drive
+  `MyDrive/aib-ladder/out`, Run all again = resume; run_all.sh skips models with `$OUT/<m>/.done`). Basil runs it; Claude cannot drive Colab.
+  Hugging Face Jobs (account Basil287282, not Pro) would be paid: offered, not chosen.
 
 ## Video super-resolution (native player) — how it really works (checked in code 2026-11-29)
 - Model: Real-ESRGAN `realesr-general-x4v3` (SRVGGNetCompact: 34 conv 3x3, 64 ch, PReLU, last conv 48 ch -> PixelShuffle(4) + nearest 4x of the input).
