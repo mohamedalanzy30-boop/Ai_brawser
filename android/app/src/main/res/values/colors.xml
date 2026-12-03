@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- لونٌ واحد: خلفيةُ زبير. وهو `theme_color` نفسه في `web/static/styles.css`،
+     فلا يومض لونٌ مخالف بين إقلاع النشاط وظهور الصفحة. -->
+<resources>
+    <color name="zubairBackground">#0d1b1e</color>
+</resources>

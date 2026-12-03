@@ -1,0 +1,361 @@
+{
+ "seeds": "0,1,2,3,4",
+ "params": "Params(input_bits=1024, input_active=20, minicolumns=512, active_minicolumns=10, cells_per_minicolumn=8, potential_pct=0.5, stimulus_threshold=2, ff_increment=0.05, ff_decrement=0.01, boost_strength=0.0, duty_period=1000, connected=0.5, initial_permanence=0.21, increment=0.1, decrement=0.1, predicted_decrement=0.05, punish_in_burst=False, activation_threshold=6, learning_threshold=4, new_synapses=10, max_segments_per_cell=16, max_synapses_per_segment=24, object_cells=1024, object_active=20, object_initial_permanence=0.6, proximal_threshold=8, lateral_threshold=14, max_object_segments_per_cell=64, vote_rounds=4, seed=0)",
+ "results": [
+  {
+   "seed": 0,
+   "sparsity": {
+    "min": 0.01953125,
+    "max": 0.01953125,
+    "mean": 0.01953125
+   },
+   "capacity_noise": {
+    "distinct": 1.0,
+    "pair_overlap_mean": 0.016527638190954777,
+    "pair_overlap_max": 0.3,
+    "noise_overlap_mean": 0.9470000000000001,
+    "noise_overlap_min": 0.8
+   },
+   "sequence": {
+    "accuracy": 0.8541666666666666,
+    "accuracy_one_cell": 0.1875,
+    "accuracy_bigram": 0.4166666666666667,
+    "surprise_known": 0.03571428571428571,
+    "surprise_novel": 0.8089285714285716,
+    "surprise_untrained": 1.0,
+    "growth_first_pass": {
+     "segments_created": 340,
+     "synapses_grown": 3420,
+     "synapses_pruned": 0,
+     "segments": 340,
+     "synapses": 3420
+    },
+    "growth_last_pass": {
+     "segments_created": 0,
+     "synapses_grown": 0,
+     "synapses_pruned": 78,
+     "segments": 673,
+     "synapses": 6989
+    }
+   },
+   "pruning": {
+    "pruning": {
+     "old_ending_still_predicted": 0.0,
+     "synapses_pruned": 1431
+    },
+    "no_punish": {
+     "old_ending_still_predicted": 0.875,
+     "synapses_pruned": 140
+    }
+   },
+   "voting": {
+    "one": {
+     "steps_mean": 4.2,
+     "correct": 1.0
+    },
+    "three": {
+     "steps_mean": 2.2,
+     "correct": 1.0
+    },
+    "five": {
+     "steps_mean": 1.0,
+     "correct": 1.0
+    },
+    "five_no_vote": {
+     "steps_mean": 4.9,
+     "correct": 1.0
+    }
+   },
+   "cost": {
+    "step_ms_mean": 0.9805584312488236,
+    "step_ms_p95": 1.616155749991321,
+    "column_mb": 2.69921875
+   },
+   "seconds": 14.9
+  },
+  {
+   "seed": 1,
+   "sparsity": {
+    "min": 0.01953125,
+    "max": 0.01953125,
+    "mean": 0.01953125
+   },
+   "capacity_noise": {
+    "distinct": 1.0,
+    "pair_overlap_mean": 0.016527638190954774,
+    "pair_overlap_max": 0.3,
+    "noise_overlap_mean": 0.937,
+    "noise_overlap_min": 0.7
+   },
+   "sequence": {
+    "accuracy": 0.9166666666666666,
+    "accuracy_one_cell": 0.0625,
+    "accuracy_bigram": 0.375,
+    "surprise_known": 0.024999999999999998,
+    "surprise_novel": 0.8642857142857144,
+    "surprise_untrained": 1.0,
+    "growth_first_pass": {
+     "segments_created": 348,
+     "synapses_grown": 3510,
+     "synapses_pruned": 0,
+     "segments": 348,
+     "synapses": 3510
+    },
+    "growth_last_pass": {
+     "segments_created": 0,
+     "synapses_grown": 0,
+     "synapses_pruned": 0,
+     "segments": 627,
+     "synapses": 6156
+    }
+   },
+   "pruning": {
+    "pruning": {
+     "old_ending_still_predicted": 0.0,
+     "synapses_pruned": 913
+    },
+    "no_punish": {
+     "old_ending_still_predicted": 1.0,
+     "synapses_pruned": 31
+    }
+   },
+   "voting": {
+    "one": {
+     "steps_mean": 4.2,
+     "correct": 1.0
+    },
+    "three": {
+     "steps_mean": 2.3,
+     "correct": 1.0
+    },
+    "five": {
+     "steps_mean": 1.0,
+     "correct": 1.0
+    },
+    "five_no_vote": {
+     "steps_mean": 4.6,
+     "correct": 1.0
+    }
+   },
+   "cost": {
+    "step_ms_mean": 1.4976738375011678,
+    "step_ms_p95": 3.290432999904168,
+    "column_mb": 2.69921875
+   },
+   "seconds": 15.3
+  },
+  {
+   "seed": 2,
+   "sparsity": {
+    "min": 0.01953125,
+    "max": 0.01953125,
+    "mean": 0.01953125
+   },
+   "capacity_noise": {
+    "distinct": 1.0,
+    "pair_overlap_mean": 0.01655276381909548,
+    "pair_overlap_max": 0.3,
+    "noise_overlap_mean": 0.9380000000000002,
+    "noise_overlap_min": 0.8
+   },
+   "sequence": {
+    "accuracy": 0.9583333333333334,
+    "accuracy_one_cell": 0.0,
+    "accuracy_bigram": 0.3333333333333333,
+    "surprise_known": 0.017857142857142856,
+    "surprise_novel": 0.9089285714285714,
+    "surprise_untrained": 1.0,
+    "growth_first_pass": {
+     "segments_created": 340,
+     "synapses_grown": 3400,
+     "synapses_pruned": 0,
+     "segments": 340,
+     "synapses": 3400
+    },
+    "growth_last_pass": {
+     "segments_created": 0,
+     "synapses_grown": 0,
+     "synapses_pruned": 0,
+     "segments": 730,
+     "synapses": 7420
+    }
+   },
+   "pruning": {
+    "pruning": {
+     "old_ending_still_predicted": 0.0,
+     "synapses_pruned": 1030
+    },
+    "no_punish": {
+     "old_ending_still_predicted": 1.0,
+     "synapses_pruned": 90
+    }
+   },
+   "voting": {
+    "one": {
+     "steps_mean": 4.0,
+     "correct": 1.0
+    },
+    "three": {
+     "steps_mean": 2.0,
+     "correct": 1.0
+    },
+    "five": {
+     "steps_mean": 1.0,
+     "correct": 1.0
+    },
+    "five_no_vote": {
+     "steps_mean": 4.5,
+     "correct": 1.0
+    }
+   },
+   "cost": {
+    "step_ms_mean": 1.1379155125013085,
+    "step_ms_p95": 1.7100827500144073,
+    "column_mb": 2.69921875
+   },
+   "seconds": 16.1
+  },
+  {
+   "seed": 3,
+   "sparsity": {
+    "min": 0.01953125,
+    "max": 0.01953125,
+    "mean": 0.01953125
+   },
+   "capacity_noise": {
+    "distinct": 1.0,
+    "pair_overlap_mean": 0.016472361809045225,
+    "pair_overlap_max": 0.3,
+    "noise_overlap_mean": 0.9305000000000001,
+    "noise_overlap_min": 0.7
+   },
+   "sequence": {
+    "accuracy": 0.9166666666666666,
+    "accuracy_one_cell": 0.125,
+    "accuracy_bigram": 0.3541666666666667,
+    "surprise_known": 0.019642857142857146,
+    "surprise_novel": 0.8696428571428572,
+    "surprise_untrained": 1.0,
+    "growth_first_pass": {
+     "segments_created": 358,
+     "synapses_grown": 3590,
+     "synapses_pruned": 0,
+     "segments": 358,
+     "synapses": 3590
+    },
+    "growth_last_pass": {
+     "segments_created": 0,
+     "synapses_grown": 0,
+     "synapses_pruned": 85,
+     "segments": 729,
+     "synapses": 7298
+    }
+   },
+   "pruning": {
+    "pruning": {
+     "old_ending_still_predicted": 0.0,
+     "synapses_pruned": 1179
+    },
+    "no_punish": {
+     "old_ending_still_predicted": 1.0,
+     "synapses_pruned": 49
+    }
+   },
+   "voting": {
+    "one": {
+     "steps_mean": 3.5,
+     "correct": 1.0
+    },
+    "three": {
+     "steps_mean": 1.7,
+     "correct": 1.0
+    },
+    "five": {
+     "steps_mean": 1.0,
+     "correct": 1.0
+    },
+    "five_no_vote": {
+     "steps_mean": 4.6,
+     "correct": 1.0
+    }
+   },
+   "cost": {
+    "step_ms_mean": 1.091850237497738,
+    "step_ms_p95": 1.7995585499761535,
+    "column_mb": 2.69921875
+   },
+   "seconds": 16.5
+  },
+  {
+   "seed": 4,
+   "sparsity": {
+    "min": 0.01953125,
+    "max": 0.01953125,
+    "mean": 0.01953125
+   },
+   "capacity_noise": {
+    "distinct": 1.0,
+    "pair_overlap_mean": 0.0167035175879397,
+    "pair_overlap_max": 0.3,
+    "noise_overlap_mean": 0.9325000000000001,
+    "noise_overlap_min": 0.7
+   },
+   "sequence": {
+    "accuracy": 0.875,
+    "accuracy_one_cell": 0.2708333333333333,
+    "accuracy_bigram": 0.4791666666666667,
+    "surprise_known": 0.05357142857142857,
+    "surprise_novel": 0.8392857142857143,
+    "surprise_untrained": 1.0,
+    "growth_first_pass": {
+     "segments_created": 329,
+     "synapses_grown": 3290,
+     "synapses_pruned": 0,
+     "segments": 329,
+     "synapses": 3290
+    },
+    "growth_last_pass": {
+     "segments_created": 0,
+     "synapses_grown": 0,
+     "synapses_pruned": 0,
+     "segments": 610,
+     "synapses": 6220
+    }
+   },
+   "pruning": {
+    "pruning": {
+     "old_ending_still_predicted": 0.0,
+     "synapses_pruned": 1090
+    },
+    "no_punish": {
+     "old_ending_still_predicted": 0.875,
+     "synapses_pruned": 60
+    }
+   },
+   "voting": {
+    "one": {
+     "steps_mean": 3.3,
+     "correct": 1.0
+    },
+    "three": {
+     "steps_mean": 1.4,
+     "correct": 1.0
+    },
+    "five": {
+     "steps_mean": 1.0,
+     "correct": 1.0
+    },
+    "five_no_vote": {
+     "steps_mean": 4.4,
+     "correct": 1.0
+    }
+   },
+   "cost": {
+    "step_ms_mean": 0.8488779812481084,
+    "step_ms_p95": 1.1193436499866036,
+    "column_mb": 2.69921875
+   },
+   "seconds": 15.8
+  }
+ ]
+}

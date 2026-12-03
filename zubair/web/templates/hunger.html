@@ -1,0 +1,167 @@
+{# ————— شاشة جوعه —————
+   وهي الوحيدة في هذا التطبيق التي تصف شيئاً **لا يفعله الأب**: كلُّ التبويبات
+   الأخرى تنتظر منه كلاماً أو نصّاً أو حكماً، وهذه تعرض فجواته هو.
+
+   وثلاثةٌ تُقرأ فيها بالترتيب: كم يجوع، وما فجواتُه مرتّبةً بالوزن، وماذا رجع به حين
+   ذهب وحده. والإذنُ بينها ظاهرٌ لا مخفيّ: ما لم تُرفعه بيدك يعرض ولا يحفظ. #}
+<div class="panel" id="hunger-panel">
+  <section class="banner">
+    <div class="banner-text">
+      <span class="tag">🔥 جوعه للمعرفة</span>
+      <h1>الوليدُ لا يجوع،<br>والذي تعلّم يجوع</h1>
+      <p>{{ card.said }}</p>
+    </div>
+    <div class="ring big" style="--pct: {{ percent }}">
+      <div class="ring-num">{{ percent }}<small>٪ جوعه</small></div>
+    </div>
+  </section>
+
+  <div class="card">
+    <h2><span class="ico">🕳️</span>لماذا يجوع كلّما تعلّم</h2>
+    <p class="hint quote">
+      كلُّ حقيقةٍ تعلّمها تُدخل إلى رأسه لفظاً لا يعرف ما هو: علّمتَه «القطة حيوان» فصار
+      يقول «حيوان» ولا يعرف ما الحيوان. فالمعرفةُ نفسُها تحفر الفجوة، وسدُّ فجوةٍ يفتح
+      التي تحتها. <b>الوليدُ لا يجوع، والذي تعلّم يجوع.</b>
+    </p>
+  </div>
+
+  {# ————— يتعلّم وحده: زرٌّ واحد، يستمرّ حتى «كفى» —————
+     كان هنا ثلاثةُ أزرارٍ تتداخل («اتركه يبحث الآن»: ثلاثة مواضيع ثم يقف، و«تعلّم» و«دعه يذهب بعيداً») وزرُّ إذنٍ منفصل (طلب الأب
+     2026-09-21: «احذف غير الضروري وخلّي منهم تلقائياً»). فصار زرٌّ واحد **ضغطتُه هي الإذن** ونصُّ الإذن مكتوبٌ فوقه لا بعد ضغطةٍ ثانية،
+     ويستمرّ حتى تقول «كفى» (لا شبع يقطعه). وحين يكون الإذن مرفوعاً يختار هو متى يتعلّم وأنت غائب (`_life_loop` ← `core/will.py`). #}
+  <div class="card" id="roam-card">
+    <h2><span class="ico">🧭</span>يتعلّم وحده</h2>
+    {% if deep.running %}
+      <p class="hint mb">
+        {{ 'يتعلّم من ويكيبيديا على جوالك' if deep.mode == 'study' else 'يبحث في ويكيبيديا' }} الآن —
+        {{ deep.rounds }} {{ 'جولة' if deep.rounds == 1 else 'جولات' }} حتى الآن، حفظ {{ deep.kept }}.
+        {% if deep.last_said %}<br>{{ deep.last_said }}{% endif %}
+      </p>
+      <button type="button" class="btn" id="deep-stop">كفى</button>
+    {% else %}
+      <p>
+        يأخذ أثقلَ فجواته وزناً فيسأل عنه — مكتبتَه أوّلاً ثم
+        {% if corpus.ready %}ويكيبيديا العربية الموضوعة على جوالك ({{ corpus.mb }} ميغابايت، بلا إنترنت){% else %}ويكيبيديا على الشبكة{% endif %}
+        — ويرجع بحقيقةٍ عن الكلمة بعينها، جولةً بعد جولة <b>حتى تقول «كفى»</b> — وحين تفرغ فجواتُه يمضي في مواضيع بارزة من ويكيبيديا نفسها.
+        {% if card.permitted %}
+          <b>وإذنُك مرفوع</b>: يحفظ ما يجده بنفسه بوسم «المقروء»، فلا يبلغ يقينك ويقوله «أتوقّع» حتى تؤكّده بلسانك.
+        {% else %}
+          <b>وضغطُك على الزرّ هو إذنُك</b> أن يحفظ ما يجده بنفسه بوسم «المقروء» ويقوله «أتوقّع».
+        {% endif %}
+        <b>ونحو ثلث ما يقرؤه ضعيفٌ أو خاطئ</b> (قِيس) — وكلُّه مكتوبٌ أسفل الصفحة لفظاً لفظاً، وتصحيحُك بكلمةٍ في الحوار يهدمه.
+      </p>
+      {% if not corpus.ready %}
+        <p class="hint mb">المدوّنة المحلية غير جاهزة ({{ corpus.why }}) فيعتمد على الشبكة، بوتيرةٍ أهدأ.</p>
+      {% endif %}
+      <button type="button" class="btn primary" id="roam-start" data-permitted="{{ '1' if card.permitted else '0' }}">
+        اتركه يتعلّم وحده
+      </button>
+      <button type="button" class="btn" id="crawl-now">ازحف على المواقع الآن</button>
+      <p class="hint">
+        يفتح صفحاتٍ من «المعرفة» و«موضوع» ويتبع روابطها في الموقع نفسه — بأدب: يطيع <code>robots.txt</code> ويتمهّل بين الطلبات.
+        يحفظ من تعريفاتها ما اجتاز مرشِّحه، وما جهل من ألفاظها يصير فجواتٍ يبحث عنها بعد ذلك.
+      </p>
+      {% if deep.stopped_reason %}
+        <p class="hint">توقّف آخر مرّة: {{ deep.stopped_reason }} — حفظ {{ deep.kept }}</p>
+      {% endif %}
+    {% endif %}
+    {% if card.permitted %}
+      <p class="warn">
+        وما دام الإذن مرفوعاً فهو يرعى وحده كلّما جاع حين لا تكون معه. وكلُّ ما يحفظه مكتوبٌ أسفل هذه الصفحة.
+      </p>
+      <button type="button" class="btn lit" id="permit" data-permit="0">اسحب الإذن</button>
+    {% endif %}
+  </div>
+
+  {# ————— ما رجع به آخر مرّة ————— #}
+  {% if last %}
+    <div class="card">
+      <h2><span class="ico">🎒</span>ما رجع به</h2>
+      <p class="hint mb">{{ last.said }}</p>
+      <ul class="reads" id="bites">
+        {% for bite in last.bites %}
+          <li class="{{ 'on' if bite.kept else '' }} {{ 'clash' if bite.warning else '' }}"
+              data-index="{{ loop.index0 }}">
+            <button type="button" {% if bite.found %}data-keep{% endif %}>
+              <b>{{ '✓' if bite.kept else ('○' if bite.fact else '—') }}</b>
+              <span>
+                {% if bite.fact %}{{ bite.fact[0] }} ← {{ bite.fact[1] }}{% else %}«{{ bite.shown }}»{% endif %}
+                <em>({{ bite.why }})</em>
+              </span>
+              <small>{{ bite.said }}</small>
+              {% if bite.sentence %}<small>«{{ bite.sentence }}»</small>{% endif %}
+              {% if bite.warning %}<small class="clashNote">{{ bite.warning }}</small>{% endif %}
+              {% if bite.found %}<small class="clashNote">اضغط لتحفظها — يتوقّعها صحيحة، من {{ bite.source }}</small>{% endif %}
+            </button>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  {# ————— صدقُ مصادره: يحسب أخطاءَ كلِّ مصدرٍ بنفسه (`core/credibility.py`) —————
+     طلبُ صاحب المشروع: «يحسب الأخطاء وغيره من منطق المصادر عبر الويب». فلكلِّ مصدرٍ قرأ منه: ما أخذ،
+     وما صدّقه فيه غيرُه، وما نازعه (نصفُ خطأ)، وما صُحِّح (خطأٌ كامل)، وحضورُه. #}
+  {% if sources %}
+    <div class="card">
+      <h2><span class="ico">⚖️</span>صدقُ مصادره</h2>
+      <p class="hint mb">
+        يحسبه بنفسه: الشاهدُ من نوعٍ آخر يصدّق أو ينازع، وتصحيحُك جواباً بُني على ما قرأه خطأٌ على مصدره.
+        ومصدرٌ كثُرت أخطاؤه لا يحفظ منه شيئاً بلا شاهد.
+      </p>
+      <ul class="reads" id="sources">
+        {% for row in sources %}
+          <li class="{{ '' if row.trusted else 'clash' }}">
+            <b>{{ (row.reliability * 100) | round | int }}٪</b>
+            <span>{{ row.source }}</span>
+            <small>
+              أخذ {{ row.claims }} · صُدِّق {{ row.confirmed }} · نوزع {{ row.disputed }} · صُحِّح {{ row.corrected }}
+              — أخطاء {{ '%g' % row.errors }} · حضور {{ (row.availability * 100) | round | int }}٪ من {{ row.requests }}
+            </small>
+            {% if not row.trusted %}<small class="clashNote">لا يُحفَظ منه شيءٌ بلا شاهد</small>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  {# ————— فجواتُه ————— #}
+  {% if card.wants %}
+    <div class="card">
+      <h2><span class="ico">❓</span>فجواتُه مرتّبةً بالوزن <small class="hint">({{ card.open }})</small></h2>
+      <p class="hint mb">اضغط على كلمةٍ ليبحث لك عنها في تبويب «يقرأ» — فتُجيز ما فهمه منها بيدك.</p>
+      <ul class="reads" id="wants">
+        {% for gap in card.wants %}
+          <li data-topic="{{ gap.shown }}">
+            <button type="button" data-seek>
+              <b>؟</b>
+              <span>{{ gap.shown }}</span>
+              <small>{{ gap.why }}</small>
+            </button>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  {# ————— سجلُّ ما تعلّمه وحده: أن يعرف الأب من أين جاءت كلُّ معرفة ————— #}
+  {% if eaten %}
+    <div class="card">
+      <h2><span class="ico">🌾</span>ما تعلّمه وحده <small class="hint">({{ card.facts_alone }})</small></h2>
+      <p class="hint mb">
+        دخلت معرفته بلا لسانك، بوسم «المقروء». وإن كانت فيها خطأٌ فقُل له في الحوار
+        «لا، كذا كذا» — تصحيحُك يهدمها كما يهدم أيَّ خطأ.
+      </p>
+      <p>{{ eaten | join('، ') }}</p>
+    </div>
+  {% endif %}
+
+  {% if tried %}
+    <div class="card">
+      <h2><span class="ico">🚫</span>طلبها فخاب <small class="hint">({{ tried_total }})</small></h2>
+      <p class="hint mb">لا يُعيد طلبها حتى تنساه: إمّا أن الموسوعة لا تعرفها، أو أن نحوَه لم يفكّ تعريفها.</p>
+      <p>{{ tried | join('، ') }}</p>
+      <button type="button" class="btn" id="forget-missed">انسَ ما خاب فيه فيُعيد الطلب</button>
+    </div>
+  {% endif %}
+</div>

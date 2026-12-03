@@ -1,0 +1,29 @@
+# ————— نهايات الأسطر: قرارٌ واحد يحسمه المستودع، لا إعدادُ جهازٍ يخمّنه —————
+#
+# بلا هذا الملف كان git يعتمد على `core.autocrlf` المحلّي (وهو `true` على جهاز
+# الأب)، فيحذّر في كل عمليّة: «LF will be replaced by CRLF». والخطر ليس التحذير
+# بل ما بعده: أوّلُ عمليّةٍ تُعيد كتابة ملفّات العمل تُظهر عشرات الملفّات
+# متغيّرةً بلا سطرٍ واحد تغيّر فعلاً، فيضيع التغييرُ الحقيقي بينها.
+#
+# والقرار هنا يوافق `.editorconfig`: LF في المستودع وفي العمل.
+
+* text=auto eol=lf
+
+# إلا ملفّات أوامر ويندوز: مفسّرُها يشترط CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# وغلاف Gradle: سكربتٌ POSIX وآخر ويندوز، لكلٍّ نهايتُه
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+
+# ————— ما ليس نصّاً لا يُمسّ —————
+*.jar binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.woff binary
+*.woff2 binary

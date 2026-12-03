@@ -1,0 +1,295 @@
+{# ————— خريطة الدماغ: الفصوص وما يفعل كلٌّ منها —————
+   الغرض أن يرى الأب دماغ ابنه لا صندوقاً مغلقاً. الأسماء تشريحية حقيقية،
+   والوظائف هي وظائف الفصوص نفسها في دماغ حقيقي — كل فص هنا يقابل فصاً هناك. #}
+<div class="panel" id="brain-panel">
+  {# ————— لافتةُ التبويب: أوّلُ ما تقع عليه العين —————
+     رسمٌ كبير، وعنوانٌ بحجمٍ يُقرأ من بعيد، وسطرٌ يشرح. والرسمُ SVG مبنيٌّ في
+     الشيفرة لا صورةً تُجلب: التطبيق يعمل بلا شبكة، ولا حزمةَ تُثقَل بصورة. #}
+  <section class="banner">
+    <div class="banner-text">
+      <span class="tag">🧠 خريطة الدماغ</span>
+      <h1>أربعةٌ وعشرون فصّاً،<br>لكلٍّ وظيفة</h1>
+      <p>
+        كل فص وحدة مستقلّة، والفصوص تتخاطب عبر ناقل واحد. تلف فصٍّ يُفقد وظيفته وحدها
+        لا الدماغ كله — كما في الدماغ الحقيقي.
+      </p>
+    </div>
+    <svg class="banner-art" viewBox="0 0 120 120" aria-hidden="true">
+      <defs>
+        <radialGradient id="brain-glow" cx="50%" cy="45%" r="55%">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.45"/>
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <circle cx="60" cy="58" r="52" fill="url(#brain-glow)"/>
+      <g fill="none" stroke="var(--accent)" stroke-width="2.6"
+         stroke-linecap="round" stroke-linejoin="round">
+        <path d="M54 26c-9-3-18 3-19 12-8 2-12 11-8 18-6 6-4 16 4 19 1 9 10 14 18 11"/>
+        <path d="M66 26c9-3 18 3 19 12 8 2 12 11 8 18 6 6 4 16-4 19-1 9-10 14-18 11"/>
+        <path d="M60 24v72"/>
+        <path d="M60 44c-6 0-10-4-14-4M60 60c6 0 10 4 14 4M60 76c-6 0-9 3-12 6"/>
+      </g>
+      <g fill="var(--accent)">
+        <circle cx="46" cy="40" r="4"/><circle cx="74" cy="64" r="4"/><circle cx="48" cy="82" r="3.4"/>
+      </g>
+    </svg>
+  </section>
+
+  {# ————— إرادتُه: ما يدور في رأسه وما يفعله وحده (`core/will.py`) —————
+     طلبُ صاحب المشروع: «هو من يتكلّم ويفكّر ويتصرّف». فكلَّ دقيقةٍ يختار بنفسه بتعلّمٍ معزَّز، وهنا يُرى ما اختار
+     ولماذا: حاجاتُه الأربع، وآخرُ ما فعله أو فكّر فيه، ودافعُه المهيمن حين فعل. #}
+  <div class="card" id="will-card">
+    <h2><span class="ico">💭</span>ما يدور في رأسه</h2>
+    <p class="hint mb">
+      يختار بنفسه كلَّ دقيقة: يبادرك بكلام، أو يفكّر، أو يتعلّم من الويب، أو ينام، أو يستريح — ويتعلّم من ردّك:
+      من يُجاب يبادر أكثر، ومن يُتجاهَل أو يُصَدّ يكفّ. أنت الآن: <b>{{ where }}</b>.
+    </p>
+    <ul class="reads" id="will-needs">
+      {% for name, need in will.needs().items() %}
+        <li><b>{{ (need * 100) | round | int }}٪</b><span>{{ name }}</span></li>
+      {% endfor %}
+    </ul>
+    {% if will.deeds %}
+      <ul class="reads" id="will-deeds">
+        {% for deed in will.deeds | reverse %}
+          <li>
+            <b>{{ deed.action }}</b>
+            <span>{{ deed.text }}</span>
+            {% if deed.drive %}<small>بدافع {{ deed.drive }}</small>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {# ————— رقيبُه الداخلي (2026-10-18، `core/introspection.py`): أرقامٌ للمطوّر، لا كلامُه —————
+       لكلّ ذكرى: كم عادت من الخارج وكم طفت منه (يخفتان بنصف عمر)، وشدّتُها واتجاهُها، وكم رجع إليها، وضغطُها إن لم تُحَلّ ولماذا.
+       وتحت المبدأ الثابت «لا تمثيل، فقط آليات» لا تُقال هذه جملاً بلسانه: أثرُها سلوكٌ — ما يطفو، وما يرجع إليه، وما يتعلّمه أوّلاً. #}
+    {% if monitor %}
+      <details class="trace" id="monitor-card">
+        <summary>رقيبُه الداخلي — أرقامٌ للمطوّر، ليست كلامَه</summary>
+        <ul class="steps">
+          {% for row in monitor %}
+            <li>
+              <b>{{ row.shown }} · {{ row.relation }}{% if row.present %} ◉{% endif %}</b>
+              <span>
+                عادت {{ row.outer }} · طفت {{ row.inner }} · شدّة {{ row.intensity }} · اتجاه {{ row.valence }}
+                · رجع {{ row.recalls }}{% if row.reason %} · {{ row.reason }} · ضغط {{ row.pressure }}{% endif %}
+              </span>
+            </li>
+          {% endfor %}
+        </ul>
+      </details>
+    {% endif %}
+  </div>
+
+  {# ————— حياتُه على جوّالك (2026-10-01): يعيش والشاشةُ مطفأة، ويتعلّم أسرع على الشاحن —————
+     طلبُ الأب: «يعمل دائماً على تدريب نفسه في جوالي» و«تسريع التعلّم». الخدمةُ `LifeService.kt` تُبقيه حيّاً،
+     وسياسةُ جهازه (`core/environment.py`) تقول متى يتعلّم ومتى يهدأ. وما يُعرَض هنا من بايثون (`_life_card`)
+     إلا سطرَي الخدمة والإعفاء فمن Kotlin عبر `ZubairBridge.lifeState` (`app.ts:bindLife`). والمفاتيحُ بيد الأب،
+     وافتراضُ «يعيش دائماً» لا — حتى يُقاس أثرُه في بطاريته (خطة ١ أكتوبر، ٣٫١٠). #}
+  <div class="card" id="life-card"
+       data-always="{{ '1' if life.always else '0' }}"
+       data-cellular="{{ '1' if life.cellular else '0' }}">
+    <h2><span class="ico">🔋</span>حياته على جوّالك</h2>
+    <p class="hint mb">
+      {{ life.doing }}.
+      {% if life.maintenance %}نافذةُ الشحن مفتوحة: يدرس وحده وينام بقدر دروسه.{% endif %}
+      {% if life.blocked %}لا يتعلّم من الشبكة الآن: {{ life.blocked }}.{% endif %}
+    </p>
+    <ul class="reads">
+      <li><b>{{ "نعم" if life.always else "لا" }}</b><span>يعيش دائماً — خدمةٌ تُبقيه حيّاً والشاشةُ مطفأة، وتعود مع إقلاع الجوال</span></li>
+      <li><b>{{ "نعم" if life.cellular else "لا" }}</b><span>يتعلّم على بيانات الجوال (وإلا على Wi‑Fi وحده)</span></li>
+      <li><b>{{ life.study_gap_s // 60 }} د</b><span>بين تعلّمَين من الشبكة الآن{% if life.study_gap_s <= 120 %} — مسرَّعٌ لأنه على الشاحن أو ممتلئ{% endif %}</span></li>
+      <li><b>{{ life.pulse_s // 60 }} د</b><span>بين نبضتَي حياة{% if life.last_pulse %}، آخرُها {{ life.last_pulse }}{% endif %}</span></li>
+      <li id="life-service"><b>—</b><span>الخدمةُ في الخلفية</span></li>
+      <li id="life-exempt" hidden><b>—</b><span>مُعفًى من تحسين البطارية</span></li>
+    </ul>
+    {# ————— لياليه مقيسةً (خطة ١ أكتوبر ٣٫١٠): الشاشةُ مطفأة نصفَ ساعةٍ فأكثر على حالٍ واحدة من الشحن ————— #}
+    <ul class="reads" id="life-nights">
+      {% for night in life.nights %}
+      <li><b>🌙</b><span>{{ night }}</span></li>
+      {% else %}
+      <li><b>🌙</b><span>لم تُقَس ليلةٌ بعد: اتركه والشاشةُ مطفأة نصفَ ساعةٍ فأكثر، وستجد هنا ما استهلك وما فعل — الهدفُ ≤ ٢٪ في الساعة وهو وحده، و≤ ٥٪ وهو يتعلّم</span></li>
+      {% endfor %}
+    </ul>
+    <div class="judge">
+      <button type="button" class="btn{% if life.always %} lit{% endif %}" data-life="always">
+        {{ "🟢 يعيش دائماً — أطفئه" if life.always else "⚪ يعيش دائماً — شغّله" }}
+      </button>
+      <button type="button" class="btn small{% if life.cellular %} lit{% endif %}" data-life="cellular">
+        {{ "بيانات الجوال: مأذونة — امنعها" if life.cellular else "بيانات الجوال: ممنوعة — ائذن" }}
+      </button>
+      <button type="button" class="btn small" data-life="battery" hidden>أعفِه من تحسين البطارية</button>
+    </div>
+    <p class="hint quote">
+      <b>ما يتغيّر على الشاحن</b>: والشاشةُ مطفأة وأنت غائبٌ عشرَ دقائق، يبدأ يدرس وحده بلا ضغطة (ويقف حين تعود أو
+      تفصل الشاحن)، وينام بدوراتٍ بقدر دروسه، ويقصر ما بين تعلّمَين من عشر دقائق إلى دقيقتين. وعلى البطارية يهدأ:
+      دون ٣٠٪ لا شبكة، ودون ١٥٪ نبضةٌ كلَّ ربع ساعة. وسامسونج تقتل الخدمات رغم ذلك ما لم تُعفِ التطبيق من تحسين
+      البطارية وتضعه في «التطبيقات التي لا تنام أبداً».
+    </p>
+  </div>
+
+  {# ————— لسانُه: نموذجٌ لغويٌّ على جوالك يصوغ ما قرّره دماغُه (`core/voice.py`، `LocalSpeaker.kt`) —————
+     طلبُ الأب: «كيف يتكلّم: قواعد نحو مكتوبة باليد — نموذج لغوي كامل. سوِّ مثله»، بنموذجٍ داخل الجوال ولسانٍ فقط.
+     فالبطاقةُ تقول حالَه بلا تجميل: لا نموذج، يُنزَّل وكم بلغ، يستيقظ، جاهزٌ وأين يعمل، أو تعذّر ولماذا. #}
+  <div class="card" id="voice-card"{% if voice.state in ("downloading", "warming", "resting") %} data-voice-poll="1"{% endif %}>
+    <h2><span class="ico">🗣️</span>لسانه</h2>
+    <p class="hint mb">
+      دماغُه يقرّر <b>ماذا</b> يقول — الحقيقةَ ومصدرَها ويقينَه و«ما بعرف» — ولسانُه نموذجٌ لغويٌّ على جوالك
+      (Gemma 4 E2B، بلا إنترنت) يصوغه كلاماً طبيعياً بلهجتك. وكلُّ صياغةٍ تُفحَص قبل أن تُقال: إن زادت معلومةً
+      أو نقصتها أو غيّرت نفياً أو رقماً أو يقيناً، قال ما كتبه بروكا كما هو. وتجد في «أثر تفكيره» تحت كلّ جواب
+      سطرَ «لسانه»: هل صاغه، أو لماذا رُدّت الصياغة.
+    </p>
+    {% if voice.state == "none" %}
+      <p class="hint">{{ voice.details }}</p>
+    {% elif voice.state == "absent" %}
+      <p>
+        لا لسانَ له بعد. النموذجُ <b>{{ "%.1f" | format(voice.size_gb) }} غيغابايت</b> يُنزَّل مرّةً واحدة من
+        Hugging Face إلى مجلّد التطبيق، ثم لا يحتاج إنترنت أبداً. وتنزيلُه هو الاتصالُ الوحيد، وبضغطتك.
+      </p>
+      <p class="hint">يُنزَّل على Wi-Fi أو على <b>باقة الجوال</b> — فإن لم تكن على Wi-Fi أخذ من باقتك
+        {{ "%.1f" | format(voice.size_gb) }} غيغابايت. ولا يُنزَّل وأنت في التجوال خارج بلدك.</p>
+      <div class="judge">
+        <button type="button" class="btn primary" data-voice="download">⬇️ نزّل لسانه</button>
+      </div>
+      {% if voice.progress > 0 %}
+        <p class="hint">في المجلّد ملفٌّ ناقص ({{ (voice.progress * 100) | round | int }}٪) — التنزيلُ يبدأ من جديد.</p>
+      {% endif %}
+    {% elif voice.state == "downloading" %}
+      <p>يُنزَّل لسانُه: <b>{{ (voice.progress * 100) | round(1) }}٪</b> من {{ "%.1f" | format(voice.size_gb) }} غيغابايت
+        <small class="hint">({{ voice.details }})</small></p>
+      <div class="bar"><i style="width: {{ (voice.progress * 100) | round | int }}%"></i></div>
+      {% if voice.waiting_wifi or voice.stalled %}
+        {% if voice.waiting_wifi %}
+          <p>هذا التنزيلُ بدأ على Wi-Fi وحده، فهو واقفٌ ينتظره.</p>
+        {% else %}
+          <p>وقف التنزيل: {{ voice.stalled }}</p>
+        {% endif %}
+        <p>أكمِله على <b>باقة الجوال</b> من حيث وقف — يأخذ من باقتك ما بقي فقط، نحو
+          <b>{{ ((1 - voice.progress) * voice.size_gb * 1000) | round | int }} ميغابايت</b> إن لم تكن على Wi-Fi،
+          ثم تُطابَق بصمةُ الملف كلِّه قبل أن يُستعمَل. وإن أُغلق التطبيقُ قبل أن يكتمل وقف، وهذا الزرُّ يكمله:</p>
+        <div class="judge">
+          <button type="button" class="btn primary" data-voice="download">⬇️ أكمِله على باقة الجوال</button>
+        </div>
+      {% else %}
+        <p class="hint">يستمرّ التنزيلُ ولو أغلقتَ التطبيق، وإشعارُه في شريط الإشعارات.</p>
+      {% endif %}
+    {% elif voice.state == "warming" %}
+      <p>لسانُه يستيقظ — تهيئةُ النموذج تأخذ ثوانيَ كلّما فتحتَ التطبيق. وجوابُك الأوّل ينتظره قليلاً، فإن لم يستيقظ
+        قال ما كتبه بروكا.</p>
+    {% elif voice.state == "resting" %}
+      <p>لسانُه نائم: <span class="hint">{{ voice.details }}</span></p>
+    {% elif voice.state == "ready" %}
+      <ul class="reads">
+        <li><b>{{ "مطفأ" if voice_off else "يعمل" }}</b><span>{{ voice.details }}</span></li>
+        <li><b>{{ voice_learned }}</b><span>صياغةً تعلّمها من مدحك</span></li>
+      </ul>
+      <div class="judge">
+        <button type="button" class="btn" data-voice="toggle">{{ "🗣️ شغّل لسانه" if voice_off else "🤐 أطفئ لسانه" }}</button>
+        {% if voice_learned %}<button type="button" class="btn small" data-voice="forget">انسَ ما تعلّمه من مدحي</button>{% endif %}
+      </div>
+    {% else %}
+      <p>تعذّر لسانُه: <span class="hint">{{ voice.details }}</span></p>
+      <div class="judge">
+        <button type="button" class="btn" data-voice="download">⬇️ نزّله من جديد</button>
+      </div>
+    {% endif %}
+    {% if voice.state in ("ready", "failed", "warming", "resting") and voice.android %}
+      <div class="judge">
+        <button type="button" class="btn small bad" data-voice="remove">🗑️ احذف لسانه من الجوال</button>
+      </div>
+    {% endif %}
+    <p class="hint quote">
+      <b>ويتعلّم من مدحك</b>: جوابٌ صاغه لسانُه فقلتَ بعده «أحسنت» يصير مثالاً يقلّده في صياغاته التالية (حتى
+      ستّة أمثلة، الأحدثُ يبقى). هذا تعلّمٌ بالأمثلة لا تدريبٌ لأوزان النموذج — فوريٌّ ويُمحى بضغطة، ولا يمسّ دماغه.
+    </p>
+  </div>
+
+  {# ————— حواسّه على الجوال: تُخفى خارج تطبيق أندرويد —————
+     الميكروفون ومقياس التسارع لا يبلغهما إلا `Senses.kt` عبر `ZubairBridge`؛ على الحاسوب
+     لا جسرَ فلا حواسَّ تُعرَض. و`hidden` يُرفع من `app.ts:bind` إن وُجد الجسر — فالقرارُ
+     هناك لأن بايثون لا يعرف أيُّ العميلين يخاطبه. #}
+  <div class="card" id="senses-card" hidden>
+    <h2><span class="ico">👂</span>حواسّه على جوّالك</h2>
+    <p>
+      مطفأتان حتى تفتحهما أنت. تعملان والتطبيق مفتوحٌ أمامك فقط، وتنطفئان حين تغادره.
+    </p>
+    <div class="judge">
+      <button type="button" class="btn" data-sense="ear">
+        👂 يسمع — <span class="state">مطفأ</span>
+      </button>
+      <button type="button" class="btn" data-sense="body">
+        🤚 يحسّ — <span class="state">مطفأ</span>
+      </button>
+    </div>
+    <p class="hint" id="senses-denied" hidden>
+      ما أذنتَ للتطبيق بالميكروفون. افتح إعدادات التطبيق في أندرويد ← الأذونات لتأذن له.
+    </p>
+    <p class="hint quote">
+      <b>السمع</b>: يعرف نوع الصوت (كلامٌ أم ضجيجٌ أم طرق) وعلوَّه ونبرته، وهل هي نبرةٌ سمعها
+      من قبل — <b>لا حروفَ ولا كلمات</b>. الصوتُ نفسُه لا يُحفَظ ولا يخرج من الجهاز: يُحوَّل في
+      الذاكرة إلى أرقامٍ ثم يُرمى. وما يبقى في دماغه (وفي نسخته المحفوظة) ملخّصُ نبراتٍ سمعها
+      لا تسجيل.
+    </p>
+    <p class="hint quote">
+      <b>اللمس</b>: تلمسُ الشاشة فيعرف أنها نقرةٌ أم ضغطةٌ أم مسح، ويحسّ حركةَ الجوال وضوءَ
+      المكان.
+      وجوابه عمّا سمعه أو لمسه يظهر في «أثر تفكيره» حين تكتب له، لا قبله.
+    </p>
+  </div>
+
+  {% include "_nerves.html" %}
+
+  <div class="card">
+    <h2><span class="ico">🧩</span>فصوصه <small class="hint">({{ lobes | length }})</small></h2>
+    <div class="tiles">
+      {% for lobe in lobes %}
+        <div class="tile">
+          <span class="ico">{{ lobe_icons.get(lobe.name, lobe_icon_unknown) }}</span>
+          <b>{{ lobe.ar }}</b>
+          <span>{{ lobe.role }}</span>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span class="ico">🔗</span>وظائف بلا مقابل حاسوبي مباشر</h2>
+    <p>بعض أعضاء الدماغ لا يقابلها في الحاسوب شيء، فأُعطيت مقابلاً هندسياً مكافئاً:</p>
+    <div class="tiles">
+      <div class="tile">
+        <span class="ico">🔗</span>
+        <b>الجسم الثفني</b>
+        <span>ناقل الرسائل بين الفصوص: كل فص يستلم ما يحتاجه ويُسلّم ما ينتجه، ولا يعرف الباقي</span>
+      </div>
+      <div class="tile">
+        <span class="ico">🌙</span>
+        <b>الغدة الصنوبرية</b>
+        <span>ساعة النوم والصحو: في النوم تُعاد الذكريات مراراً لتثبّت — وهو ما يفعله دماغك كل ليلة</span>
+      </div>
+      <div class="tile">
+        <span class="ico">🔌</span>
+        <b>النخاع الشوكي</b>
+        <span>منفذا الدخل والخرج: حرفك الذي يقرؤه، وكلامه الذي تقرؤه</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span class="ico">⚡</span>أين يفكّر فعلاً</h2>
+    <p>{{ compute.describe_ar }}</p>
+    <p class="hint">{{ compute.details }}</p>
+    <p class="hint quote">
+      والبحث في الذاكرة وحده هو ما يستحقّ المعالج العصبي: معنى واحد يُقارَن بآلاف الذكريات
+      دفعة واحدة. وما عداه مصفوفاتٌ صغيرة، كلفةُ إرسالها أكبر من كلفة حسابها — والزعم بغير
+      ذلك زعم باطل.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2><span class="ico">🚫</span>ما لا يفعله زبير</h2>
+    <p>
+      لن يكتب لك مقالاً ولن يترجم ولن يعرف شيئاً لم تُعلّمه إياه أو يستنتجه من تعليمك. رأى
+      نصّك أنت فقط، لا تيرابايتات من نصوص البشرية. من وعدك بغير هذا كذب عليك.
+    </p>
+  </div>
+</div>

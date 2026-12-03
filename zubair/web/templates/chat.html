@@ -1,0 +1,122 @@
+{# ————— المحادثة: هنا يجري التعليم فعلاً ————— #}
+<div class="stream" id="stream">
+{% if first_session %}
+  {# البطاقة داخل مجرى الحوار لا فوقه: خارجَه كانت تأخذ ثلثي الشاشة وتبقى،
+     وداخله تمضي مع أول كلمةٍ يقولها الأب. #}
+  <div class="card intro">
+    <h2><span class="ico">👋</span>هذه أول جلسة معه</h2>
+    <p>
+      زبير يجيء بعربيةٍ عامّة: <b>{{ metrics.vocab }} كلمة</b> و<b>{{ metrics.facts_inherited }} حقيقة</b>
+      لم تُعلّمه إياها، ومنطقةِ نحوٍ مكتوبةٍ بقواعد العربية. هذا ليس من صنعك ولا يُحسب لك.
+    </p>
+    <p>
+      والذي منك وحدك: كل ما يخصّ عالمك — أسماء أهلك، وما تحبّه، ولهجتك، وتصحيحك.
+      وسجل نموّه يفصل بين الاثنين رقماً برقم.
+    </p>
+    <p class="quote">
+      علّمه: «القطة حيوان». ثم اسأله: «شو القطة؟» أو «كيف القطة؟». وحين يجيب قل له
+      «أحسنت»، أو «لا، القطة حيوان» إن أخطأ — التصحيح هو معلّمه الحقيقي. وقل له «نام» بعد الجلسة ليثبّت ما تعلّمه.
+    </p>
+    {# الجملةُ تُضغَط فتُكتَب في الشريط: أبٌ لم يعلّم بعد لا يُطالَب بنسخ مثالٍ بيده. #}
+    <div class="suggest">
+      <button type="button" class="seedling" data-say="القطة حيوان">القطة حيوان</button>
+      <button type="button" class="seedling" data-say="شو القطة؟">شو القطة؟</button>
+      <button type="button" class="seedling" data-say="الشمس نجم">الشمس نجم</button>
+    </div>
+    <p class="warn">ولن يعرف عن عالمك أنت شيئاً إلا بقدر ما تكلّمه.</p>
+  </div>
+{% endif %}
+
+  {# والجملُ المقترحةُ تظهر في بطاقة أول جلسةٍ وحدها حين تكون: كانت تظهر مرّتين معاً فوق بعضهما #}
+  {% if not turns %}
+    <div class="center">
+      <svg class="empty-art" viewBox="0 0 120 120" aria-hidden="true">
+        <defs>
+          <radialGradient id="chat-glow" cx="50%" cy="45%" r="55%">
+            <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.4"/>
+            <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <circle cx="60" cy="56" r="50" fill="url(#chat-glow)"/>
+        <g fill="none" stroke="var(--accent)" stroke-width="3"
+           stroke-linecap="round" stroke-linejoin="round">
+          <path d="M28 40a10 10 0 0 1 10-10h30a10 10 0 0 1 10 10v18a10 10 0 0 1-10 10H46L30 80V40Z"
+                fill="var(--accent-dim)"/>
+        </g>
+        <g fill="none" stroke="var(--seed)" stroke-width="3" stroke-linecap="round">
+          <path d="M92 58a8 8 0 0 1 8 8v12a8 8 0 0 1-8 8h-2l-10 8v-8a8 8 0 0 1-6-8V66a8 8 0 0 1 8-8h10Z"
+                fill="var(--seed-dim)"/>
+        </g>
+        <g fill="var(--accent)">
+          <circle cx="45" cy="49" r="3.4"/><circle cx="57" cy="49" r="3.4"/><circle cx="69" cy="49" r="3.4"/>
+        </g>
+      </svg>
+      <p>علّم زبير أوّل كلمة.</p>
+      {% if not first_session %}
+        <div class="suggest mid">
+          <button type="button" class="seedling" data-say="القطة حيوان">القطة حيوان</button>
+          <button type="button" class="seedling" data-say="شو القطة؟">شو القطة؟</button>
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
+  {% for turn in turns %}
+    {# زرّا الحكم على آخر جوابٍ وحده: الحكم يخصّ نبضةً بعينها، والدماغ لا يحفظ
+       إلا آخر تبادل — فعرضُهما على دورٍ قديم يَعِد بما لا يقع. والموضعُ يحسبه الخادم
+       (`_judge_index`): الدورُ الذي جوابُه معلَّقٌ ولم يُحكَم عليه، لا آخرُ دورٍ في القائمة. #}
+    {% with index = loop.index0, judgeable = can_judge and loop.index0 == judge_index %}
+      {% include "_turn.html" %}
+    {% endwith %}
+  {% endfor %}
+</div>
+
+{# ————— ما وجده بنفسه، ينتظر إذنك —————
+   زبير هو الذي فتح هذا الكتاب لا أنت: وقف عند كلمةٍ لا يعرفها فذهب يسأل
+   ويكيبيديا. والذي لم يتغيّر أنك ما زلت بينه وبين معرفته.
+
+   والبطاقةُ **دليلٌ وقرار** لا أكثر: ما وجده، وجملتُه، ومن أين — ثم زرّان. وما
+   قاله بلسانه فوقها لا يُعاد هنا: كان يقول «بظنّي، من ويكيبيديا» وتحته المصدرُ
+   كاملاً ثم فقرةٌ تشرح الوسم — ثلاثةُ أنفاسٍ لقرارٍ واحد. #}
+{% if lookup and lookup.fact %}
+  <div class="card offer">
+    <h2><span class="ico">🔎</span>وجدها بنفسه — تأذن؟</h2>
+    <p class="found">
+      <b>{{ lookup.fact.subject }} ← {{ lookup.fact.object }}</b>
+      <em>({{ lookup.fact.relation }})</em>
+    </p>
+    <p class="hint">«{{ lookup.fact.sentence }}» — {{ lookup.source }}</p>
+    {% if lookup.fact.state == 'مخالف' %}
+      <p class="warn">
+        يخالف ما علّمتَه: «{{ lookup.fact.subject }} {{ lookup.fact.known }}»
+        {%- if lookup.fact.known_from %} — من {{ lookup.fact.known_from }}{% endif %}.
+        وكلمتُك أنت أولى إن كنتَ على يقين.
+      </p>
+    {% endif %}
+    <div class="judge">
+      <button type="button" class="btn primary" id="learn">احفظها</button>
+      <button type="button" class="btn" id="skip">لا</button>
+      <small class="hint">تُحفَظ ويقولها «أتوقّع» لا بيقينك</small>
+    </div>
+  </div>
+{% endif %}
+
+<div class="composer">
+  {# مشبكُ الورق: يُرفَع به ملفُّ PDF فيقرؤه زبير — كان له زرٌّ في «يقرأ» وحده، وهو
+     كلامٌ يُقال هنا كسائر الكلام. والحقلُ المخفيّ خارج الزرّ لأن المنتقي يُفتَح
+     منه لا من الزرّ نفسه (انظر `wire` في app.ts). #}
+  <button type="button" class="btn send" id="pdf-open"
+          title="أرفق ملف PDF ليقرأه" aria-label="أرفق ملف PDF ليقرأه">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M20.5 11.5 12 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.9 1.9 0 0 1-2.6-2.6L14 8.4"/>
+    </svg>
+  </button>
+  <input type="file" id="pdf" class="hidden" accept="application/pdf,.pdf">
+  <input type="text" id="draft" placeholder="كلّم زبير" enterkeyhint="send" autocomplete="off">
+  {# سهمٌ إلى حيث يمضي الكلام في العربية — يساراً. والكلمة «قل» بقيت لقارئ
+     الشاشة ولمن أطال الضغط، فلم يُفقَد شيء بذهاب حروفها عن الشاشة. #}
+  <button type="button" class="btn primary send" id="say" title="قل" aria-label="قل">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M20 12H5"/><path d="M11 5.5 4.5 12 11 18.5"/>
+    </svg>
+  </button>
+</div>

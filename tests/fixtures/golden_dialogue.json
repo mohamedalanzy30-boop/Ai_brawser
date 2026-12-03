@@ -1,0 +1,434 @@
+{
+ "0x7": {
+  "turns": [
+   {
+    "father": "مرحبا",
+    "said": "أهلاً وسهلاً",
+    "strategy": "GREET_BACK",
+    "kind": "greeting",
+    "rank": "ضعيف",
+    "confidence": 0.5
+   },
+   {
+    "father": "الخبنتر نبات",
+    "said": "وماذا أيضاً عن نبات؟",
+    "strategy": "ASK_QUESTION",
+    "kind": "question",
+    "rank": "ضعيف",
+    "confidence": 0.48
+   },
+   {
+    "father": "شو الخبنتر؟",
+    "said": "الخبنتر نبات",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.7
+   },
+   {
+    "father": "احسنت",
+    "verdict": "praise"
+   },
+   {
+    "father": "المرنجل سيارة",
+    "said": "ما الفرق بين المرنجل وهذا؟",
+    "strategy": "ASK_QUESTION",
+    "kind": "question",
+    "rank": "ضعيف",
+    "confidence": 0.78
+   },
+   {
+    "father": "شو المرنجل؟",
+    "said": "المرنجل سيارة",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.87
+   },
+   {
+    "father": "لا، المرنجل آلة",
+    "verdict": "correct"
+   },
+   {
+    "father": "شو المرنجل؟",
+    "said": "المرنجل آلة",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.8
+   },
+   {
+    "father": "شو القطة؟",
+    "said": "القطة حيوان",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.85
+   },
+   {
+    "father": "شو الكرفنطس؟",
+    "said": "ما بعرف شو هاد",
+    "strategy": "ADMIT",
+    "kind": "admission",
+    "rank": "ضعيف",
+    "confidence": 0.72
+   },
+   {
+    "do": "[نوم]",
+    "consolidated": 2
+   },
+   {
+    "father": "شو الخبنتر؟",
+    "said": "الخبنتر نبات",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.82
+   },
+   {
+    "father": "مين علّمك الخبنتر؟",
+    "said": "بابا علّمني الخبنتر",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.77
+   },
+   {
+    "do": "[مراجعة]",
+    "found": 1,
+    "fixed": 0,
+    "rolled_back": false,
+    "decline": false,
+    "exam": {
+     "father_recall": 1.0,
+     "father_total": 2,
+     "heritage_recall": 0.95,
+     "invented": 0,
+     "read_certain": 0,
+     "shadowed": 0
+    }
+   },
+   {
+    "father": "كيف حالك؟",
+    "said": "ما عندي جواب عن هيك",
+    "strategy": "ADMIT",
+    "kind": "admission",
+    "rank": "ضعيف",
+    "confidence": 0.65
+   },
+   {
+    "father": "كيفك؟",
+    "said": "ما عندي جواب عن هيك",
+    "strategy": "ADMIT",
+    "kind": "admission",
+    "rank": "ضعيف",
+    "confidence": 0.67
+   }
+  ],
+  "facts": {
+   "الخبنتر": {
+    "object": "نبات",
+    "taught_by": "أبوه",
+    "confidence": 0.83
+   },
+   "المرنجل": {
+    "object": "اله",
+    "taught_by": "أبوه",
+    "confidence": 0.74
+   },
+   "القطة": {
+    "object": "حيوان",
+    "taught_by": "الميراث",
+    "confidence": 0.6
+   }
+  }
+ },
+ "0xabc123": {
+  "turns": [
+   {
+    "father": "مرحبا",
+    "said": "أهلاً وسهلاً",
+    "strategy": "GREET_BACK",
+    "kind": "greeting",
+    "rank": "ضعيف",
+    "confidence": 0.5
+   },
+   {
+    "father": "الخبنتر نبات",
+    "said": "واضح",
+    "strategy": "ACKNOWLEDGE",
+    "kind": "acknowledge",
+    "rank": "ضعيف",
+    "confidence": 0.43
+   },
+   {
+    "father": "شو الخبنتر؟",
+    "said": "الخبنتر نبات",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.67
+   },
+   {
+    "father": "احسنت",
+    "verdict": "praise"
+   },
+   {
+    "father": "المرنجل سيارة",
+    "said": "واضح",
+    "strategy": "ACKNOWLEDGE",
+    "kind": "acknowledge",
+    "rank": "ضعيف",
+    "confidence": 0.81
+   },
+   {
+    "father": "شو المرنجل؟",
+    "said": "المرنجل سيارة",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.88
+   },
+   {
+    "father": "لا، المرنجل آلة",
+    "verdict": "correct"
+   },
+   {
+    "father": "شو المرنجل؟",
+    "said": "المرنجل آلة",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.82
+   },
+   {
+    "father": "شو القطة؟",
+    "said": "القطة حيوان",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.71
+   },
+   {
+    "father": "شو الكرفنطس؟",
+    "said": "الكرفنطس؟ كيف يعني؟",
+    "strategy": "ASK_QUESTION",
+    "kind": "question",
+    "rank": "ضعيف",
+    "confidence": 0.66
+   },
+   {
+    "do": "[نوم]",
+    "consolidated": 2
+   },
+   {
+    "father": "شو الخبنتر؟",
+    "said": "الخبنتر نبات",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.83
+   },
+   {
+    "father": "مين علّمك الخبنتر؟",
+    "said": "بابا علّمني الخبنتر",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.8
+   },
+   {
+    "do": "[مراجعة]",
+    "found": 1,
+    "fixed": 0,
+    "rolled_back": false,
+    "decline": false,
+    "exam": {
+     "father_recall": 1.0,
+     "father_total": 2,
+     "heritage_recall": 0.95,
+     "invented": 0,
+     "read_certain": 0,
+     "shadowed": 0
+    }
+   },
+   {
+    "father": "كيف حالك؟",
+    "said": "ما عندي جواب عن هيك",
+    "strategy": "ADMIT",
+    "kind": "admission",
+    "rank": "ضعيف",
+    "confidence": 0.63
+   },
+   {
+    "father": "كيفك؟",
+    "said": "ما عندي جواب عن هيك",
+    "strategy": "ADMIT",
+    "kind": "admission",
+    "rank": "ضعيف",
+    "confidence": 0.62
+   }
+  ],
+  "facts": {
+   "الخبنتر": {
+    "object": "نبات",
+    "taught_by": "أبوه",
+    "confidence": 0.83
+   },
+   "المرنجل": {
+    "object": "اله",
+    "taught_by": "أبوه",
+    "confidence": 0.74
+   },
+   "القطة": {
+    "object": "حيوان",
+    "taught_by": "الميراث",
+    "confidence": 0.6
+   }
+  }
+ },
+ "0x1379": {
+  "turns": [
+   {
+    "father": "مرحبا",
+    "said": "أهلاً وسهلاً",
+    "strategy": "GREET_BACK",
+    "kind": "greeting",
+    "rank": "ضعيف",
+    "confidence": 0.5
+   },
+   {
+    "father": "الخبنتر نبات",
+    "said": "فهمت",
+    "strategy": "ACKNOWLEDGE",
+    "kind": "acknowledge",
+    "rank": "ضعيف",
+    "confidence": 0.61
+   },
+   {
+    "father": "شو الخبنتر؟",
+    "said": "الخبنتر نبات",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.65
+   },
+   {
+    "father": "احسنت",
+    "verdict": "praise"
+   },
+   {
+    "father": "المرنجل سيارة",
+    "said": "هل المرنجل مثل هذا؟",
+    "strategy": "ASK_QUESTION",
+    "kind": "question",
+    "rank": "ضعيف",
+    "confidence": 0.79
+   },
+   {
+    "father": "شو المرنجل؟",
+    "said": "المرنجل سيارة",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.89
+   },
+   {
+    "father": "لا، المرنجل آلة",
+    "verdict": "correct"
+   },
+   {
+    "father": "شو المرنجل؟",
+    "said": "المرنجل آلة",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.89
+   },
+   {
+    "father": "شو القطة؟",
+    "said": "القطة حيوان",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.83
+   },
+   {
+    "father": "شو الكرفنطس؟",
+    "said": "ما بعرف شو هاد",
+    "strategy": "ADMIT",
+    "kind": "admission",
+    "rank": "ضعيف",
+    "confidence": 0.67
+   },
+   {
+    "do": "[نوم]",
+    "consolidated": 2
+   },
+   {
+    "father": "شو الخبنتر؟",
+    "said": "الخبنتر نبات",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.76
+   },
+   {
+    "father": "مين علّمك الخبنتر؟",
+    "said": "بابا علّمني الخبنتر",
+    "strategy": "ANSWER_MEMORY",
+    "kind": "answer",
+    "rank": "يقين",
+    "confidence": 0.75
+   },
+   {
+    "do": "[مراجعة]",
+    "found": 1,
+    "fixed": 0,
+    "rolled_back": false,
+    "decline": false,
+    "exam": {
+     "father_recall": 1.0,
+     "father_total": 2,
+     "heritage_recall": 0.95,
+     "invented": 0,
+     "read_certain": 0,
+     "shadowed": 0
+    }
+   },
+   {
+    "father": "كيف حالك؟",
+    "said": "ما عندي جواب عن هيك",
+    "strategy": "ADMIT",
+    "kind": "admission",
+    "rank": "ضعيف",
+    "confidence": 0.66
+   },
+   {
+    "father": "كيفك؟",
+    "said": "ما عندي جواب عن هيك",
+    "strategy": "ADMIT",
+    "kind": "admission",
+    "rank": "ضعيف",
+    "confidence": 0.61
+   }
+  ],
+  "facts": {
+   "الخبنتر": {
+    "object": "نبات",
+    "taught_by": "أبوه",
+    "confidence": 0.83
+   },
+   "المرنجل": {
+    "object": "اله",
+    "taught_by": "أبوه",
+    "confidence": 0.74
+   },
+   "القطة": {
+    "object": "حيوان",
+    "taught_by": "الميراث",
+    "confidence": 0.6
+   }
+  }
+ }
+}

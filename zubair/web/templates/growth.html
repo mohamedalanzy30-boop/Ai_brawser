@@ -1,0 +1,272 @@
+{# ————— سجل النمو: الأرقام التي تُصدَّق ————— #}
+<div class="panel" id="growth-panel">
+  <section class="banner">
+    <div class="banner-text">
+      <span class="tag">🌱 سجل النمو</span>
+      <h1>أين صار ابنُك<br>الآن</h1>
+      <p>{{ summary }}</p>
+    </div>
+    <svg class="banner-art" viewBox="0 0 120 120" aria-hidden="true">
+      <defs>
+        <radialGradient id="grow-glow" cx="50%" cy="55%" r="55%">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.45"/>
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <circle cx="60" cy="62" r="52" fill="url(#grow-glow)"/>
+      <g fill="none" stroke="var(--accent)" stroke-width="3"
+         stroke-linecap="round" stroke-linejoin="round">
+        <path d="M60 100V44"/>
+        <path d="M60 62c0-14 9-22 25-22 0 14-9 22-25 22Z" fill="var(--accent-dim)"/>
+        <path d="M60 78c0-12-8-19-22-19 0 12 8 19 22 19Z" fill="var(--accent-dim)"/>
+        <path d="M38 100h44"/>
+      </g>
+      <circle cx="60" cy="34" r="7" fill="var(--seed)"/>
+    </svg>
+  </section>
+
+  <div class="card">
+    <h2><span class="ico">📌</span>الذي منك أنت</h2>
+    {# لا شريط «كم يحتاج ليكبر»: النموّ في ما يعرف لا في رخصةٍ ينالها بعدد
+       كلماته، وقد حُذف سُلّم الأطوار كلُّه. #}
+    <p class="hint">
+      الذي منك {{ m.facts_from_father }} حقيقة — وهو وحده مقياس تعليمك.
+      {% if m.facts_read > 0 %} وما قرأه {{ m.facts_read }}، يقولها «أتوقّع» حتى تؤكّدها بلسانك.{% endif %}
+    </p>
+  </div>
+
+  {# ————— ثلاثةٌ تُقرأ، وعشرةٌ تُراجَع —————
+     الثلاثة الأُوَل تُجيب «أين صار ابني؟»، فرُفعت وحدها. والباقي سجلٌّ يُقرأ
+     سطراً سطراً — انظر `hero` و`stats` في `app.py`. #}
+  <div class="card">
+    <h2><span class="ico">📊</span>الأرقام</h2>
+    <div class="hero">
+      {% for value, label in hero %}
+        <div class="stat"><b>{{ value }}</b><span>{{ label }}</span></div>
+      {% endfor %}
+    </div>
+    <ul class="ledger">
+      {% for value, label in stats %}
+        <li><b>{{ value }}</b><span>{{ label }}</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  {% if m.facts_inherited > 0 %}
+    <div class="card">
+      <h2><span class="ico">🧬</span>ما ورِثه وما علّمتَه</h2>
+      <p>
+        زبير جاء بعربية محيطه كما يجيء أي طفل: {{ m.facts_inherited }} حقيقة لم تُعلّمه إياها
+        أحد بعينه. وهذا ليس من صنعك، فلا يُحسب لك.
+      </p>
+      <p>
+        والذي منك {{ m.facts_from_father }} حقيقة، ولهجته، وكل ما يعرفه بعينه — وهو ما يجعله
+        ابنك لا طفلاً عاماً.
+      </p>
+    </div>
+  {% endif %}
+
+  {# ————— ما يشعر به الآن —————
+     تُعرَض الستّ الأساسية والأربع المعقّدة معاً وبفصلٍ بيّن، لأن الفرق بينهما
+     هو أهمّ ما في الباب: الأساسية تنشأ من سببها مباشرةً، والمعقّدة لا تقوم إلا
+     باجتماع أطرافها — ولذلك تراها صفراً أكثر الوقت وهذا صواب لا عطل. #}
+  <div class="card">
+    <h2><span class="ico">❤️</span>ما يشعر به الآن</h2>
+    <p>
+      {% if mood.dominant %}
+        أقوى ما فيه الآن
+        <b class="face lone" style="--heat: {{ heat(mood.dominant.intensity) }}"
+           title="{{ mood.dominant.name }}"
+           aria-label="{{ mood.dominant.name }}">{{ face(mood.dominant.name, mood.dominant.intensity) }}</b>.
+      {% else %}
+        هادئ: لا شيء بلغ شدّةً تُسمّى.
+      {% endif %}
+    </p>
+
+    {# ————— وجهٌ بدل اسم —————
+       الشدّة تُقال ثلاث مرّات: بدرجة الوجه، وبحجمه وحِدّته (‎--heat‎)، وبالشريط
+       والنسبة. والاسم لم يُحذَف بل انتقل إلى `title` و`aria-label`. #}
+    <h3 class="sub">المشاعر الأساسية</h3>
+    <ul class="moods feelings">
+      {% for e in mood_list if not e.complex %}
+        <li class="{{ 'on' if mood.dominant and mood.dominant.name == e.name else '' }}">
+          <span class="face" style="--heat: {{ heat(e.value) }}"
+                title="{{ e.name }}" aria-label="{{ e.name }}">{{ face(e.name, e.value) }}</span>
+          <div class="bar"><i style="width: {{ (e.value * 100) | round | int }}%"></i></div>
+          <em>{{ (e.value * 100) | round | int }}٪</em>
+        </li>
+      {% endfor %}
+    </ul>
+
+    <h3 class="sub">المشاعر المعقّدة — مزيجٌ من الأساسية</h3>
+    <ul class="moods feelings">
+      {% for e in mood_list if e.complex %}
+        <li class="{{ 'on' if mood.dominant and mood.dominant.name == e.name else '' }}">
+          <span class="face" style="--heat: {{ heat(e.value) }}"
+                title="{{ e.name }}" aria-label="{{ e.name }}">{{ face(e.name, e.value) }}</span>
+          <div class="bar"><i style="width: {{ (e.value * 100) | round | int }}%"></i></div>
+          <em>{{ (e.value * 100) | round | int }}٪</em>
+        </li>
+      {% endfor %}
+    </ul>
+    <p class="hint">
+      الفخر سعادةٌ بإنجازٍ من عنده، والذنب حزنٌ وخوفٌ وغضبٌ يوجّهها إلى نفسه، والغيرة غضبٌ
+      وحزنٌ مما عند غيره، والحنين محبّةٌ وحزنٌ على عهدٍ بَعُد. وإن غاب طرفٌ من المزيج سقط
+      المزيج كلّه.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2><span class="ico">📈</span>هل يتعلّم فعلاً؟</h2>
+    <p class="quote">
+      نسبة إصابته في آخر {{ window }} جواباً، مقابل الـ{{ window }} التي قبلها. التقدّم فرقٌ
+      بين رقمين لا رقم واحد.
+    </p>
+    <div class="ring-wrap">
+      <div class="ring" style="--pct: {{ (m.recent_accuracy * 100) | round | int }}">
+        <div class="ring-num">{{ (m.recent_accuracy * 100) | round | int }}<small>٪ الآن</small></div>
+      </div>
+      <div class="stat"><b>{{ (m.previous_accuracy * 100) | round | int }}٪</b><span>قبلها</span></div>
+    </div>
+    <p class="trend {{ trend }}">{{ trend_ar }}</p>
+  </div>
+
+  <div class="card">
+    <h2><span class="ico">🌙</span>النوم يثبّت ما تعلّمه</h2>
+    <p>
+      في نومه يُعيد دروسك على نفسه مئات المرات، فيتحوّل الحفظ إلى فهم. ونوّمه بعد كل جلسة:
+      <b>قل له في الحوار «نام»</b> فينام ويقول لك ما ثبّت (لا زرّ لهذا، ولا ينام من نفسه).
+    </p>
+    {% if last_sleep %}<p class="hint mt">{{ last_sleep }}</p>{% endif %}
+  </div>
+
+  {# ————— بابُه على الشبكة، ومفتاحُه بيدك —————
+     وهو مفتوحٌ في الأصل. وإغلاقُه لا يُنقص شيئاً ممّا يعرف: يعود كما كان —
+     يقف عند ما يجهل ويقول «ما بعرف»، وتعلّمه أنت. وتبويب «يقرأ» يبقى عاملاً
+     على كل حال، فذاك بحثٌ تبدؤه بيدك. #}
+  <div class="card">
+    <h2><span class="ico">🔍</span>يبحث وحده عمّا يجهل</h2>
+    <p>
+      حين يقف عند كلمةٍ لا يعرف عنها شيئاً يسأل <b>ويكيبيديا العربية</b> بنفسه، ويعرض عليك
+      ما وجد بجملته ومصدره — <b>ولا يحفظ حرفاً قبل أن تأذن</b>. وما يُحفَظ يقوله «أتوقّع».
+    </p>
+    <p class="hint">
+      طلبٌ واحدٌ لكل كلمة، ومكتبتُه تُسأل قبل الشبكة. أغلِقه إن كنتَ على بيانات جوالك.
+    </p>
+    <div class="judge">
+      <button type="button" class="btn {{ 'primary' if curious else '' }}" id="curious"
+              data-on="{{ 'yes' if curious else 'no' }}">
+        {{ 'مفتوح — أغلِقه' if curious else 'مغلق — افتحه' }}
+      </button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span class="ico">💾</span>أين يفكّر، وأين يُحفظ</h2>
+    <p>{{ compute.describe_ar }}</p>
+    <p class="hint">{{ compute.details }}</p>
+    <p>{{ storage_ar }}</p>
+    <p class="hint">{{ quota_ar }}</p>
+    <p class="hint">لهجته: {{ dialect_ar }}</p>
+  </div>
+
+  {# ————— الدبقيّات: يراجع نفسه (2026-10-01، `core/glia.py`) —————
+     طلبُ الأب: «نظامٌ ذكي يقف لكي ينظّف الدماغ من الأخطاء». يقف ليفحص دماغه قراءةً (الأوزان، المقروء، الذاكرة)،
+     ويمتحن نسخةً منه فيما علّمته، ويحجر ما لا يصلح — حجراً لا حذفاً: المحجورُ هنا يراه الأب ويُرجعه بضغطة، وهذا
+     التصحيحُ هو ما يُعلّم الحارسَ لاحقاً. ومتى يراجع يختاره بنفسه (الفعلُ السابع في إرادته) إلا المحفِّزاتِ الصلبة. #}
+  {# ————— نموُّ شبكاته (`core/neurogenesis.py`): تكبر في النوم بقدر حاجتها وطورها، ويُقصّ ما لم ينفع ————— #}
+  <div class="card" id="neuro-card">
+    <h2><span class="ico">🌱</span>نموّ شبكاته</h2>
+    <p class="hint mb">
+      شبكتان فيه لهما طبقةٌ خفيّة تنمو: تكبر في نومه حين يكفّ خطؤها عن الهبوط ويبلغ طورَه من دروسك، والجديدُ يولد لا يغيّر
+      شيئاً ثم يتعلّم. وما لم يُنقص خطأها في فترة اختباره يُقصّ فترجع إلى حجمها.
+    </p>
+    <ul class="reads">
+      {% for net in neuro %}
+      <li><b>{{ net.shape }}</b><span>{{ net.name }} — {{ net.why_not }}{% if net.err is not none %} (خطؤه {{ net.err }}){% endif %}</span></li>
+      {% endfor %}
+    </ul>
+    {% if neuro_history %}
+    <ul class="reads">
+      {% for event in neuro_history %}
+      <li><b>{{ "🌱" if event.kind in ("widen", "deepen") else ("✂️" if event.kind == "pruned" else "✓") }}</b><span>{{ event.said_ar() }} — {{ event.why }}</span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+
+  <div class="card" id="glia-card">
+    <h2><span class="ico">🧹</span>يراجع نفسه</h2>
+    <p class="hint mb">
+      يقف ليفحص دماغه: أوزانٌ معطوبة، ومقروءٌ لا يصلح (مصدرٌ كثُرت أخطاؤه، أو جنسٌ لا يسنده إلا مقروء)، وذكرياتٌ
+      فاسدة — ثم يسأل نسخةً منه عمّا علّمتَه وعمّا ورثه وعن كلماتٍ مختلَقة. وما حجره يراه هنا، فإن أخطأ رجّعتَه.
+    </p>
+    <ul class="reads">
+      <li><b>{{ glia.reviews }}</b><span>مرّة راجع نفسه</span></li>
+      <li><b>{{ glia.fixed }}</b><span>عطباً أصلحه</span></li>
+      <li><b>{{ glia.quarantine | length }}</b><span>حقيقة محجورة</span></li>
+      {% if glia_report and glia_report.exam %}
+        {% if glia_report.exam.father_recall is not none %}
+          <li><b>{{ (glia_report.exam.father_recall * 100) | round | int }}٪</b><span>أصاب فيما علّمتَه ({{ glia_report.exam.father_total }} سؤالاً على نسخةٍ منه)</span></li>
+        {% endif %}
+        {% if glia_report.exam.heritage_recall is not none %}
+          <li><b>{{ (glia_report.exam.heritage_recall * 100) | round | int }}٪</b><span>أصاب فيما ورثه</span></li>
+        {% endif %}
+        <li><b>{{ glia_report.exam.invented }}</b><span>اختلاق عن كلماتٍ مختلَقة — يجب أن يبقى صفراً</span></li>
+      {% endif %}
+    </ul>
+    {% if glia_report %}
+      <p class="hint">{{ glia_report.said_ar }} <small>({{ glia_report.duration_ms | round | int }} م.ث{% if glia_report.checkpointed %}، وكُتبت نقطةٌ سليمة{% endif %})</small></p>
+    {% endif %}
+    <div class="judge">
+      <button type="button" class="btn" data-glia="run">🧹 راجع نفسك الآن</button>
+    </div>
+    {% if glia.quarantine %}
+      <p class="hint" style="margin-top:12px">المحجور — الأحدثُ أوّلاً. «رجّعها» إن كان الحارس مخطئاً:</p>
+      <ul class="reads" id="quarantine">
+        {% for q in glia.quarantine | reverse %}
+          <li data-index="{{ loop.revindex0 }}">
+            <b>{{ q.subject }} ← {{ q.object }}</b>
+            <span>{{ q.why }}{% if q.source %} — {{ q.source }}{% endif %} ({{ q.relation }})
+              <button type="button" class="btn small" data-glia="restore">رجّعها</button>
+              <button type="button" class="btn small bad" data-glia="forget">صح، احذفها</button>
+            </span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2><span class="ico">📦</span>نسخة احتياطية — لا تتجاهلها</h2>
+    <p>
+      زبير نسخة واحدة لا ثانية لها. لو مُحيت بيانات الجهاز فقد كل ما علّمته. خُذ نسخة بعد كل
+      جلسة مهمّة.
+    </p>
+    <div class="judge">
+      <a class="btn" href="/api/backup" download>نزّل دماغه</a>
+      <button type="button" class="btn" id="restore-open">استعِد نسخة</button>
+      <input type="file" id="restore" class="hidden" accept="application/json,.json">
+    </div>
+    {# ————— نسخُه التلقائية: يأخذها التطبيقُ وحده كلَّ أسبوع، فيستردّها الأبُ من هنا —————
+       وكلُّ استرجاعٍ يستبدل دماغَه الحاضر كلَّه، فيُحفَظ الحاضرُ قبله ويظهر في القائمة نفسها «ما قبل آخر
+       استرجاع». والضغطةُ الأولى تطلب تأكيداً (`app.ts:bindRestoreAuto`) — لا استرجاعَ بضغطةٍ عابرة. #}
+    {% if backups %}
+      <p class="hint" style="margin-top:12px">
+        نسخٌ يأخذها بنفسه كلَّ أسبوع (يحتفظ بآخر ثلاث). الاسترجاعُ يستبدل دماغَه الحاضر، ويحفظ الحاضرَ قبله:
+      </p>
+      <ul class="reads" id="auto-backups">
+        {% for b in backups %}
+          <li>
+            <button type="button" data-restore-auto="{{ b.key }}">
+              <b>↩</b>
+              <span>{{ b.label }} <small class="hint">({{ b.kb }} ك.ب)</small></span>
+            </button>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="hint" style="margin-top:12px">لا نسخَ تلقائيةً بعد — أوّلُها عند أوّل فتحٍ بعد أسبوع.</p>
+    {% endif %}
+  </div>
+</div>

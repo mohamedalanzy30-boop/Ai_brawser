@@ -1,0 +1,31 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "زبير: الخادم",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "zubair.cli",
+      "console": "integratedTerminal",
+      "justMyCode": false
+    },
+    {
+      "name": "زبير: الامتحان المجمَّد",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "zubair.cli",
+      "args": ["exam"],
+      "console": "integratedTerminal",
+      "justMyCode": false
+    },
+    {
+      "name": "اختبار واحد (الملف المفتوح)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": ["${file}", "-q"],
+      "console": "integratedTerminal",
+      "justMyCode": false
+    }
+  ]
+}

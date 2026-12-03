@@ -1,0 +1,41 @@
+// ————— جذر بناء تطبيق زبير —————
+//
+// كان مشروعَ Capacitor يحزم واجهةً مبنيّة في `assets`. وقد سقط ذلك بالترحيل:
+// الواجهةُ صارت تُصاغ في بايثون ويخدمها خادمٌ محلّي داخل التطبيق نفسه.
+//
+// فبقي هنا ثلاثة مُلحقات: أندرويد، وKotlin (للجسر إلى المعالج العصبي)،
+// وChaquopy (لتشغيل بايثون داخل التطبيق).
+
+// والمتغيّرات تُطبَّق **قبل** `buildscript` لا بعده: كتلةُ البناء تُقيَّم أوّلاً،
+// فلو تُركت بعدها لم تعرف `kotlinVersion` ولا `chaquopyVersion`.
+apply from: "variables.gradle"
+
+buildscript {
+    apply from: "variables.gradle"
+
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath "com.android.tools.build:gradle:$androidGradleVersion"
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion"
+        // ————— Chaquopy: بايثون داخل التطبيق —————
+        //
+        // ونسختُه هي ما يحدّ نسخةَ بايثون في `pyproject.toml`. فمن رفع إحداهما
+        // فليتحقّق من الأخرى: `version` في `app/build.gradle` لا يقبل إلا ما
+        // يدعمه المُلحق المثبَّت.
+        classpath "com.chaquo.python:gradle:$chaquopyVersion"
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}

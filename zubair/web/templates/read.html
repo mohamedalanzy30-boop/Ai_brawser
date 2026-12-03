@@ -1,0 +1,176 @@
+{# ————— شاشة القراءة —————
+   ثلاث خطواتٍ ظاهرةٌ للأب، وبينها هو: **يقرأ، فيعرض، فتُجيز**.
+
+   وأهمُّها الوسطى. فالميزة كلُّها تقوم على أن الكتاب لا يدخل دماغ ابنه بلا
+   إذنه: يرى ما فُهم بالضبط، ويشطب منه، ويرى ما يخالف ما علّمه بعينه مطفأً.
+   والرقم في أعلاها يُقال بصدق ولو كان قليلاً: «قرأتُ ٤٠٠ جملة، فهمتُ ٣١». #}
+<div class="panel" id="read-panel">
+  <section class="banner">
+    <div class="banner-text">
+      <span class="tag">📖 القراءة</span>
+      <h1>يقرأ لك،<br>ولا يحفظ بلا إذنك</h1>
+      <p>
+        الصق نصّاً أو ابحث في ويكيبيديا، فيقرأه ويعرض عليك ما فهمه. وملفّ PDF يُرفَق
+        من الحوار بالمشبك 📎، ويُعرَض ما فُهم منه هنا.
+      </p>
+    </div>
+    <svg class="banner-art" viewBox="0 0 120 120" aria-hidden="true">
+      <defs>
+        <radialGradient id="read-glow" cx="50%" cy="40%" r="55%">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.5"/>
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <circle cx="60" cy="52" r="52" fill="url(#read-glow)"/>
+      <g fill="none" stroke="var(--accent)" stroke-width="3"
+         stroke-linecap="round" stroke-linejoin="round">
+        <path d="M60 46c-8-8-18-11-36-11v54c18 0 28 3 36 11 8-8 18-11 36-11V35c-18 0-28 3-36 11Z"
+              fill="var(--accent-dim)"/>
+        <path d="M60 46v54"/>
+      </g>
+      <g fill="none" stroke="var(--seed)" stroke-width="2.4" stroke-linecap="round" opacity="0.9">
+        <path d="M60 22v-8M44 28l-5-6M76 28l5-6"/>
+      </g>
+    </svg>
+  </section>
+
+  {% if stage == 'idle' %}
+    <div class="card">
+      <h2><span class="ico">🔎</span>ابحث له عن موضوع</h2>
+      <div class="row">
+        <input class="paste" id="query" value="{{ query or '' }}"
+               placeholder="ابحث في ويكيبيديا… «الشمس»، «الذرة»، «حلب»">
+        <button type="button" class="btn primary" id="search">ابحث</button>
+      </div>
+      <details class="more">
+        <summary>أو الصق نصّاً</summary>
+        <textarea class="paste" rows="6" id="paste"
+                  placeholder="الصق هنا نصّاً عربياً… أنفعُه الجمل التعريفية: «النمر حيوان مفترس»، «حلب مدينة سورية»."></textarea>
+        <div class="judge mt">
+          <button type="button" class="btn primary" id="study">اقرأ النصّ</button>
+        </div>
+      </details>
+      {% if warning %}<p class="warn mt">{{ warning }}</p>{% endif %}
+      <p class="warn mt">
+        وما يقرؤه لا يبلغ يقينه: يقوله «أتوقّع ذلك، قريتها» حتى تؤكّده بلسانك. لأن الكتاب لا يسمع
+        جوابه فيصحّحه — وأنت تسمع.
+      </p>
+    </div>
+  {% endif %}
+
+  {% if report %}
+    {% set understood_pct = ((report.understood | length / report.sentences * 100) | round | int) if report.sentences else 0 %}
+    <div class="card">
+      <h2><span class="ico">🧩</span>ماذا فهم</h2>
+      <div class="ring-wrap solo">
+        <div class="ring" style="--pct: {{ understood_pct }}">
+          <div class="ring-num">{{ understood_pct }}<small>٪ فهمها</small></div>
+        </div>
+      </div>
+      <div class="grid three">
+        <div class="stat"><b>{{ report.sentences }}</b><span>جملة قرأها</span></div>
+        <div class="stat"><b>{{ report.understood | length }}</b><span>فهمها</span></div>
+        <div class="stat"><b>{{ report.skipped }}</b><span>أهملها</span></div>
+      </div>
+      <p class="hint quote">
+        نحوُه يفكّ الجملة التعريفية ولا يفكّ السرد. فالمعاجم والقوائم تُطعمه أكثر ممّا تُطعمه
+        القصص — وهذا الرقم يقول لك الحقيقة كما هي.
+      </p>
+      {% if warning %}<p class="warn">{{ warning }}</p>{% endif %}
+    </div>
+  {% endif %}
+
+  {# ————— ما رآه بعينه —————
+     الصورة تجيء في ردّ الموسوعة نفسه الذي يُقرأ منه النصّ، وكانت تُرمى. وهي
+     تدخل عينَه **بلا ضغطة**: المتصفّح يفكّها ويصغّرها بمقاس شبكيته ويرسل
+     البكسلات، فتمرّ على قشرته البصرية ويُقرَن الشكلُ بعنوان المقالة.
+
+     ولا يُدَّعى ما لم يقع: `saw` تقول ما جرى كما جرى — تعلَّم، أو ثبّت ما
+     عنده، أو لم يجد في الصورة شكلاً فلم يتعلّم منها شيئاً. #}
+  {% if image %}
+    <div class="card">
+      <h2><span class="ico">👁️</span>ورآها بعينه</h2>
+      <div class="looked">
+        {# `data-done` حين يكون قد نظر: الجوابُ يُعيد رسمَ اللوحة، فلولا هذه
+           لعاد ينظر إلى الصورة نفسها بلا نهاية. والخادمُ هو الذي يقرّر. #}
+        {# واسمُ المقالة في الرابط: بلا هذا يُعيد المتصفّحُ صورةً مخزَّنةً من
+           مقالةٍ سابقة، فتدخل قشرتَه بكسلاتُ شيءٍ باسمِ شيءٍ آخر. وقد وقع. #}
+        <img id="eye" src="/api/see/picture?of={{ image_name | urlencode }}"
+             alt="صورة {{ image_name }}"
+             data-see="{{ image_name }}"{% if saw %} data-done="1"{% endif %}>
+        <div>
+          <p class="hint">
+            صورةُ «{{ image_name }}» من الموسوعة نفسها. تمرّ على شبكيته
+            ({{ retina }}×{{ retina }} خلية) وقشرتِه البصرية، فيُقرَن شكلُها باسمها.
+          </p>
+          {% if saw %}<p class="saw">{{ saw }}</p>{% endif %}
+        </div>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if stage == 'review' %}
+    <div class="card">
+      <h2><span class="ico">✅</span>أجِزْ ما تريده منها</h2>
+      {% if source %}<p class="hint mb">المصدر: {{ source }}</p>{% endif %}
+      <p>اضغط على السطر لتُشعله أو تطفئه. وما يخالف ما علّمتَه يجيء مطفأً.</p>
+      <ul class="reads" id="facts">
+        {% for f in facts %}
+          <li class="{{ 'on' if f.accepted else '' }} {{ 'clash' if f.state == 'مخالف' else '' }}"
+              data-index="{{ loop.index0 }}">
+            <button type="button" data-toggle>
+              <b>{{ '✓' if f.accepted else '○' }}</b>
+              <span>{{ f.subject }} ← {{ f.object }} <em>({{ f.relation }})</em></span>
+              {% if f.state == 'مخالف' %}
+                <small class="clashNote">يخالف ما يعرفه: «{{ f.known }}» — من {{ f.known_from }}</small>
+              {% endif %}
+              <small>{{ f.sentence }}</small>
+            </button>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+    <div class="card">
+      <div class="judge">
+        <button type="button" class="btn primary" id="absorb">
+          احفظ <span id="chosen">{{ chosen }}</span> حقيقة
+        </button>
+        <button type="button" class="btn" id="reset">إلغاء</button>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if stage == 'saved' %}
+    <div class="card">
+      {% if note %}<p>{{ note }}</p>{% endif %}
+      <button type="button" class="btn primary" id="reset">اقرأ شيئاً آخر</button>
+    </div>
+  {% endif %}
+
+  {# ————— مكتبته —————
+     ما قرأه يبقى عنده بنصّه. وفائدتُها الأولى أنها تعمل بلا شبكة: جوالٌ في
+     مصعدٍ أو سيارة يفتح ما جُلب مرّةً ولا يجلبه ثانية. #}
+  {% if library %}
+    <div class="card">
+      <h2><span class="ico">📚</span>مكتبته <small class="hint">({{ library | length }})</small></h2>
+      <p class="hint">
+        ما قرأه يبقى عنده بنصّه — يُفتَح <b>بلا شبكة</b>، وتُراجَع حقائقُه ثانيةً.
+      </p>
+      <ul class="reads shelf" id="library">
+        {% for item in library %}
+          <li data-topic="{{ item.topic }}">
+            <button type="button" data-open>
+              <span class="cover">📖<em>{{ item.facts }}</em></span>
+              <b>{{ item.topic }}{% if item.title and item.title != item.topic %}
+                <em>({{ item.title }})</em>{% endif %}</b>
+              <small>
+                {{ item.facts }} حقيقة أجزتَها{% if item.when %} · {{ item.when }}{% endif %}
+              </small>
+            </button>
+            <button type="button" data-forget title="انسَ «{{ item.topic }}» من مكتبته">✕</button>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+</div>

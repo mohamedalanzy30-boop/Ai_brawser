@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    ————— سِمةٌ بلا AppCompat —————
+
+    كانت السِّمة ترث `Theme.AppCompat` و`Theme.SplashScreen`، وكلاهما من
+    تبعيّاتٍ حملها Capacitor. وقد سقطتا بالترحيل: النشاط الآن `ComponentActivity`
+    عارٍ يعرض WebView واحدة، فلا شريطَ فعلٍ ولا سِمةَ توافقٍ يحتاجهما.
+
+    والخلفيةُ هي `theme_color` نفسها في الواجهة (‎#0d1b1e‎)، كي لا يومض الأبيضُ
+    بين إقلاع النشاط وظهور الصفحة.
+-->
+<resources>
+
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/zubairBackground</item>
+        <item name="android:statusBarColor">@color/zubairBackground</item>
+        <item name="android:navigationBarColor">@color/zubairBackground</item>
+    </style>
+
+    <!-- والاسم يبقى كما هو لأن البيان يُشير إليه — وسِمةُ الإقلاع هي هي:
+         لا شاشةَ ترحيبٍ تُعرَض، بل خلفيةٌ بلونها حتى تجيء الصفحة. -->
+    <style name="AppTheme.NoActionBarLaunch" parent="AppTheme" />
+
+</resources>

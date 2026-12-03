@@ -1,0 +1,74 @@
+# ————— الاختبارات وruff على كل دفعٍ وكل طلب دمج (2026-09-30، بطلب الأب) —————
+#
+# قبل هذا الملف كان الحارسُ كلُّه يدوياً: ١٦٥٥ اختباراً و`zubair exam` و`zubair frontier` (وهما داخل
+# `tests/test_exam.py` و`tests/test_frontier.py`، فلا خطوةَ ثانية لهما هنا) لا يشغّلها أحدٌ إن نسيها المطوّر.
+#
+# وقالبُ التشغيل هو **البيئتان المذكورتان في CLAUDE.md** لا بيئةٌ ثالثة:
+#   - «المشحون»: بايثون ٣٫١٢ + numpy ١٫٢٦٫٢ + zstandard ٠٫٢٢٫٠ — بالضبط ما يعمل داخل التطبيق عبر Chaquopy.
+#   - «الأحدث»: بايثون ٣٫١٤ + أحدث numpy — بيئةُ التطوير على الحاسوب.
+# ولا يُثبَّت numpy في pyproject.toml (لا عجلةَ ١٫٢٦ لـ٣٫١٤)، فالتثبيتُ هنا في أمر التنصيب لا في المشروع.
+# وzstandard ٠٫٢٢ لا يوافق `corpus` (يشترط ≥٠٫٢٥) فيُنصَّب وحده لا عبر الإضافة.
+#
+# الاختبارات على لينكس (ubuntu) لا ويندوز: Chaquopy نفسه لينكس/أندرويد، وهذه أولُ مرةٍ تجري فيها المجموعةُ خارج
+# ويندوز — فأوّلُ تشغيلٍ هو أيضاً فحصُ إن كان فيها افتراضٌ ويندوزيّ (مسارات، HOME/USERPROFILE).
+name: CI
+
+on:
+  push:
+    # وفرعُ حياته على الجوال (2026-10-01): يُختبَر وحده مع كلِّ دفعٍ بلا تشغيلٍ يدويّ
+    branches: [python-port, claude/life-service]
+    # توفير دقائق Actions (2026-11-18): لا تشغيل لتعديلٍ في التوثيق وحده
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  ruff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # القواعد مُثبَتة صراحةً في pyproject.toml (`select`)، فترقيةُ ruff لا تُغيّر المجموعة المفحوصة
+      - run: python -m pip install ruff
+      - run: ruff check zubair tests
+
+  tests:
+    name: tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    # قِيست ١٧٫٥ دقيقةً على ويندوز (١٤٦٦ اختباراً، 2026-09-30)؛ الهامشُ لبطء المشغّل لا لتعليقٍ محتمل
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: shipped py3.12 numpy1.26
+            python: "3.12"
+            pins: "numpy==1.26.2 zstandard==0.22.0"
+          - name: latest py3.14
+            python: "3.14"
+            pins: "zstandard>=0.25"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # التثبيتُ القابل للتعديل كما في التطوير: بعض الاختبارات تشغّل `python -m zubair…` في عمليةٍ فرعية
+      - run: python -m pip install -e ".[dev]" ${{ matrix.pins }}
+      - run: python -m pip list
+      - run: python -m pytest tests -q --durations=10

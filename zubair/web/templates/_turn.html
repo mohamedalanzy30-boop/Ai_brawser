@@ -1,0 +1,66 @@
+{# ————— دورٌ واحد من الحوار —————
+   وتحت الفقاعة حكمُك عليها إن حكمتَ: كلمة «خطأ» وحدها تُضعف اختياره، أما
+   التصحيح المكتوب فيصير درساً كاملاً يُفهم ويُحفظ ويُعاد في نومه. #}
+<div class="turn {{ turn.role }}" data-index="{{ index }}">
+  <div class="bubble {{ turn.kind or '' }}">{{ turn.text }}</div>
+
+  {% if turn.kind %}
+    <div class="meta">
+      <span>{{ kind_ar(turn.kind) }}</span>
+      {# ————— الرتبة لا الرقم —————
+         كان هنا «ثقته ٧٩٪». وقِيس الرقم على الامتحان فلم يفصل صوابه عن خطئه
+         (٠٫٦٨ حين أصاب و٠٫٦٩ حين أخطأ)، ثم رُئي على الشاشة معلَّقاً على «ما
+         بعرف وين» — رقمُ ثقةٍ على إقرارٍ بجهل. فالرتبة تُعرَض حيث تعني شيئاً. #}
+      {% if turn.kind == 'answer' %}
+        <span class="rank {{ turn.rank }}">{{ rank_ar(turn.rank) }}</span>
+      {% endif %}
+      {# ————— من صاغه —————
+         قال الأب (2026-10-18): «احسّ نموذج جيميني لا يعمل». وقِيس على جواله أنه صاغ ٣ من ٥ أجوبة — لكن ذلك
+         لا يُرى إلا في الأثر المطويّ، وصياغتُه لا تزيد معلومةً فتشبه كلامَ بروكا. فتُعلَّم الفقاعةُ التي صاغها. #}
+      {% if turn.voiced %}
+        <span class="voiced" title="صاغه نموذجٌ لغويٌّ على جوالك، وفُحص أنه لم يغيّر المعنى">🗣️ صاغه لسانه</span>
+      {% endif %}
+      {% if turn.trace %}
+        <details class="trace">
+          <summary>ما جرى في دماغه</summary>
+          <ul class="steps">
+            {% for step in turn.trace %}
+              <li>
+                <b>{{ step.ar }}</b>
+                <span>{{ step.note }}</span>
+                <em>{{ unit_ar(step.where) }}{% if step.ms > 0 %} · {{ step.ms }}مث{% endif %}</em>
+              </li>
+            {% endfor %}
+          </ul>
+        </details>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  {% if turn.verdict %}
+    <div class="judged {{ 'wrong' if turn.verdict == 'correct' else '' }}">
+      {{ 'صحّحت له' if turn.verdict == 'correct' else 'مدحته' }}{% if turn.learned %} — {{ turn.learned | join('، ') }}{% endif %}
+    </div>
+  {% endif %}
+
+  {# ————— زرّا الحكم عادا (2026-10-16، المرحلة ١، بقرار الأب) —————
+     حُذفا في d44e404 ليُقرأ الحكمُ من الكلام وحده، فقِيس على دماغه: ٢٨٠ حكماً بالزرّ حتى النبضة ٢٩٩ (حكمٌ لكلّ ردٍّ تقريباً)،
+     ثم عشرةٌ فقط حتى ٣٩٢، ثم لا شيء. فعادا تحت الجواب المعلَّق وحده (`judgeable`)، ويستدعيان `/api/judge` الموجود.
+     والقارئُ من الكلام باقٍ كما هو ببوّاباته. #}
+  {% if turn.role == 'child' and judgeable and not turn.verdict %}
+    <div class="judge">
+      <button type="button" class="btn good" data-judge="praise">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>
+        أحسنت
+      </button>
+      <button type="button" class="btn bad" data-judge="open">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        خطأ
+      </button>
+    </div>
+    <div class="fix" hidden>
+      <input type="text" placeholder="اكتب الجواب الصحيح (أو اتركه فارغاً)" data-correction>
+      <button type="button" class="btn primary" data-judge="correct">علّمه</button>
+    </div>
+  {% endif %}
+</div>

@@ -1,0 +1,71 @@
+# ————— يبني تطبيقَ زبير ويضعه للتحميل (2026-09-25، بطلب صاحب المشروع: «سوّي apk للتحميل») —————
+#
+# الـAPK نحو ١١٠ ميغابايت (أكثرُه مكتباتُ المعالج العصبي QNN)، فلا يُرسَل ملفّاً في المحادثة. فيُبنى هنا عند كل
+# دفعٍ يمسّ الشيفرة، ويُنشَر **إصداراً تجريبياً** (prerelease) رابطُه يُفتَح من الجوال مباشرةً. والمستودعُ خاصّ:
+# لا يراه إلا من له وصولٌ إليه.
+#
+# والتوقيع (2026-10-01): بمفتاح المستودع الثابت `android/app/signing/zubair.keystore` — فيُثبَّت كلُّ بناءٍ فوق سابقه
+# بلا إعداد، ويصعد رقمُ النسخة وحده مع رقم التشغيل (`GITHUB_RUN_NUMBER`). وكان قبلُ مفتاحاً جديداً في كلِّ بناء فقِيس
+# «التطبيق ليس مثبّتاً» على apk-9. ومن وضع في الأسرار `ZUBAIR_KEYSTORE_B64` و`ZUBAIR_KEYSTORE_PASSWORD` وقّع بهما بدلَه.
+name: APK
+
+on:
+  workflow_dispatch:
+  push:
+    # وفرعُ لسانه (2026-09-30): يُبنى الـAPK منه ليُجرَّب على الجوال قبل أن يُدمج
+    branches: [claude/zubair-machine-learning-usage-c6010r, claude/zubair-voice, claude/life-service]
+    paths: ["zubair/**", "android/**", ".github/workflows/apk.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      # Chaquopy يُترجم بايثون الحزمة على الحاسوب بالنسخة نفسها التي تعمل على الجوال
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Signing key (from repository secrets, if set)
+        env:
+          KEYSTORE_B64: ${{ secrets.ZUBAIR_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/zubair.keystore"
+            echo "ZUBAIR_KEYSTORE=$RUNNER_TEMP/zubair.keystore" >> "$GITHUB_ENV"
+          fi
+      - name: Build
+        working-directory: android
+        env:
+          ZUBAIR_KEYSTORE_PASSWORD: ${{ secrets.ZUBAIR_KEYSTORE_PASSWORD }}
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Name
+        id: name
+        run: |
+          short=$(git rev-parse --short HEAD)
+          echo "tag=apk-${{ github.run_number }}-${short}" >> "$GITHUB_OUTPUT"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "zubair-${short}.apk"
+          echo "file=zubair-${short}.apk" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.name.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: زبير ${{ steps.name.outputs.tag }}
+          prerelease: true
+          body: |
+            تطبيقُ زبير لأندرويد (arm64) من ${{ github.sha }} — النسخة 2.1.${{ github.run_number }}.
+            نزّل الملف من الجوال وثبّته فوق القديم. كلُّ نسخةٍ من الآن موقَّعةٌ بمفتاح المستودع الثابت فتُثبَّت فوق سابقتها ويبقى دماغُه.
+            ومرّةً واحدةً فقط، إن كانت المثبَّتةُ أقدمَ من هذا المفتاح فرفض أندرويد («التطبيق ليس مثبّتاً»): «نزّل دماغه» من «نموّه»، ثم أزل القديم، ثم ثبّت هذا و«استعِد نسخة».
+          files: ${{ steps.name.outputs.file }}

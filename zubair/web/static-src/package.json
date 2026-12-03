@@ -1,0 +1,12 @@
+{
+  "name": "zubair-app-ts",
+  "private": true,
+  "version": "0.0.0",
+  "description": "مصدر TypeScript الوحيد في المشروع — يترجم إلى ../static/app.js. المشروع نفسه بايثون خالص، انظر CLAUDE.md",
+  "scripts": {
+    "build": "tsc"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

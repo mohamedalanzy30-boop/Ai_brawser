@@ -1,0 +1,30 @@
+# ————— بايثون —————
+.venv/
+# وبيئةُ التحقّق على النسخة المشحونة بعينها: بايثون ٣٫١٢ وnumpy ١٫٢٦٫٢
+.venv312/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# ————— أندرويد —————
+# مجلّدات البناء تحمل مفسّر بايثون وnumpy وonnxruntime — مئات الميغابايتات
+android/build/
+android/app/build/
+android/.gradle/
+android/local.properties
+
+# ————— مصدر app.js الوحيد بـTypeScript: static-src/ —————
+# الأداة لا الكود؛ الناتج static/app.js نفسه مُتتبَّع في git
+zubair/web/static-src/node_modules/
+
+# ————— ما يخصّ الجهاز لا المشروع —————
+shots/
+# نسخُ دماغ زبير: بياناتُ الأب لا شيفرة
+دماغ-زبير-*.json
+
+# ————— نموذج التضمين: أصلٌ مبنيّ لا كود —————
+# ١٢٩ م.ب.، يُولَّد بأمرٍ واحد (`zubair/tools/embed_model.py`) لا يُكتب يدوياً.
+# انظر `android/app/src/main/assets/embed/README.md`.
+android/app/src/main/assets/embed/*.onnx
+android/app/src/main/assets/embed/vocab.txt

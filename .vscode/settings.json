@@ -1,0 +1,21 @@
+{
+  "files.eol": "\n",
+  "editor.tabSize": 2,
+  "editor.rulers": [100],
+  "[python]": {
+    "editor.tabSize": 4,
+    "editor.defaultFormatter": "charliermarsh.ruff"
+  },
+  "python.defaultInterpreterPath": ".venv\\Scripts\\python.exe",
+  "python.testing.pytestEnabled": true,
+  "python.testing.pytestArgs": ["tests"],
+  "search.exclude": {
+    "**/.venv": true,
+    "**/.venv312": true,
+    "**/__pycache__": true,
+    "**/android/build": true,
+    "**/android/app/build": true,
+    "**/shots": true
+  },
+  "files.associations": { "*.webmanifest": "json" }
+}

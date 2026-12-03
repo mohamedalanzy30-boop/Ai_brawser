@@ -1,0 +1,81 @@
+# إعداداتُ عالم المرحلة ١ وجسدِه — مثبَّتةٌ قبل أوّل تشغيل (docs/plans/needs-to-speech-plan-2026-10-25.md §٣).
+# وأيُّ تغييرٍ فيها بعد التشغيل الأوّل نسخةٌ ثانية من العالم (`version`) يُعاد عليها كلُّ اختبار، ويبقى سجلُّ الأولى.
+version = 1
+
+[world]
+size = 20
+food_count = 12
+#: ما أُكل يعود بعد هذا العدد من الدورات في خانةٍ فارغة
+food_regrow = 60
+#: شيءٌ جديد كلَّ هذا العدد من الدورات
+object_every = 150
+#: دورةُ الليل والنهار، ونصفُها الثاني ليل
+day_night_period = 400
+vision_day = 3
+vision_night = 1
+#: مدى السمع لأحداث ما قرب (اتجاهُ الكائن، وظهورُ طعام)
+hearing = 6
+#: مدى الإشارة أبعدُ عمداً: بمدى ٦ يبقى الكائنُ خارج السمع أغلبَ الوقت فلا تُشبَع حاجةُ التواصل
+signal_range = 10
+#: شاشةُ التشويش: موضعُ زاويتها العليا اليسرى (س، ص) وضلعُها
+screen_origin = [15, 15]
+screen_size = 2
+
+[creature]
+#: يمشي خطوةً عشوائية بهذا الاحتمال في الدورة
+wander = 0.25
+#: وإن سمع إشارةً اقترب بهذا الاحتمال في الدورة، هذا العددَ من الدورات
+approach = 0.75
+approach_cycles = 20
+
+# كلُّ حاجة: الاتّزانُ x* والمدى ρ والأرضيةُ والسقف ووزنُها في الدافع D = Σ w((x − x*)/ρ)²
+[needs.energy]
+setpoint = 0.8
+span = 0.8
+low = 0.05
+high = 1.0
+weight = 1.0
+
+[needs.rest]
+setpoint = 0.8
+span = 0.8
+low = 0.05
+high = 1.0
+weight = 0.8
+
+[needs.novelty]
+setpoint = 0.2
+span = 0.8
+low = 0.0
+high = 0.95
+weight = 0.5
+
+[needs.contact]
+setpoint = 0.2
+span = 0.8
+low = 0.0
+high = 0.95
+weight = 0.6
+
+[body]
+#: الطاقة: تنقص كلَّ دورة، وتنقص زيادةً حين يتحرّك، والأكلُ يرفعها
+energy_decay = 0.002
+energy_move = 0.004
+food_value = 0.35
+#: الراحة: الحركةُ تنقصها، وغيرُها من الأفعال أقلّ، و«يرتاح» يرفعها وفي الليل ضعفاه
+rest_move = 0.003
+rest_other = 0.001
+rest_gain_day = 0.012
+rest_gain_night = 0.024
+#: الحاجة للجديد: n += novelty_rise − novelty_relief × e^(−عدّ زيارات الخانة)، والعدُّ يخمد بنصف عمرٍ
+novelty_rise = 0.006
+novelty_relief = 0.05
+visit_half_life = 400
+#: التواصل: يرتفع والكائنُ أبعدُ من contact_far، ويهبط وهو ضمن contact_near
+contact_rise = 0.003
+contact_relief = 0.03
+contact_near = 2
+contact_far = 3
+#: النقصُ الشديد: انحرافٌ مطبَّع في جهة النقص ≥ هذا؛ ونطاقُ الراحة: |انحرافٌ مطبَّع| ≤ ذاك
+severe = 0.75
+comfort = 0.25

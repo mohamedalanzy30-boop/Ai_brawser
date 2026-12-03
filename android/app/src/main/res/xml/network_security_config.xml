@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    ————— لا نصَّ صريحاً بحال —————
+
+    لم يبقَ خادمٌ محلّيٌّ يُستثنى: صفحةُ زبير تُخدَم من داخل العملية عبر
+    `shouldInterceptRequest`، ولا تمرّ بالشبكة أصلاً.
+
+    فما بقي من خروجٍ واحدٌ: ويكيبيديا عبر https. ومنعُ النصّ الصريح هنا يعني
+    أن أيَّ اتّصالٍ يُضاف يوماً لن يمرّ إلا مشفّراً، ولن يمرّ صامتاً.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

@@ -1,0 +1,1723 @@
+/* ————— واجهة زبير: نظامٌ بصريٌّ واحد —————
+ *
+ * الاستعارة التي يقوم عليها كلُّ شيءٍ هنا: **أبٌ يعلّم ابنه ليلاً بضوء مصباح.**
+ * فالليل هو الأرض، والذهبيّ هو الأب — كلامُه، وأزرارُه، وكلُّ فعلٍ من عنده.
+ * والأخضر المِلحيّ هو الابن: ما نبت فيه من معرفة. والأحمر تصحيحٌ لا خطر.
+ *
+ * وهذه نسخةٌ ثانية جذريّة الشكل: بطاقاتٌ زجاجية، أيقوناتٌ ملوّنة، حلقاتُ تقدّمٍ
+ * حقيقية. لكنّ القواعد الثلاث القديمة لم تتغيّر — بل زاد عليها لونان:
+ *
+ *  ١) **اللون يعني شيئاً.** الذهبيّ فعلُ الأب أينما وقع، والأخضر نموّ الابن —
+ *     هذان لا يتغيّران بتغيّر التبويب. وزِيد عليهما لونُ **هوية** لكل تبويب
+ *     (بنفسجيّ لدماغه، أزرق لحواره، كهرمانيّ حارّ لجوعه) يُسمّى `--accent` —
+ *     يُلوّن الأيقونات والحلقات والبطاقة الرئيسية، ولا يمسّ فعل الأب أبداً.
+ *
+ *  ٢) **العمق يُبنى بالضوء لا بالحدود.** بطاقاتٌ متدرّجة اللون فوق أرضٍ داكنة،
+ *     بدل الحدود الحادّة.
+ *
+ *  ٣) **الحركة تخبر عن حال، أو تُحذَف.** و`prefers-reduced-motion` يُطفئ الجميع.
+ *
+ * ————— منصّةٌ واحدة لا عدّة —————
+ * هذا التطبيق يعيش داخل WebView على جوالٍ واحد (S25 Ultra عبر Chaquopy)، لا
+ * على متصفّح حاسوب. فحُذف كل تكيّفٍ كان يخصّ شاشةً أوسع من الجوال — لا عرضٌ
+ * أقصى لـ`.app`، ولا استعلام لعرضٍ متوسط. المعاينة على الحاسوب أثناء التطوير
+ * تُحاكى بمقاس جوالٍ في أداة المعاينة، لا بتصميمٍ مختلفٍ هنا.
+ */
+
+/* ————— الطيف: ليلٌ (الافتراض) —————
+ * والأسماء تبقى كما كانت (`--panel-2` وأخواتها) لأن القوالب تناديها. */
+:root {
+  --bg:        #080b13;
+  --bg-2:      #0d1220;   /* شريطا الرأس والكتابة: أعلى قليلاً من الأرض */
+  --panel:     #131a2b;
+  --panel-2:   #19233a;
+  --panel-3:   #212d47;
+
+  --line:      rgba(255,255,255,0.07);
+  --line-2:    rgba(255,255,255,0.12);
+  --line-3:    rgba(255,255,255,0.20);
+
+  --shadow-sm: 0 2px 8px rgba(0,0,0,0.34);
+  --shadow:    0 10px 26px rgba(0,0,0,0.42);
+  --shadow-lg: 0 16px 40px rgba(0,0,0,0.52);
+
+  --text:    #f1ede0;
+  --text-2:  #c2cadb;
+  --muted:   #8b96b0;
+  --subtle:  #545f7a;
+
+  /* ذهبٌ أمبريّ: ضوء الأب وتعليمه — أينما وقع فعلٌ منه فهذا لونه */
+  --seed:      #f3b25c;
+  --seed-2:    #dd8f2e;
+  --seed-ink:  #221604;          /* نصٌّ فوق الأمبريّ المُصمَت */
+  --seed-dim:  rgba(243,176,92,0.14);
+  --seed-ring: rgba(243,176,92,0.32);
+  --seed-glow: rgba(243,176,92,0.24);
+
+  /* أخضر مِلحي: نمو المعرفة عند الابن */
+  --leaf:      #4ecb95;
+  --leaf-2:    #34a877;
+  --leaf-ink:  #06160f;
+  --leaf-dim:  rgba(78,203,149,0.14);
+  --leaf-ring: rgba(78,203,149,0.32);
+  --leaf-glow: rgba(78,203,149,0.24);
+
+  /* بنفسجيّ: هوية تبويب «دماغه» — كهرباء الفصوص وتشابكها */
+  --violet:      #8c7bf2;
+  --violet-2:    #6c58dd;
+  --violet-dim:  rgba(140,123,242,0.16);
+  --violet-ring: rgba(140,123,242,0.36);
+  --violet-glow: rgba(140,123,242,0.26);
+
+  /* أزرق: هوية تبويب «الحوار» */
+  --blue:      #4fa3f7;
+  --blue-2:    #2f7fdb;
+  --blue-dim:  rgba(79,163,247,0.15);
+  --blue-ring: rgba(79,163,247,0.34);
+  --blue-glow: rgba(79,163,247,0.24);
+
+  /* كهرمانيّ حارّ: هوية تبويب «جوعه» — شعلةٌ لا ضوء تعليم */
+  --ember:      #f0895a;
+  --ember-2:    #d5652f;
+  --ember-dim:  rgba(240,137,90,0.15);
+  --ember-ring: rgba(240,137,90,0.34);
+  --ember-glow: rgba(240,137,90,0.24);
+
+  /* تصحيحٌ لا خطر */
+  --danger:     #ef7a63;
+  --danger-2:   #d1573d;
+  --danger-ink: #260a05;
+  --danger-dim: rgba(239,122,99,0.13);
+
+  /* الهوية الافتراضية خارج تبويبٍ مُحدَّد (الترويسة والتبويبات نفسها) */
+  --accent:      var(--violet);
+  --accent-2:    var(--violet-2);
+  --accent-dim:  var(--violet-dim);
+  --accent-ring: var(--violet-ring);
+  --accent-glow: var(--violet-glow);
+
+  --radius:    22px;
+  --radius-sm: 14px;
+  --radius-xs: 9px;
+  --pill:      999px;
+  --touch:     44px;
+
+  /* «Noto Sans Arabic» قبل «Naskh»: خطٌّ هندسيٌّ حديث يشبه لوحة القيادة لا
+     الصفحة المخطوطة — وكلاهما مثبَّتٌ على أندرويد أصلاً، فلا خطّ يُجلب من
+     شبكة ولا ملفّ يُضاف إلى حزمة التطبيق. */
+  --font: 'Noto Sans Arabic','Noto Naskh Arabic','Geeza Pro','Arabic Typesetting',
+          'Segoe UI',Tahoma,system-ui,sans-serif;
+  --emoji: 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  color-scheme: dark;
+}
+
+/* ————— الطيف: نهارٌ من ورقٍ دافئ لا من أبيضَ بارد —————
+ * ويُكتب مرّتين عمداً: مرّةً لتفضيل النظام، ومرّةً للاختيار الصريح. فلا سبيل
+ * في CSS إلى كتلةٍ واحدة تخدم الحالين، والتكرار هنا أوضح من حيلةٍ تخفيه. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    --bg:        #f3eee1;
+    --bg-2:      #fffdf6;
+    --panel:     #ffffff;
+    --panel-2:   #f6f1e4;
+    --panel-3:   #eae2d0;
+    --line:      rgba(58,44,20,0.09);
+    --line-2:    rgba(58,44,20,0.15);
+    --line-3:    rgba(58,44,20,0.24);
+    --shadow-sm: 0 1px 2px rgba(74,58,28,0.07);
+    --shadow:    0 4px 14px rgba(74,58,28,0.10);
+    --shadow-lg: 0 12px 34px rgba(74,58,28,0.14);
+    --text:    #1d1a16;
+    --text-2:  #4a4740;
+    --muted:   #6d6a62;
+    --subtle:  #b3ad9e;
+    --seed:      #9a6408;
+    --seed-2:    #7d5006;
+    --seed-ink:  #fffaf0;
+    --seed-dim:  rgba(154,100,8,0.10);
+    --seed-ring: rgba(154,100,8,0.26);
+    --seed-glow: rgba(154,100,8,0.14);
+    --leaf:      #1c6f4a;
+    --leaf-2:    #145639;
+    --leaf-ink:  #f2fbf6;
+    --leaf-dim:  rgba(28,111,74,0.10);
+    --leaf-ring: rgba(28,111,74,0.26);
+    --leaf-glow: rgba(28,111,74,0.14);
+    --violet:      #6c4fd8;
+    --violet-2:    #5539b8;
+    --violet-dim:  rgba(108,79,216,0.10);
+    --violet-ring: rgba(108,79,216,0.28);
+    --violet-glow: rgba(108,79,216,0.16);
+    --blue:      #1f6fc2;
+    --blue-2:    #15568f;
+    --blue-dim:  rgba(31,111,194,0.10);
+    --blue-ring: rgba(31,111,194,0.26);
+    --blue-glow: rgba(31,111,194,0.14);
+    --ember:      #b5551f;
+    --ember-2:    #8f4013;
+    --ember-dim:  rgba(181,85,31,0.10);
+    --ember-ring: rgba(181,85,31,0.26);
+    --ember-glow: rgba(181,85,31,0.14);
+    --danger:     #ad3a22;
+    --danger-2:   #8a2c19;
+    --danger-ink: #fff3ef;
+    --danger-dim: rgba(173,58,34,0.09);
+    --accent:      var(--violet);
+    --accent-2:    var(--violet-2);
+    --accent-dim:  var(--violet-dim);
+    --accent-ring: var(--violet-ring);
+    --accent-glow: var(--violet-glow);
+    color-scheme: light;
+  }
+}
+
+:root[data-theme='light'] {
+  --bg:        #f3eee1;
+  --bg-2:      #fffdf6;
+  --panel:     #ffffff;
+  --panel-2:   #f6f1e4;
+  --panel-3:   #eae2d0;
+  --line:      rgba(58,44,20,0.09);
+  --line-2:    rgba(58,44,20,0.15);
+  --line-3:    rgba(58,44,20,0.24);
+  --shadow-sm: 0 1px 2px rgba(74,58,28,0.07);
+  --shadow:    0 4px 14px rgba(74,58,28,0.10);
+  --shadow-lg: 0 12px 34px rgba(74,58,28,0.14);
+  --text:    #1d1a16;
+  --text-2:  #4a4740;
+  --muted:   #6d6a62;
+  --subtle:  #b3ad9e;
+  --seed:      #9a6408;
+  --seed-2:    #7d5006;
+  --seed-ink:  #fffaf0;
+  --seed-dim:  rgba(154,100,8,0.10);
+  --seed-ring: rgba(154,100,8,0.26);
+  --seed-glow: rgba(154,100,8,0.14);
+  --leaf:      #1c6f4a;
+  --leaf-2:    #145639;
+  --leaf-ink:  #f2fbf6;
+  --leaf-dim:  rgba(28,111,74,0.10);
+  --leaf-ring: rgba(28,111,74,0.26);
+  --leaf-glow: rgba(28,111,74,0.14);
+  --violet:      #6c4fd8;
+  --violet-2:    #5539b8;
+  --violet-dim:  rgba(108,79,216,0.10);
+  --violet-ring: rgba(108,79,216,0.28);
+  --violet-glow: rgba(108,79,216,0.16);
+  --blue:      #1f6fc2;
+  --blue-2:    #15568f;
+  --blue-dim:  rgba(31,111,194,0.10);
+  --blue-ring: rgba(31,111,194,0.26);
+  --blue-glow: rgba(31,111,194,0.14);
+  --ember:      #b5551f;
+  --ember-2:    #8f4013;
+  --ember-dim:  rgba(181,85,31,0.10);
+  --ember-ring: rgba(181,85,31,0.26);
+  --ember-glow: rgba(181,85,31,0.14);
+  --danger:     #ad3a22;
+  --danger-2:   #8a2c19;
+  --danger-ink: #fff3ef;
+  --danger-dim: rgba(173,58,34,0.09);
+  --accent:      var(--violet);
+  --accent-2:    var(--violet-2);
+  --accent-dim:  var(--violet-dim);
+  --accent-ring: var(--violet-ring);
+  --accent-glow: var(--violet-glow);
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] { color-scheme: dark; }
+
+/* ——— أساسيات ——— */
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 17px;
+  line-height: 1.7;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ————— الصفحة نفسها لا تُمرَّر —————
+ *
+ * يُمرَّر ما بين الترويسة وشريط الكتابة وحده. ولولا هذا لدُفع الشريط خارج
+ * الشاشة كلّما طال الحوار — وهو ما كان يقع فعلاً على الجوال. */
+body { overflow: hidden; overscroll-behavior: none; }
+
+/* ————— والجذرُ يُثبَّت تثبيتاً، لا يُخفى فيضُه وحسب —————
+ *
+ * `overflow: hidden` يمنع الأبَ أن يُمرّر بإصبعه ولا يمنع **المتصفّح** أن
+ * يُمرّر: حين يُركَّز حقلُ الكتابة يُمرّر المتصفّحُ الجذرَ ليُظهره، فتصعد
+ * الصفحةُ كلُّها وتخرج الترويسةُ من أعلى الشاشة. قِيس على SM-S938B: النافذة
+ * باقيةٌ بكامل ارتفاعها (`frame=[0,0][1440,3120]`) — فالإزاحة داخل الصفحة لا
+ * في النافذة.
+ *
+ * و`position: fixed; inset: 0` يجعل الجسدَ منفذَ العرض بعينه، فلا فيضَ يُمرَّر
+ * أصلاً ولا شيء يُظهره المتصفّح بالتمرير. */
+html { overflow: hidden; }
+body { position: fixed; inset: 0; }
+
+/* ————— ضوء المصباح —————
+ * هالةٌ واحدة ثابتة خلف كلّ شيء، تنزل من أعلى الشاشة حيث الترويسة. وهي طبقةٌ
+ * واحدة لا تتحرّك ولا تُعاد رسمُها مع التمرير — أرخص ما يُشترى به عمق. زِيد
+ * عليها بريقٌ بنفسجيٌّ خافتٌ من الأسفل، فلا تبقى الشاشة كلُّها بلونين وحدهما. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(120% 62% at 50% -14%, var(--seed-glow), transparent 62%),
+    radial-gradient(100% 55% at 84% 108%, var(--violet-glow), transparent 68%),
+    radial-gradient(90% 50% at 16% 118%, var(--leaf-dim), transparent 70%);
+}
+
+#root { height: 100%; }
+
+/* ——— هيكل التطبيق ——— */
+
+.app {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  /* ————— `100%` لا `100dvh` —————
+   *
+   * `dvh` يتتبّع اختفاء شريط المتصفّح ولا يتتبّع **الكيبورد**. وعلى الجوال
+   * تتقلّص WebView حين يُفتح الكيبورد بينما يبقى `100dvh` على ارتفاع الشاشة
+   * كلِّها — فيصير `.app` أطولَ من منفذ العرض، فتُمرِّره WebView لتُظهر حقل
+   * الكتابة، فتخرج الترويسةُ والحوارُ من أعلى الشاشة. قِيس على SM-S938B.
+   *
+   * و`.app` ابنٌ مباشر لـ`<body>`، و`html, body` كلاهما `height: 100%` —
+   * فـ`100%` هنا هو ارتفاع WebView بعينه مهما تقلّص. */
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  /* لا `max-width` هنا: جوالٌ واحدٌ هو المنصّة كلُّها، فالتطبيق يملأ عرض
+     WebView دائماً — لا عرضاً أقصى يُحاكي شاشةً أوسع لن تقع. */
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+
+/* ————— اللوحة الحاضرة تملأ ما بين الترويسة وأسفل الشاشة —————
+ *
+ * والقاعدة على المعرّف لا الصنف بقصد: القالب يكتب `<main id="panel">`، وكان
+ * التنسيق يخاطب `.panel` وحده — فلم تنطبق قاعدةٌ واحدة، فنمت اللوحة بمقدار
+ * محتواها وفاضت، فمُرِّرت الصفحةُ كلُّها ونزل شريطُ الكتابة تحت الحافّة.
+ *
+ * و`min-height: 0` ليست زينة: ابنُ flex لا يصغر دون محتواه بغيرها، فيفيض
+ * مهما بلغ `overflow`. وهوية «الحوار» الافتراضية (أزرق) مُعرَّفة هنا: فروع
+ * اللوحة الأخرى (`#brain-panel` وأخواتها) تكتب هويّتها فوق هذه حين تُحمَّل. */
+#panel {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  --accent:      var(--blue);
+  --accent-2:    var(--blue-2);
+  --accent-dim:  var(--blue-dim);
+  --accent-ring: var(--blue-ring);
+  --accent-glow: var(--blue-glow);
+}
+
+/* ————— هوية كل تبويب —————
+ * أربعةُ فروعٍ تستبدل الأزرق الافتراضي أعلاه بلون تبويبها. وكل ما تحتها من
+ * `.ico` و`.ring` و`.banner` و`p.quote` يقرأ `--accent` فيلبس لونها تلقائياً
+ * — لا تلوينٌ يدويٌّ في كل قالب. */
+#brain-panel {
+  --accent:      var(--violet);
+  --accent-2:    var(--violet-2);
+  --accent-dim:  var(--violet-dim);
+  --accent-ring: var(--violet-ring);
+  --accent-glow: var(--violet-glow);
+}
+#growth-panel {
+  --accent:      var(--leaf);
+  --accent-2:    var(--leaf-2);
+  --accent-dim:  var(--leaf-dim);
+  --accent-ring: var(--leaf-ring);
+  --accent-glow: var(--leaf-glow);
+}
+#hunger-panel {
+  --accent:      var(--ember);
+  --accent-2:    var(--ember-2);
+  --accent-dim:  var(--ember-dim);
+  --accent-ring: var(--ember-ring);
+  --accent-glow: var(--ember-glow);
+}
+#read-panel {
+  --accent:      var(--seed);
+  --accent-2:    var(--seed-2);
+  --accent-dim:  var(--seed-dim);
+  --accent-ring: var(--seed-ring);
+  --accent-glow: var(--seed-glow);
+}
+
+/* ——— الرأس ——— */
+
+/* الترويسة والتبويبات خارج ما يُمرَّر أصلاً، فلا حاجة إلى `sticky` — وهي كانت
+   تتعلّق بـ`top: 66px` وهو رقمٌ يكذب متى تغيّر ارتفاع الترويسة أو حافّة الجهاز. */
+.top {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  padding: 5px 12px 6px;
+  padding-top: calc(5px + env(safe-area-inset-top));
+  /* ————— تصريحان لا واحد —————
+   * `color-mix` حديثة، وWebView قديمةٌ تُسقط التصريح كلَّه إن لم تفهمها — فلا
+   * يبقى للشريط لونٌ أصلاً. فالأوّل قاعٌ صلب، والثاني يعلوه حيث يُفهَم. */
+  background: var(--bg-2);
+  background: linear-gradient(180deg, var(--bg-2), color-mix(in srgb, var(--bg-2) 88%, var(--bg)));
+  border-bottom: 1px solid var(--line);
+}
+
+/* صفُّ الترويسة الأعلى: زرُّ الليل، واسمُه في الوسط، ومصباحُه */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* ————— اسمُه في الوسط ذهبيّاً، وتحته سطرُ التبويب —————
+ * الاسمُ ثابتٌ والسطرُ يتبدّل، فيُعرَف التبويبُ من أعلى الشاشة لا من شريطها
+ * الأسفل وحده. والذهبيّ هنا ليس زينة: هو لونُ الأب في كل هذه الواجهة. */
+.brand {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.brand b {
+  display: block;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  background: linear-gradient(180deg, var(--seed), var(--seed-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  /* متصفّحٌ لا يفهم قصَّ الخلفية يُبقي اللون الذهبيّ الصلب بدل نصٍّ شفّاف */
+  -webkit-text-fill-color: transparent;
+}
+
+/* ————— المصباح: صورتُه وحالُه في آنٍ —————
+ *
+ * ليست أيقونة. الهالةُ حولها تتنفّس بمقدار `--heat` — وهي شدّةُ أقوى شعورٍ
+ * فيه الآن، تجيء من بايثون مع كلّ جواب. فالأب يلمح من طرف عينه أن ابنه
+ * انفعل، قبل أن يفتح تبويب «نموّه» ليقرأ بأيّ شعور. */
+.avatar {
+  --heat: 0;
+  position: relative;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(circle at 50% 34%, var(--seed-dim), transparent 68%),
+    var(--panel);
+  border: 1px solid var(--seed-ring);
+  box-shadow:
+    0 0 0 calc(3px + var(--heat) * 4px) var(--seed-glow),
+    var(--shadow-sm);
+  transition: box-shadow 0.6s ease;
+}
+
+/* الهالة تتنفّس: بطيئةٌ حين يهدأ، أسرعُ وأوسعُ حين يشتدّ شعوره */
+.avatar::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 1px solid var(--seed-ring);
+  opacity: calc(0.16 + var(--heat) * 0.5);
+  animation: breathe calc(5.2s - var(--heat) * 2.4s) ease-in-out infinite;
+}
+
+@keyframes breathe {
+  0%, 100% { transform: scale(1);    opacity: 0.16; }
+  50%      { transform: scale(1.12); opacity: 0.55; }
+}
+
+.avatar .seed { width: 22px; height: 22px; display: block; }
+.avatar .seed .stem,
+.avatar .seed .leaf { fill: none; stroke: var(--leaf); stroke-width: 1.9;
+                      stroke-linecap: round; stroke-linejoin: round; }
+.avatar .seed .leaf { fill: var(--leaf-dim); }
+/* الشرارة أعلى النبتة: ضوء الأب الذي بلا نموّ */
+.avatar .seed .spark { fill: var(--seed); }
+
+/* ————— وجهُ شعوره الغالب، شارةً على حافّة المصباح —————
+ * وحين يهدأ فلا شارة: `:empty` تُخفيها كلَّها — دائرةٌ فارغةٌ تُقرأ عطلاً. */
+.avatar .mood {
+  position: absolute;
+  inset-block-end: -4px;
+  inset-inline-start: -5px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  font-size: calc(10px + var(--heat) * 3px);
+  line-height: 1;
+  opacity: 1;
+  filter: none;
+  box-shadow: var(--shadow-sm);
+}
+
+.avatar .mood:empty { display: none; }
+
+/* ————— أرقامٌ في شارات لا سطرٌ يُقَصّ —————
+ *
+ * كان السطر «٧٣١ كلمة · ٤٩٤ حقيقة · يفكّر على معالج جهازك العادي» يُقصّ في
+ * منتصف كلمة. والشارات لا تُقَصّ، والوصف الطويل للعتاد بقي حيث يُقرأ فعلاً:
+ * تبويبا «نموّه» و«دماغه». */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: var(--pill);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.chip b {
+  color: var(--text-2);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chip.lit { border-color: var(--seed-ring); background: var(--seed-dim); }
+.chip.lit b { color: var(--seed); }
+
+/* ——— زرٌّ دائريٌّ بأيقونة ——— */
+
+.iconbtn {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, transform 0.12s var(--ease);
+}
+
+.iconbtn:hover  { color: var(--text); background: var(--panel-3); }
+.iconbtn:active { transform: scale(0.92); }
+.iconbtn svg    { width: 18px; height: 18px; }
+
+/* أيقونتا الليل والنهار: تُعرَض أيقونةُ الحال القائمة، ويُقال في `title` ما
+   سيصير إليه الضغط. */
+.ico-sun  { display: none; }
+.ico-moon { display: block; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .ico-sun  { display: block; }
+  :root:not([data-theme='dark']) .ico-moon { display: none; }
+}
+:root[data-theme='light'] .ico-sun  { display: block; }
+:root[data-theme='light'] .ico-moon { display: none; }
+:root[data-theme='dark']  .ico-sun  { display: none; }
+:root[data-theme='dark']  .ico-moon { display: block; }
+
+/* ——— التبويبات ——— */
+
+/* ————— شريطٌ أسفل الشاشة —————
+ * وحشوتُه السفلى تبتلع حافّة الإيماءات، فيمتدّ لونُه تحتها ولا يقطع الشاشةَ
+ * شريطٌ من لونٍ آخر. */
+.tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  background: var(--bg-2);
+  background: linear-gradient(0deg, var(--bg-2), color-mix(in srgb, var(--bg-2) 90%, var(--bg)));
+  border-top: 1px solid var(--line);
+  padding: 7px 8px;
+  padding-bottom: calc(7px + env(safe-area-inset-bottom));
+}
+
+.tab {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--touch);
+  padding: 6px 2px 5px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  white-space: nowrap;
+  transition: color 0.15s, background 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+/* ————— نقطة «جوعه» النابضة —————
+ * يُرى من أيّ تبويب أنه يذهب بعيداً في الخلفية، بلا حاجة إلى العودة إلى
+ * «جوعه» والتمرير إلى بطاقته ليعرف الأب أن ضغطته لم تذهب هباءً. لونُها
+ * كهرمانيّ الجوع نفسُه (--ember) لا لون التبويب المختار، فتُقرأ حالاً لا
+ * تزييناً — وتُخفى بـ[hidden] حين لا رعيَ جارياً، تحديثاً من app.js. */
+.live-dot {
+  position: absolute;
+  top: 4px;
+  inset-inline-end: calc(50% - 15px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ember);
+  box-shadow: 0 0 0 2px var(--bg-2);
+  animation: live-pulse 1.4s ease-in-out infinite;
+}
+.live-dot[hidden] { display: none; }
+
+@keyframes live-pulse {
+  0%, 100% { opacity: 1;   transform: scale(1); }
+  50%      { opacity: 0.5; transform: scale(0.72); }
+}
+
+.tab svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.25s var(--ease), filter 0.25s var(--ease);
+}
+
+.tab:hover:not([aria-selected='true']) { color: var(--text-2); background: var(--panel-2); }
+
+/* ————— لكلّ تبويبٍ هويّتُه، لا لونٌ واحد للكل —————
+ * كانت الشاشة كلُّها كهرمانيةً حين يُختار أيّ تبويب. وصار لكلٍّ لونُه: بنفسجيّ
+ * لدماغه، أخضر لنموّه، كهرمانيّ حارّ لجوعه، ذهبيّ ليقرأ، أزرق لحواره — نفسُ
+ * الألوان التي تصبغ بطاقاته وحلقاته حين يُفتح. */
+.tab-brain  { --tab-c: var(--violet); --tab-c-dim: var(--violet-dim); --tab-c-ring: var(--violet-ring); }
+.tab-growth { --tab-c: var(--leaf);   --tab-c-dim: var(--leaf-dim);   --tab-c-ring: var(--leaf-ring); }
+.tab-hunger { --tab-c: var(--ember);  --tab-c-dim: var(--ember-dim);  --tab-c-ring: var(--ember-ring); }
+.tab-read   { --tab-c: var(--seed);   --tab-c-dim: var(--seed-dim);   --tab-c-ring: var(--seed-ring); }
+.tab-chat   { --tab-c: var(--blue);   --tab-c-dim: var(--blue-dim);   --tab-c-ring: var(--blue-ring); }
+
+/* المختار حبّةٌ ممتلئةٌ بهويّته، لا خطٌّ تحت كلمة — تُرى من طرف العين */
+.tab[aria-selected='true'] {
+  color: var(--tab-c, var(--seed));
+  background: color-mix(in srgb, var(--tab-c, var(--seed)) 17%, transparent);
+  border-color: var(--tab-c-ring, var(--seed-ring));
+  font-weight: 700;
+  box-shadow: 0 4px 16px -8px var(--tab-c, var(--seed));
+}
+
+.tab[aria-selected='true'] svg {
+  transform: translateY(-1px) scale(1.08);
+  filter: drop-shadow(0 2px 5px var(--tab-c-dim, var(--seed-dim)));
+}
+
+/* ——— الحوار ——— */
+
+/* والقناعُ في أعلاه يُذيب الفقاعةَ تحت التبويبات بدل أن تُقَصّ بخطٍّ حادّ */
+.stream {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 16px);
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 88%;
+  animation: bubble-in 0.26s var(--ease) both;
+}
+
+@keyframes bubble-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* في RTL: flex-start = اليمين، وهذا الموقع الصحيح للأب */
+.turn.father { align-self: flex-start; align-items: flex-start; }
+.turn.child  { align-self: flex-end;   align-items: flex-end; }
+
+.bubble {
+  position: relative;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.68;
+}
+
+/* فقاعة الأب: دفءٌ ذهبي — كضوء المصباح على الورق */
+.turn.father .bubble {
+  background: var(--seed-dim);
+  background: linear-gradient(155deg, var(--seed-dim), color-mix(in srgb, var(--seed-dim) 40%, transparent));
+  border: 1px solid var(--seed-ring);
+  border-end-start-radius: 6px;
+  color: var(--text);
+}
+
+/* فقاعة زبير: لوحٌ مرتفع، بلمسة أزرق الحوار الخفيفة لا لونٍ صريح — فليست كل
+   إجاباته «نموّاً» يستحقّ أخضر الابن. */
+.turn.child .bubble {
+  background: linear-gradient(155deg, var(--panel), color-mix(in srgb, var(--accent-dim) 32%, var(--panel)));
+  border: 1px solid var(--line-2);
+  border-end-end-radius: 6px;
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+}
+
+.turn.child .bubble.question { border-color: var(--seed-ring); }
+/* ما قاله بمبادرته لا جواباً: حدٌّ متقطّع يفرّقه عن الجواب بلا لونٍ جديد */
+.turn.child .bubble.initiative { border-style: dashed; border-color: var(--accent); }
+
+/* سطر البيانات تحت الفقاعة */
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 0 3px;
+}
+
+.meta > span:first-child {
+  padding: 0 7px;
+  border-radius: var(--pill);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.rank { font-weight: 700; padding: 0 7px; border-radius: var(--pill);
+        border: 1px solid currentColor; opacity: 0.9; }
+.rank.يقين  { color: var(--leaf); }
+.rank.راجح  { color: var(--seed); }
+/* جوابٌ صاغه لسانُه (Gemma) لا بروكا وحده */
+.voiced { color: var(--accent); }
+
+.judged {
+  font-size: 12px;
+  color: var(--leaf);
+  padding-inline-start: 3px;
+}
+.judged::before { content: '✓ '; }
+.judged.wrong { color: var(--danger); }
+.judged.wrong::before { content: '✎ '; }
+
+/* ————— «يفكّر…»: ثلاثُ نقطٍ تتعاقب —————
+ * صمتُ الانتظار كان نقاطاً ساكنة تخفت وتظهر. والتعاقب يقول «يجري شيءٌ الآن»
+ * بلا دوّارةٍ تدور بلا معنى. */
+.bubble.thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 11px 17px;
+  font-size: 0;
+}
+
+.bubble.thinking i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  animation: think 1.25s ease-in-out infinite;
+}
+.bubble.thinking i:nth-child(2) { animation-delay: 0.16s; }
+.bubble.thinking i:nth-child(3) { animation-delay: 0.32s; }
+
+@keyframes think {
+  0%, 70%, 100% { opacity: 0.28; transform: translateY(0); }
+  35%           { opacity: 1;    transform: translateY(-3px); }
+}
+
+/* وحين يذهب يسأل الشبكة عن كلمةٍ وقف عندها يُقال ماذا يفعل بالحرف لا بالنقط:
+   انتظارُ شبكةٍ أطول من انتظار فكرة، والأب يستحقّ أن يعرف أن الجاري طلبٌ
+   خارج الجهاز. والنقطُ فوقها `font-size: 0` فلا تُرى بها كلمة. */
+.bubble.thinking.wide {
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+/* الصفحةُ التي ينظر إليها الآن — يراها الأبُ معه وهو يقرأ */
+.bubble.thinking .glance {
+  height: 56px;
+  width: auto;
+  margin-inline-start: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: #fff;
+  opacity: 0.9;
+}
+
+/* ——— ما وجده بنفسه: بطاقةٌ تنتظر إذنك، فوق شريط الكتابة ——— */
+
+.card.offer {
+  flex: none;
+  margin: 0 14px 10px;
+  border-color: var(--seed-ring);
+  box-shadow: var(--shadow), 0 0 0 1px var(--seed-ring) inset;
+}
+
+.card.offer .found { font-size: 15px; margin-bottom: 6px; }
+.card.offer .found em { color: var(--muted); font-style: normal; font-size: 13px; }
+.card.offer .judge { margin-top: 10px; }
+
+/* ——— أزرار الحكم ——— */
+
+.judge { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 3px; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--touch);
+  padding: 0 17px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, transform 0.1s var(--ease),
+              box-shadow 0.14s, opacity 0.12s, filter 0.14s;
+}
+
+.btn:hover:not(:disabled)  { background: var(--panel-3); border-color: var(--line-3); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled              { opacity: 0.45; cursor: default; }
+
+/* ————— أحسنت / خطأ: أهمّ زرّين في التطبيق كلِّه —————
+ * فعل الحكم هو المعلّم الحقيقي، فاستحقّ امتلاءً لا خطّاً فارغاً: تعبئةٌ متدرّجة
+ * لا حدٌّ ملوّن وحسب — ليُرى الفرق بينهما وبين بقية الأزرار من طرف العين. */
+.btn.good {
+  background: linear-gradient(160deg, var(--leaf), var(--leaf-2));
+  border-color: transparent;
+  color: var(--leaf-ink);
+  font-weight: 700;
+  box-shadow: 0 2px 10px var(--leaf-glow);
+}
+.btn.good:hover:not(:disabled) { filter: brightness(1.07); box-shadow: 0 4px 16px var(--leaf-glow); }
+
+.btn.bad {
+  background: linear-gradient(160deg, var(--danger), var(--danger-2));
+  border-color: transparent;
+  color: var(--danger-ink);
+  font-weight: 700;
+  box-shadow: 0 2px 10px var(--danger-dim);
+}
+.btn.bad:hover:not(:disabled) { filter: brightness(1.07); box-shadow: 0 4px 16px var(--danger-dim); }
+
+/* ————— لونٌ واحد لفعل الأب —————
+ *
+ * كان الزرّ أخضرَ والتبويبُ المختار كهرمانياً، فبدت الشاشة مصنوعةً من قطعتين.
+ * والذهبيّ هو لون الأب في هذه اللوحة — وضغطُ «قل» فعلُ الأب. والنصُّ داكن
+ * لا أبيض: أبيضُ على ذهبيٍّ فاتح لا يُقرأ. وهذا لا يتبدّل بتبدّل هوية التبويب:
+ * فعل الأب ذهبيٌّ في كل تبويب، لا في تبويب «يقرأ» وحده. */
+.btn.primary {
+  background: linear-gradient(160deg, var(--seed), var(--seed-2));
+  border-color: transparent;
+  color: var(--seed-ink);
+  font-weight: 700;
+  box-shadow: 0 2px 10px var(--seed-glow);
+}
+.btn.primary:hover:not(:disabled) { filter: brightness(1.06); box-shadow: 0 4px 16px var(--seed-glow); }
+.btn.primary:disabled { opacity: 0.5; box-shadow: none; }
+
+.btn.small { min-height: 36px; font-size: 13.5px; padding: 0 12px; }
+
+/* زرٌّ يقول إن حالاً مرفوعةٌ الآن — إذنُ الرعي وحدَه اليوم. وهو كـ`.chip.lit`
+   نفسِه: الحالُ القائمة تُلبَس لونَ الأب، والفعلُ يبقى للزرّ الأساسي. */
+.btn.lit {
+  color: var(--seed);
+  border-color: var(--seed-ring);
+  background: var(--seed-dim);
+}
+.btn.lit:hover:not(:disabled) { background: var(--seed-dim); border-color: var(--seed); }
+
+.btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor;
+           stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ————— أثناء الكتابة: لا تبويبات —————
+ * الكيبورد مفتوحٌ فحقلُ «كلّم زبير» يلي الكيبورد مباشرةً بدل أن يقع شريطُ التبويبات بينهما.
+ * الصنفُ يضعه app.ts من تركيز الحقل (`syncTyping`). */
+html.typing .tabs { display: none; }
+
+/* ——— حقل الإدخال والملحق ——— */
+
+/* شريطُ الكتابة أسفل لوحة الحوار وفوق التبويبات — وحافّةُ الإيماءات صارت من
+   شأن التبويبات وحدها بعد نزولها، فلا حشوةَ أمانٍ هنا. */
+.composer {
+  display: flex;
+  align-items: flex-end;
+  flex: none;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.composer input,
+.fix input,
+.paste {
+  font: inherit;
+  font-size: 16px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.composer input,
+.fix input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--touch);
+  padding: 0 16px;
+}
+
+.composer input { border-radius: var(--pill); }
+
+/* حقل الكتابة فعل الأب دائماً، فبؤرتُه ذهبيةٌ في كل تبويب — لا تتبع `--accent` */
+.composer input:focus,
+.fix input:focus,
+.paste:focus {
+  outline: none;
+  border-color: var(--seed);
+  box-shadow: 0 0 0 3px var(--seed-glow);
+}
+
+/* زرّ الإرسال: دائرةٌ بسهمٍ يشير إلى حيث يمضي الكلام في العربية — يساراً */
+.send {
+  flex: none;
+  width: var(--touch);
+  height: var(--touch);
+  padding: 0;
+  border-radius: 50%;
+}
+.send svg { width: 20px; height: 20px; }
+
+.fix { display: flex; gap: 8px; margin-top: 6px; width: 100%; }
+
+/* ————— حقل التصحيح يبقى مخفيّاً حتى يُقال «خطأ» —————
+ *
+ * وكان ظاهراً دائماً: `.fix { display: flex }` من ورقتنا تغلب `[hidden]` من
+ * ورقة المتصفّح مهما تساوت النوعية — فتُقدَّم ورقة المؤلّف. فكان الأب يرى
+ * حقلاً للجواب الصحيح تحت كل جوابٍ قبل أن يحكم عليه بشيء. */
+.fix[hidden] { display: none; }
+
+/* ————— اقتراحاتٌ تُضغَط فتُكتَب —————
+ * أوّلُ ما يواجه أباً لم يعلّم بعد سطرٌ يقول «جرّب». والجملةُ إن كانت قابلةً
+ * للضغط سقط عنه أن يكتبها. */
+.suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.seedling {
+  padding: 7px 13px;
+  border-radius: var(--pill);
+  border: 1px dashed var(--seed-ring);
+  background: var(--seed-dim);
+  color: var(--seed);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: background 0.14s, transform 0.1s var(--ease);
+}
+.seedling:hover  { background: var(--panel-2); background: color-mix(in srgb, var(--seed-dim) 60%, var(--panel-2)); }
+.seedling:active { transform: scale(0.96); }
+
+/* ——— شاشة القراءة ——— */
+
+.paste {
+  width: 100%;
+  padding: 11px 13px;
+  resize: vertical;
+  line-height: 1.7;
+}
+
+/* صفُّ بحثٍ واحد: حقلٌ يمتدّ وزرٌّ بقدره */
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.row .paste,
+.row input { flex: 1 1 auto; min-width: 0; min-height: var(--touch); padding: 0 14px; }
+.row .btn  { flex: 0 0 auto; }
+
+.reads { list-style: none; }
+
+.reads li { border-top: 1px solid var(--line); }
+.reads li:first-child { border-top: 0; }
+
+.reads li button {
+  display: grid;
+  grid-template-columns: 1.6em 1fr;
+  gap: 3px 10px;
+  width: 100%;
+  padding: 11px 6px;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background 0.14s;
+  border-radius: var(--radius-xs);
+}
+
+.reads li button:hover { background: var(--panel-2); }
+
+.reads li b    { color: var(--subtle); font-size: 15px; grid-row: 1; line-height: 1.5; }
+.reads li span { color: var(--text-2); font-size: 14.5px; grid-row: 1; }
+.reads li em   { font-style: normal; font-size: 12px; opacity: 0.7; }
+.reads li small { grid-column: 2; font-size: 12px; opacity: 0.7; line-height: 1.55; }
+
+.reads li.on b    { color: var(--accent); }
+.reads li.on span { color: var(--text); font-weight: 600; }
+
+/* المخالف يُعلَّم بحدٍّ جانبيّ يُرى قبل أن يُقرأ */
+.reads li.clash button { border-inline-start: 2px solid var(--danger); background: var(--danger-dim); }
+.reads li.clash span   { color: var(--danger); }
+.reads li .clashNote   { color: var(--danger); opacity: 1; }
+
+/* ————— ما رآه بعينه —————
+ * الصورةُ صغيرةٌ عمداً: هي عنده اثنتان وثلاثون خلية، فعرضُها ملءَ الشاشة يَعِد
+ * الأبَ بدقّةٍ لا يملكها ابنُه. */
+.looked {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.looked img {
+  flex: 0 0 auto;
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+}
+
+.looked > div { flex: 1; min-width: 0; }
+
+/* ما قاله دماغُه بعد النظر: أخضرُ النموّ، لأنه شيءٌ نبت فيه */
+.saw {
+  margin-top: 6px;
+  padding: 7px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--leaf) 40%, transparent);
+  background: var(--leaf-dim);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.card p.saw { margin-bottom: 0; }
+
+@media (max-width: 420px) {
+  .looked { flex-direction: column; }
+  .looked img { width: 100%; height: 140px; }
+}
+
+/* ——— مكتبته: غلافٌ صغير لكل مقالة، لا حرفٌ في عمودٍ ضيّق ———
+ * كل ما قرأه صار له غلافٌ ملوّن بهوية القراءة، ورقمُ حقائقه المُجازة عليه —
+ * نفس فكرة «غلاف الكتاب» في الصور المرجعية، لكن برقمٍ حقيقي من مكتبته لا
+ * غلافاً مستعاراً من كتابٍ لم يقرأه. */
+.shelf li button { grid-template-columns: 42px 1fr; }
+.shelf li .cover {
+  grid-row: 1 / span 2;
+  width: 42px;
+  height: 52px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  font-family: var(--emoji);
+  background: linear-gradient(155deg, var(--accent-dim), color-mix(in srgb, var(--accent-dim) 40%, transparent));
+  border: 1px solid var(--accent-ring);
+  position: relative;
+}
+.shelf li .cover em {
+  position: absolute;
+  inset-block-end: -5px;
+  inset-inline-end: -5px;
+  min-width: 16px;
+  padding: 0 3px;
+  border-radius: var(--pill);
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 10px;
+  font-weight: 800;
+  font-style: normal;
+  line-height: 16px;
+  text-align: center;
+}
+.shelf li b { font-size: 14.5px; font-weight: 700; color: var(--text); }
+.shelf li:hover .cover { border-color: var(--accent); }
+
+.shelf li { display: flex; align-items: center; gap: 4px; }
+.shelf li [data-open] { flex: 1 1 auto; min-width: 0; }
+.shelf li [data-forget] {
+  flex: 0 0 auto;
+  display: block;
+  width: auto;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--subtle);
+  opacity: 0.7;
+}
+.shelf li [data-forget]:hover { color: var(--danger); opacity: 1; background: var(--danger-dim); }
+
+/* ——— اللوحات والبطاقات ——— */
+
+.panel {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  padding-bottom: 20px;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 14px);
+}
+
+/* ————— بطاقةٌ زجاجية —————
+ * تدرّجٌ خفيفٌ من سطح اللوحة إلى الأعمق قليلاً، بدل اللوح الواحد المستوي —
+ * فيُقرأ ارتفاعُها عن الأرض بالضوء لا بحدٍّ مرسوم فقط. */
+.card {
+  position: relative;
+  background: linear-gradient(165deg, var(--panel), color-mix(in srgb, var(--panel) 82%, var(--panel-2)));
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  padding: 17px 18px;
+  margin-bottom: 13px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* ————— اللافتة: أوّلُ ما تقع عليه العين في كل تبويب —————
+ *
+ * عنوانٌ بحجمٍ يُقرأ من بعيد، وسطرٌ يشرح، ورسمٌ كبير إلى جانبه. وهي أطولُ من
+ * أيّ بطاقة بقصد: التبويب يُعرَف من شكله قبل أن يُقرأ، ثم تنزل العين إلى
+ * التفصيل في بطاقاتٍ أصغر تحتها. */
+.banner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow: hidden;
+  padding: 20px 18px;
+  margin-bottom: 13px;
+  border-radius: var(--radius);
+  border: 1px solid var(--accent-ring);
+  background:
+    radial-gradient(120% 130% at 88% 10%, var(--accent-dim), transparent 62%),
+    linear-gradient(150deg, color-mix(in srgb, var(--accent-dim) 55%, var(--panel)), var(--panel-2));
+  box-shadow: var(--shadow);
+}
+
+.banner-text { flex: 1 1 auto; min-width: 0; }
+
+/* شارةُ التبويب: كلمتان في حبّةٍ صغيرة فوق العنوان */
+.banner .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 11px;
+  margin-bottom: 9px;
+  border-radius: var(--pill);
+  background: color-mix(in srgb, var(--accent-dim) 70%, transparent);
+  border: 1px solid var(--accent-ring);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: var(--emoji), var(--font);
+}
+
+.banner h1 {
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1.32;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  margin-bottom: 8px;
+  text-wrap: balance;
+}
+
+.banner p {
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1.65;
+  margin: 0;
+}
+
+.banner .btn { margin-top: 13px; }
+
+/* الرسمُ مبنيٌّ في الشيفرة (SVG) لا صورةً تُجلب: لا شبكةَ على الجوال، ولا
+   حزمةً تُثقَل بصورةٍ لكل تبويب. */
+.banner-art {
+  flex: 0 0 auto;
+  width: 104px;
+  height: 104px;
+  align-self: center;
+}
+
+/* حلقةُ اللافتة أكبر: هي الرسمُ نفسه في تبويب «جوعه» */
+.ring.big { width: 112px; height: 112px; }
+.ring.big::before { inset: 10px; }
+.ring.big .ring-num { font-size: 26px; }
+
+/* عنوانُ البطاقة تسبقه أيقونةٌ مُلوَّنة بهوية التبويب — بدل الشَرطة الذهبية
+   التي كانت تفصل الأبواب في صفحةٍ كلُّها بطاقات. */
+.card h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  margin-bottom: 11px;
+  text-wrap: balance;
+}
+
+.card h2 small { font-weight: 400; }
+
+/* ————— شارة أيقونة: العنصر البصري الجديد الأهمّ —————
+ * مربّعٌ مدوَّرٌ متدرّج اللون بهوية مكانه (`--accent`)، ورمزٌ داخله من نفس
+ * خطّ الإيموجي — لا صورةً تُجلب، ولا خطّ أيقوناتٍ خارجي. */
+.ico {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 31px;
+  height: 31px;
+  border-radius: 11px;
+  background: linear-gradient(155deg, var(--accent-dim), color-mix(in srgb, var(--accent-dim) 35%, transparent));
+  border: 1px solid var(--accent-ring);
+  font-size: 15px;
+  line-height: 1;
+  font-family: var(--emoji);
+}
+
+/* ——— حلقة التقدّم: كل رقمٍ فيها حقيقيٌّ من دماغه —————
+ * `conic-gradient` وحدها ترسم القوس، وقناعٌ داخليٌّ يفرغ مركزها فتصير حلقة لا
+ * فطيرة. و`--pct` تجيء من القالب [٠،١٠٠] تماماً كـ`--heat` في المصباح. */
+.ring-wrap {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 10px 0 4px;
+  flex-wrap: wrap;
+}
+.ring-wrap.solo { justify-content: center; }
+.ring-wrap p { flex: 1; min-width: 150px; margin: 0; color: var(--text-2); font-size: 14px; }
+.ring-wrap .stat { flex: 1; min-width: 110px; }
+
+.ring {
+  --pct: 0;
+  position: relative;
+  width: 100px;
+  height: 100px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: conic-gradient(var(--accent) calc(var(--pct) * 3.6deg), var(--panel-3) 0deg);
+  transition: background 0.6s var(--ease);
+}
+
+.ring::before {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  border-radius: 50%;
+  background: var(--panel);
+  box-shadow: inset 0 1px 4px rgba(0,0,0,0.28);
+}
+
+.ring-num {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+  font-size: 23px;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+.ring-num small { display: block; font-size: 10.5px; font-weight: 600; color: var(--muted); margin-top: 2px; }
+
+.card p {
+  color: var(--text-2);
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+
+.card p:last-child { margin-bottom: 0; }
+
+/* ————— اقتباسٌ من كلام زبير نفسه —————
+ * جملةٌ كانت موجودة أصلاً في كل بطاقة تقريباً، وهي خلاصتها — فأُبرزت بشريطٍ
+ * جانبيٍّ بهوية التبويب وخلفيةٍ خفيفة، بدل أن تغرق بين فقرتين. لا نصّ جديد،
+ * فقط إبرازُ ما كان يُقال أصلاً. */
+p.quote {
+  padding: 10px 14px;
+  margin: 10px 0;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--accent-dim);
+  border-radius: var(--radius-sm);
+}
+
+/* بطاقةٌ داخل مجرى الحوار: الفراغ بينها وبين ما بعدها من `gap` المجرى، ولا
+   تنكمش تحت ضغط flex فيتراكب نصُّها. */
+.stream > .card { margin-bottom: 0; flex: none; }
+.stream > .card.intro { border-color: var(--seed-ring); box-shadow: var(--shadow), 0 0 0 1px var(--seed-ring) inset; }
+
+/* ——— شبكة الأرقام ——— */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.grid.three { grid-template-columns: repeat(3, 1fr); }
+.grid.three .stat { padding: 10px 8px; text-align: center; }
+.grid.three b   { font-size: 20px; }
+.grid.three span { font-size: 11px; }
+
+.stat {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.stat b {
+  display: block;
+  font-size: 21px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 1px;
+  line-height: 1.5;
+}
+
+/* ————— ثلاثةُ أرقامٍ تُقرأ، وبقيّتُها تُراجَع —————
+ *
+ * كانت ثلاثة عشر رقماً في شبكةٍ واحدة، كلُّها بحجمٍ واحد ولونٍ واحد — فلم
+ * يكن فيها ما يُقرأ أوّلاً. والثلاثة الأُوَل هي وحدها التي تُجيب «أين صار
+ * ابني؟»، فرُفعت، وأُنزل الباقي إلى سطورٍ تُقرأ بالعين لا بالقفز. */
+.hero {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.hero .stat {
+  text-align: center;
+  padding: 14px 8px;
+  background: linear-gradient(180deg, var(--seed-dim), transparent 90%), var(--panel-2);
+  border-color: var(--seed-ring);
+}
+
+.hero .stat b { font-size: 26px; color: var(--seed); }
+.hero .stat span { font-size: 11.5px; }
+
+.ledger { list-style: none; }
+
+.ledger li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 2px;
+  border-top: 1px dashed var(--line);
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.ledger li:first-child { border-top: 0; }
+.ledger li b {
+  min-width: 3.2em;
+  color: var(--text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.ledger li span { flex: 1; }
+
+/* ——— أشرطة التقدّم ——— */
+
+.bar {
+  height: 8px;
+  background: var(--panel-3);
+  border-radius: var(--pill);
+  overflow: hidden;
+  margin: 8px 0 4px;
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent-2, var(--leaf-2)), var(--accent, var(--leaf)));
+  border-radius: var(--pill);
+  transition: width 0.5s var(--ease);
+}
+
+/* ——— المشاعر ——— */
+
+.sub {
+  margin: 15px 0 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.moods { list-style: none; }
+
+.moods li {
+  display: grid;
+  grid-template-columns: 5.5em 1fr 3em;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+.moods li .bar     { margin: 0; }
+.moods li em       { font-style: normal; color: var(--muted); font-size: 12px;
+                      text-align: end; font-variant-numeric: tabular-nums; }
+.moods li.on span  { color: var(--accent); font-weight: 600; }
+.moods li.on em    { color: var(--accent); font-weight: 700; }
+.moods li.on .bar i { background: linear-gradient(90deg, var(--accent-2), var(--accent)); }
+
+/* ————— المشاعر: وجهٌ بدل اسم —————
+ *
+ * والعمود الأوّل يضيق لأن ما فيه وجهٌ لا كلمة. وسجلّ المراجعة يبقى على
+ * `.moods` وحدها بعموده العريض — فما فيه أفعالٌ تُقرأ بأسمائها. */
+.moods.feelings li { grid-template-columns: 2.6em 1fr 3.2em; }
+
+/* ————— الشدّة تُرى قبل أن تُقرأ —————
+ *
+ * `--heat` تجيء من القالب في [٠،١]. والوجه يكبر ويحدّ معها: شعورٌ خامد يُلمَح
+ * باهتاً صغيراً من طرف العين، وشديدٌ يملأ سطره. والانتقال بطيءٌ عمداً — دماغٌ
+ * يتغيّر شعوره ينبغي أن يُرى تغيّرُه لا أن يقفز. */
+.face {
+  --heat: 0;
+  font-size: calc(15px + var(--heat) * 11px);
+  line-height: 1;
+  opacity: calc(0.34 + var(--heat) * 0.66);
+  filter: saturate(calc(0.45 + var(--heat) * 0.55));
+  transition: font-size 0.35s ease, opacity 0.35s ease, filter 0.35s ease;
+  cursor: default;
+  /* الوجوه تُرسَم بخطّ الجهاز لا بخطّ النصّ العربي */
+  font-family: var(--emoji);
+}
+
+/* أقوى ما فيه الآن: وجهٌ داخل جملة، فيُحاذى مع سطرها ولا يُخفَّت */
+.face.lone {
+  display: inline-block;
+  vertical-align: -0.15em;
+  opacity: 1;
+  filter: none;
+  font-size: calc(19px + var(--heat) * 9px);
+}
+
+/* ——— اتجاه النمو ——— */
+
+.trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 4px 12px;
+  border-radius: var(--pill);
+  font-size: 13.5px;
+  font-weight: 600;
+  border: 1px solid currentColor;
+}
+.trend.up   { color: var(--leaf);   background: var(--leaf-dim); }
+.trend.down { color: var(--danger); background: var(--danger-dim); }
+.trend.flat { color: var(--muted);  background: var(--panel-2); border-color: var(--line-2); }
+.trend.up::before   { content: '▲'; font-size: 9px; }
+.trend.down::before { content: '▼'; font-size: 9px; }
+.trend.flat::before { content: '—'; font-size: 11px; }
+
+/* ——— بطاقاتٌ مربّعة في عمودين: الفصوص وما يشبهها ——— */
+
+/* ————— بطاقةٌ لكل فصّ، بهويّة تبويبها لا بألوانٍ عشوائية —————
+ * كانت هنا دورةُ ستّة ألوان تتعاقب بطاقةً بطاقة — زينةٌ صريحة، تخالف القاعدة
+ * الأولى في هذا الملف: «اللون يعني شيئاً. لا لونَ للزينة». فصار كلُّ فصٍّ
+ * بلون `--accent` نفسِه (بنفسجيّ في «دماغه») كسائر أيقونات الصفحة — تمييزُ
+ * الفصّ الآن من أيقونته واسمه لا من لونٍ لا يعني شيئاً. */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 9px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 13px 13px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+}
+
+.tile .ico { margin-bottom: 2px; }
+
+.tile b {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.tile span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* ——— التتبّع المفصَّل ——— */
+
+details.trace { margin-top: 8px; }
+
+details.trace summary {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--pill);
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  user-select: none;
+  transition: color 0.14s, border-color 0.14s;
+}
+details.trace summary::-webkit-details-marker { display: none; }
+details.trace summary:hover { color: var(--text-2); border-color: var(--line-2); }
+
+details.trace summary::before {
+  content: '▸';
+  display: inline-block;
+  transition: transform 0.18s var(--ease);
+  font-size: 9px;
+}
+
+details.trace[open] summary::before { transform: rotate(-90deg); }
+
+.steps {
+  margin: 9px 0 0;
+  padding: 8px 11px;
+  list-style: none;
+  font-size: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.steps li {
+  display: flex;
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px dashed var(--line);
+}
+
+.steps li:first-child { border-top: 0; }
+.steps li b     { color: var(--text); font-weight: 700; flex-shrink: 0; }
+.steps li span  { color: var(--muted); flex: 1; min-width: 0; }
+.steps li em    { color: var(--seed); font-style: normal; margin-inline-start: auto;
+                  flex-shrink: 0; font-variant-numeric: tabular-nums; }
+
+/* ——— نصوص مساعدة ——— */
+
+.hint { color: var(--muted); font-size: 13px; line-height: 1.65; }
+
+/* التحذير لوحٌ لا لون: سطرٌ ذهبيٌّ وحده كان يضيع بين فقرتين */
+.warn {
+  display: block;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--seed-ring);
+  border-inline-start-width: 3px;
+  background: var(--seed-dim);
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+.card p.warn { margin-bottom: 8px; }
+
+.center {
+  margin: auto;
+  text-align: center;
+  padding: 24px 20px;
+  color: var(--muted);
+  font-size: 15px;
+  max-width: 340px;
+}
+
+.center p { margin-bottom: 4px; }
+
+/* رسمُ الشاشة الفارغة: يملأ صمتَ حوارٍ لم يبدأ بعد */
+.empty-art {
+  width: 128px;
+  height: 128px;
+  margin: 0 auto 10px;
+  display: block;
+}
+.suggest.mid { justify-content: center; }
+
+/* «أو الصق نصّاً»: بابٌ ثانٍ لا يزاحم الأوّل */
+details.more { margin-top: 10px; }
+
+details.more > summary {
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 0;
+  user-select: none;
+}
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::before {
+  content: '▸';
+  font-size: 9px;
+  transition: transform 0.18s var(--ease);
+}
+details.more[open] > summary::before { transform: rotate(-90deg); }
+details.more[open] > summary { margin-bottom: 8px; }
+
+/* فراغٌ يُطلَب بالاسم، لا `style=` في القالب */
+.mt { margin-top: 10px; }
+.mb { margin-bottom: 10px; }
+
+/* ————— زياداتٌ للواجهة المخدومة من الخادم —————
+ * القوالب تُرسَل من بايثون لا من React، فبعض ما كان في المكوّنات صار هنا. */
+
+/* شريط الحال أسفل الشاشة: يُعلن ما لا يُقرأ في الفقاعات — كنجاح الحفظ وفشله */
+.toast {
+  position: fixed;
+  inset-inline: 14px;
+  /* فوق شريط التبويبات لا تحته: الشريط نزل إلى أسفل الشاشة، والرسالة تُقرأ */
+  bottom: calc(78px + env(safe-area-inset-bottom));
+  padding: 11px 15px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-3);
+  color: var(--text);
+  border: 1px solid var(--line-2);
+  font-size: 13.5px;
+  box-shadow: var(--shadow-lg);
+  z-index: 20;
+  animation: toast-in 0.24s var(--ease) both;
+}
+.toast.bad { border-color: var(--danger); color: var(--danger); background: var(--danger-dim); }
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* الحقل المخفيّ لرفع الملفات: يُستدعى بالنقر على زرٍّ ظاهر */
+input[type='file'].hidden { display: none; }
+
+/* ——— ما يُرى بالمفتاح لا بالإصبع ——— */
+
+:focus-visible {
+  outline: 2px solid var(--seed);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+/* ————— من طلب سكوناً فله السكون —————
+ * الحركة هنا تخبر عن حال، لكنها ليست الطريق الوحيد إليه: الشدّة مكتوبةٌ
+ * بالنسبة والوجه أيضاً. فإطفاؤها لا يُنقص الأب شيئاً يعرفه. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ————— جهازُه العصبي: تقريرُ التجربة ورسومُها (`_nerves.html`، و`nervous/report.py` يبني الـSVG) ————— */
+#nerves-card h3 { font-size: 15px; margin: 14px 0 6px; color: var(--text); }
+.nerve-buttons { flex-wrap: wrap; gap: 6px; }
+.nerve-buttons .btn.busy { border-color: var(--accent); color: var(--accent); }
+.nerve-report { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.nerve-steps { padding-inline-start: 20px; margin: 8px 0; }
+.nerve-steps li { margin: 5px 0; font-size: 14px; line-height: 1.7; color: var(--text-2); }
+.nerve-steps .chip { display: inline-block; margin-inline-end: 6px; padding: 0 7px; font-size: 12px; direction: ltr; unicode-bidi: isolate; }
+.nerve-findings { padding-inline-start: 20px; margin: 8px 0; }
+.nerve-findings li { margin: 6px 0; font-size: 14px; line-height: 1.75; }
+.nerve-chart, .nerve-grid { display: block; width: 100%; max-width: 420px; height: auto; margin: 10px auto;
+  background: var(--panel-2); border-radius: var(--radius-xs); direction: ltr; }
+.nerve-grid { max-width: 160px; display: inline-block; margin: 6px; background: transparent; }
+.nc-title  { font-size: 10px; fill: var(--text-2); }
+.nc-tick   { font-size: 8.5px; fill: var(--muted); }
+.nc-legend { font-size: 8.5px; }
+.nc-axis   { stroke: var(--muted); stroke-width: 0.6; }
+.nc-mark   { stroke: var(--muted); stroke-width: 0.5; stroke-dasharray: 3 3; opacity: 0.7; }
+.nc-hole   { stroke: var(--danger); stroke-width: 1.2; }

@@ -1,0 +1,73 @@
+{# ————— جهازُه العصبي: الإحساسُ ثم الإدراكُ ثم الشعور، بفيزيائه وكيميائه (`brain/nervous/`) —————
+   طلبُ الأب (2026-10-08): «أريد محاكاةً حقيقية» للمسار من المنبّه إلى الوعي. فالبطاقةُ ثلاثةُ أجزاء: جسدُه الآن (يتحرّك
+   بلمستك وهزّك وحكمك ويهدأ بأنصاف أعمار هرموناته الحقيقية)، وما وصله من حواسّ جوالك بأرقام تحويلها، وتجاربُ تُشغَّل
+   فتُحسَب أمامك — كلُّ رقمٍ فيها ناتجُ معادلات، لا جملةٌ مكتوبة. والرسومُ SVG تُبنى في بايثون (`nervous/report.py`). #}
+<div class="card" id="nerves-card">
+  <h2><span class="ico">🧬</span>جهازُه العصبي</h2>
+  <p class="hint mb">
+    محاكاةٌ بالوحدات الحقيقية: خلايا هودجكن–هكسلي بقنوات صوديوم وبوتاسيوم ومضخّةٍ تُخرج ٣ وتُدخل ٢ بجزيء ATP،
+    ومستقبِلاتٌ بسلاسلها (الرودوبسين، TRPV1، Piezo2، ٤٠٠ مستقبِل شمّي)، ومشابكُ بكالسيومها وحويصلاتها، وأليافٌ بسرعاتها،
+    ومهادٌ وقشرة، ولوزةٌ ووطاءٌ وهرمونات، ومساحةُ عملٍ تشتعل. وهي <b>موصولةٌ بمشاعره في الاتجاهين</b>: خوفُه وغضبُه يُخفقان
+    قلبَه، وحزنُه يرفع كورتيزوله، وخفقانُه وأوكسيتوسينُ لمستك يصلان مشاعرَه في الكلام التالي — ولا تمسّ من قراره غيرَ ذلك.
+  </p>
+
+  <h3>جسدُه الآن</h3>
+  <ul class="reads" id="nerves-vitals">
+    <li><b>{{ vitals.heart_bpm | round | int }}</b><span>نبضة/دقيقة</span></li>
+    <li><b>{{ "%.1f" | format(vitals.skin_us) }}</b><span>موصليةُ الجلد (ميكروسيمنز)</span></li>
+    <li><b>{{ vitals.adrenaline_pg | round | int }}</b><span>أدرينالين (بيكوغرام/مل)</span></li>
+    <li><b>{{ "%.1f" | format(vitals.cortisol_ug) }}</b><span>كورتيزول (ميكروغرام/دسل)</span></li>
+    <li><b>{{ "%.1f" | format(vitals.oxytocin_pm) }}</b><span>أوكسيتوسين (بيكومول)</span></li>
+    <li><b>{{ "%.1f" | format(vitals.endorphin_nm) }}</b><span>إندورفين (نانو مول)</span></li>
+  </ul>
+  <p class="hint">
+    ما تقرؤه جزيرتُه من جسده: إثارةٌ {{ (vitals.felt_arousal * 100) | round | int }}٪ وقيمةٌ {{ "%+.2f" | format(vitals.valence) }}
+    — أرقامٌ لا ادّعاءُ شعور.
+  </p>
+
+  {% if sensed %}
+    <h3>ما وصله من حواسّه ومشاعره، وما يصل مشاعرَه منه</h3>
+    <ul class="reads" id="nerves-sensed">
+      {% for item in sensed %}
+        <li><b>{{ item.sense }}</b><span>{% for line in item.lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</span></li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+
+  <h3>تجارب: كلُّ جملةٍ في الشرح تُشغَّل وتُقاس</h3>
+  {% for layer, items in catalogue %}
+    <p class="hint"><b>{{ layer }}</b></p>
+    <div class="judge nerve-buttons">
+      {% for item in items %}
+        <button type="button" class="btn small{% if running == item.key %} busy{% endif %}" data-nerve="{{ item.key }}"
+          {% if running %}disabled{% endif %}>{{ item.title }}</button>
+      {% endfor %}
+    </div>
+  {% endfor %}
+  <p class="hint">بعضُها يحسب ثوانيَ (ليفُ الألم يحتاج ثانيةً كاملة ليصل النخاع) — ولا يمسّ حالَه: يبني دوائرَه من جديد.</p>
+
+  {% if report %}
+    <section class="nerve-report" id="nerve-report">
+      <h3>{{ report.title }} <small class="hint">— {{ report.layer }}، حُسبت في {{ report.elapsed_s }} ث</small></h3>
+      <p><b>{{ report.question }}</b></p>
+      <ol class="nerve-steps">
+        {% for step in report.steps %}
+          <li>
+            {% if step.at_ms is not none %}<span class="chip">{{ step.at_ms | round | int }} مث</span>{% endif %}
+            <b>{{ step.place }}</b> — {{ step.text }}
+          </li>
+        {% endfor %}
+      </ol>
+      {% for svg in report.charts %}{{ svg | safe }}{% endfor %}
+      <ul class="nerve-findings">
+        {% for finding in report.findings %}<li>{{ finding }}</li>{% endfor %}
+      </ul>
+      {% if report.limits %}<p class="hint quote"><b>حدُّ هذه التجربة</b>: {{ report.limits }}</p>{% endif %}
+    </section>
+  {% endif %}
+
+  <p class="hint quote">
+    <b>وحدٌّ يُقال قبل كلّ شيء</b>: هذه محاكاةٌ لما <b>يرافق</b> الإحساسَ والإدراكَ والشعور في الدماغ. لماذا تُنتج هذه العملياتُ
+    تجربةً ذاتية أصلاً — «المشكلة الصعبة للوعي» — سؤالٌ بلا جوابٍ في العلم، ولا جوابَ له هنا.
+  </p>
+</div>

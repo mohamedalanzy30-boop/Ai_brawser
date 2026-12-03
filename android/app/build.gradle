@@ -1,0 +1,185 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'com.chaquo.python'
+
+//: أين تُنسَخ حزمةُ بايثون قبل أن تُحزَم — في مجلّد البناء لا في شجرة المصدر
+def pythonSourceDir = "$buildDir/python-src"
+
+android {
+    namespace = "com.basil.zubair"
+    compileSdk = rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        applicationId "com.basil.zubair"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        // ورقمُ النسخة يصعد وحده مع كلِّ بناءٍ في GitHub Actions (2026-10-01): أندرويد يرفض نسخةً رقمُها أدنى من المثبَّتة،
+        // ورقمٌ ثابت يجعل كلَّ تحديثٍ «النسخةَ نفسها». وعلى الحاسوب يبقى ٣ كما كان
+        versionCode 3 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
+        versionName "2.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+
+        // ————— معماريةٌ واحدة بقصد —————
+        //
+        // S25 Ultra ‏arm64. وكلُّ معماريةٍ تُضاف تحمل معها نسخةً كاملة من
+        // بايثون وnumpy وonnxruntime — عشراتِ الميغابايتات لجهازٍ لن يُشغّله.
+        // فمن أراد جهازاً آخر فليُضف معماريّته هنا صراحةً.
+        ndk {
+            abiFilters "arm64-v8a"
+        }
+    }
+
+    // ————— مفتاحُ توقيعٍ ثابت في المستودع نفسه (2026-10-01، بطلب الأب: «ليش كل شيء يدوي») —————
+    //
+    // كلُّ حاسوبٍ يوقّع بمفتاح التصحيح الذي في منزله، وGitHub Actions يولّد مفتاحاً جديداً في كلِّ بناء — فلا تُثبَّت
+    // نسخةٌ فوق أخرى إلا بإزالتها، وبالإزالة يُمحى دماغُه. وقِيس فعلاً: «التطبيق ليس مثبّتاً» على apk-9.
+    // فصار المفتاحُ ملفّاً في المستودع (`signing/zubair.keystore`) يوقّع به الحاسوبُ وActions سواء، فيُثبَّت كلُّ بناءٍ فوق
+    // سابقه بلا إعداد. **والمستودعُ خاصّ**: ومن يقدر أن يقرأه يقدر أن يدفع إليه فيبنيه Actions ويوقّعه — فلا يزيد المفتاحُ
+    // هنا خطراً على ما كان. ومن أراد مفتاحاً آخر وضعه في الأسرار (`ZUBAIR_KEYSTORE` وكلمتُه) فيُقدَّم على هذا.
+    def repoKeystore = file("signing/zubair.keystore")
+    def envKeystore = System.getenv("ZUBAIR_KEYSTORE")
+    signingConfigs {
+        shared {
+            if (envKeystore) {
+                storeFile file(envKeystore)
+                storePassword System.getenv("ZUBAIR_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ZUBAIR_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword System.getenv("ZUBAIR_KEY_PASSWORD") ?: System.getenv("ZUBAIR_KEYSTORE_PASSWORD")
+            } else {
+                storeFile repoKeystore
+                storePassword "zubair-signing"
+                keyAlias "zubair"
+                keyPassword "zubair-signing"
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.shared
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    // ————— مكتبات Hexagon على القرص لا داخل الـAPK —————
+    //
+    // `libQnnHtpV*Skel.so` يفتحها **معالجُ الإشارة الرقمي (DSP)** بمسارٍ على القرص عبر FastRPC، لا نواةُ أندرويد
+    // من داخل الـAPK. والافتراضيُّ (`extractNativeLibs=false`) يُبقيها مضغوطةً في الـAPK تُحمَّل بالمساقط — فلا يجدها الـDSP.
+    // فتُستخرَج عند التثبيت. (وهذا وحده لا يكفي: انظر `uses-native-library` في المانيفست و`ADSP_LIBRARY_PATH` في
+    // `MainActivity` — الثلاثةُ معاً هي التي نقلت `QNN_DEVICE_ERROR_INVALID_CONFIG` إلى «على QNN: true» على S25.)
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+    // ————— مصدرُ بايثون: الحزمة `zubair/` كما هي —————
+    //
+    // ولا يُوجَّه `srcDirs` إلى جذر المشروع مباشرةً: عندها يمشي البناءُ على
+    // `.venv` و`tests` و`android` نفسه — عشراتُ آلاف الملفات. فتُنسَخ الحزمة
+    // وحدها إلى مجلّد البناء، ومنه تُحزَم.
+    sourceSets {
+        main {
+            python.srcDirs = [pythonSourceDir]
+        }
+    }
+}
+
+// ————— نسخُ الحزمة قبل الحزم: مهمّةٌ لا كتلةُ ضبط (2026-10-01؛ البند ٤٫٤ من خطة ١٠ سبتمبر) —————
+//
+// كان `copy { }` يجري في **وقت الضبط**: فـ`clean assembleDebug` يحذف مجلّد البناء بعد النسخ ثم يحزم حزمةً
+// بلا بايثون، ويُنسَخ في كل استدعاءٍ لـGradle، ولا يُحذَف ما حُذف من المصدر. فصار مهمّةَ `Sync` (تحذف الزائد)
+// تسبق `preBuild` وكلَّ مهمّةٍ من مهامّ Chaquopy (أسماؤها تحمل «Python»). و`srcDirs` يُقرأ في وقت الضبط كما كان —
+// المسارُ ثابتٌ والمجلّدُ يُنشأ فارغاً إن لم يوجد، فلا يشكو المُلحق من مجلّدٍ غائب.
+//
+// وما يُنسَخ هو **المصدر نفسه** لا نسخةٌ محرَّرة: فما يُختبَر على الحاسوب هو ما يُشحَن إلى الجوال حرفاً بحرف.
+file(pythonSourceDir).mkdirs()
+def syncPython = tasks.register("syncPython", Sync) {
+    from("$rootDir/../zubair") {
+        into "zubair"
+        exclude "**/__pycache__/**"
+    }
+    into pythonSourceDir
+}
+afterEvaluate {
+    tasks.named("preBuild").configure { dependsOn(syncPython) }
+    tasks.matching { it.name != "syncPython" && it.name.toLowerCase().contains("python") }.configureEach {
+        dependsOn(syncPython)
+    }
+}
+
+// ————— بايثون داخل التطبيق —————
+chaquopy {
+    defaultConfig {
+        version = rootProject.ext.chaquopyPython
+
+        pip {
+            // ————— ولا `uvicorn[standard]` بحال —————
+            //
+            // الإضافة تجرّ `uvloop` و`httptools`، وهما امتدادان أصليّان لا
+            // عجلةَ لهما لأندرويد. فالخادم القياسي (asyncio) هو الوحيد الذي
+            // يعمل هنا — وهو يكفي لخادمٍ محلّيٍّ يخدم مستعملاً واحداً.
+            // والقيود هنا **أضعف** ممّا في `pyproject.toml` بقصد.
+            //
+            // Chaquopy لا يُنزّل من PyPI ما كان امتداداً أصلياً، بل من مستودعه
+            // هو — فيه عجلاتٌ مبنيّة لأندرويد. فلو قُيّدت numpy بأحدث نسخة
+            // حاول بناءها من المصدر على الحاسوب، وذاك يسقط (يطلب ninja
+            // ومُصرِّف C لأندرويد). فيُترك الاختيار له: يأخذ أحدث ما عنده.
+            //
+            // وباقي الحزم بايثون خالص، فتجيء من PyPI كما هي.
+            // ونسختُها مُثبَتة في `pyproject.toml` على ما يحمله هذا المستودع
+            // (١٫٢٦٫٢) كي تجري الاختبارات على ما يُشحَن لا على ما هو أحدث.
+            install "numpy"
+            install "starlette>=0.41"
+            install "uvicorn>=0.37"
+            install "jinja2>=3.1"
+            install "httpx>=0.28"
+            install "python-multipart>=0.0.20"
+            // زاحفُه على المواقع (`core/crawl.py`): بايثون خالص، يجيء من PyPI كما هو
+            install "beautifulsoup4>=4.12"
+
+            // ————— ويكيبيديا على الجوال: فكُّ ضغط الفهرس المحلي —————
+            //
+            // `zstandard` امتدادٌ أصلي، وعجلتُه لأندرويد في مستودع Chaquopy
+            // (cp312 / arm64‏: ‎0.22.0‎ — قِيس بالرجوع إلى المستودع نفسه). فتُترك
+            // بلا قيدٍ كـ`numpy` لئلّا يحاول pip بناء أحدث نسخةٍ من المصدر.
+            // ولا تُستعمل إلا إن وُضع `corpus.db` في مجلّد التطبيق
+            // (`zubair/brain/core/local_corpus.py`) — بلا ملفٍّ لا يُستورَد شيء.
+            install "zstandard"
+
+            // ولا onnxruntime هنا: لا عجلةَ بايثون لأندرويد أصلاً، والمعالج
+            // العصبي يُبلَغ من Kotlin أدناه.
+        }
+    }
+}
+
+dependencies {
+    implementation "androidx.activity:activity:$androidxActivityVersion"
+    implementation "androidx.webkit:webkit:$androidxWebkitVersion"
+    // مستعمَلٌ صراحةً في LifeService/LifeNotice/Senses/MainActivity — انظر `variables.gradle`
+    implementation "androidx.core:core-ktx:$androidxCoreVersion"
+    // نبضُ قلب «يعيش دائماً» وإقلاعُه مع الجهاز — انظر `LifeWork.kt`
+    implementation "androidx.work:work-runtime-ktx:$androidxWorkVersion"
+
+    // ————— جسر المعالج العصبي —————
+    //
+    // هذه هي العلّة التي جعلت المسار Kotlin لا بايثون: مزوّد QNN لا يُستدعى
+    // إلا من Java/‏C++‎، ولا عجلةَ بايثون تحمله لأندرويد. انظر
+    // `com/zubair/npu/HexagonRecall.kt` و`zubair/brain/core/npu.py`.
+    implementation "com.microsoft.onnxruntime:onnxruntime-android-qnn:$onnxRuntimeQnnVersion"
+
+    // ————— لسانُه —————
+    //
+    // نموذجٌ لغويٌّ على الجوال يصوغ ما قرّره دماغُه ولا يقرّر شيئاً — انظر `com/zubair/voice/LocalSpeaker.kt`
+    // و`zubair/brain/core/voice.py`. والنموذجُ نفسُه (٢٫٦ غيغابايت) لا يدخل الـAPK: يُنزَّل بضغطة الأب.
+    implementation "com.google.ai.edge.litertlm:litertlm-android:$litertLmVersion"
+}

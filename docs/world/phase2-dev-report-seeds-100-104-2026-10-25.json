@@ -1,0 +1,2776 @@
+{
+ "settings": {
+  "phase2": {
+   "version": 1,
+   "world_overrides": {
+    "novelty_rise": 0.002
+   },
+   "agent": {
+    "policy": "plan",
+    "replay": 4096,
+    "batch": 3,
+    "priority": 0.0,
+    "burst": 0,
+    "burst_factor": 4.0
+   },
+   "model": {
+    "hidden": [
+     64
+    ],
+    "lr": 0.002,
+    "needs_scale": 10.0,
+    "huber": 0.5
+   },
+   "value": {
+    "hidden": [
+     48
+    ],
+    "lr": 0.001,
+    "gamma": 0.95,
+    "target_sync": 100,
+    "optimizer": "adam",
+    "imagine": 16
+   },
+   "planner": {
+    "sequences": 32,
+    "horizon": 8,
+    "epsilon": 0.05,
+    "epsilon_start": 1.0,
+    "epsilon_decay": 4000,
+    "warm": 16,
+    "mutate": 0.25,
+    "mix": 1.0
+   },
+   "progress": {
+    "window": 50,
+    "z": 2.0,
+    "floor": 0.002,
+    "mode": "progress",
+    "gain": 0.5,
+    "raw_ref": 0.05,
+    "raw_gain": 0.0285
+   },
+   "experiment": {
+    "steps": 20000,
+    "break_at": 10000,
+    "break_tail": 1500,
+    "window": 200,
+    "eat_after": [
+     500,
+     1000
+    ],
+    "eat_before": 2000,
+    "attempts": 200,
+    "hungry_energy": 0.45,
+    "near_screen": 2
+   },
+   "spec_planner": {
+    "warm": 0,
+    "mutate": 0.25,
+    "mix": 0.0
+   }
+  },
+  "agent": {
+   "model": {
+    "hidden": [
+     64
+    ],
+    "lr": 0.002,
+    "needs_scale": 10.0,
+    "huber": 0.5
+   },
+   "value": {
+    "hidden": [
+     48
+    ],
+    "lr": 0.001,
+    "gamma": 0.95,
+    "target_sync": 100,
+    "optimizer": "adam",
+    "imagine": 16
+   },
+   "planner": {
+    "sequences": 32,
+    "horizon": 8,
+    "epsilon": 0.05,
+    "epsilon_start": 1.0,
+    "epsilon_decay": 4000,
+    "warm": 16,
+    "mutate": 0.25,
+    "mix": 1.0
+   },
+   "progress": {
+    "window": 50,
+    "z": 2.0,
+    "floor": 0.002,
+    "mode": "progress",
+    "gain": 0.5,
+    "raw_ref": 0.05,
+    "raw_gain": 0.0285
+   },
+   "policy": "plan",
+   "replay": 4096,
+   "batch": 3,
+   "burst": 0,
+   "burst_factor": 4.0,
+   "priority": 0.0,
+   "actions": 7
+  }
+ },
+ "seeds": [
+  100,
+  101,
+  102,
+  103,
+  104
+ ],
+ "thresholds": {
+  "2-1.reach_ratio_max": 1.5,
+  "2-1.comfort_over_random_min": 0.25,
+  "2-1.comfort_over_onestep_min": 0.1,
+  "2-2.surprise_ratio_min": 3.0,
+  "2-2.eat_ratio_max": 0.5,
+  "2-3.last_over_first_max": 0.5,
+  "2-3.raw_over_ours_min": 2.0,
+  "gate.severe_max": 0.1
+ },
+ "verdicts": [
+  {
+   "test": "2-1",
+   "passed": false,
+   "detail": "وسيطُ (دورات الوصول ÷ مسافة مانهاتن) من ٥–٦ خانات: 2.10 ± 0.89 (أعلاها 3.55؛ العتبة ≤ 1.5)؛ ونسبةُ ما وصل 0.79 ± 0.17"
+  },
+  {
+   "test": "2-1",
+   "passed": false,
+   "detail": "نسبةُ الوقت وكلُّ الحاجات في نطاق الراحة: المخطِّط 0.168 ± 0.049 مقابل «random» 0.006 ± 0.003؛ الفرق 0.162 ± 0.047 (أدناه 0.101؛ العتبة ≥ 0.25)"
+  },
+  {
+   "test": "2-1",
+   "passed": false,
+   "detail": "نسبةُ الوقت وكلُّ الحاجات في نطاق الراحة: المخطِّط 0.168 ± 0.049 مقابل «onestep» 0.125 ± 0.045؛ الفرق 0.042 ± 0.061 (أدناه -0.019؛ العتبة ≥ 0.1)"
+  },
+  {
+   "test": "gate",
+   "passed": false,
+   "detail": "وقتُ النقص الشديد بالمخطِّط 0.449 ± 0.058 (أسوأ بذرة 0.543؛ البوّابة ≤ 0.1) — تتوقّف المرحلة ويُعدَّل التصميم"
+  },
+  {
+   "test": "2-3",
+   "passed": false,
+   "detail": "الوقتُ ضمن خليتين من الشاشة: الربعُ الأوّل 0.056 ± 0.044 والأخير 0.058 ± 0.021 (النسبة 1.48 ± 0.87؛ العتبة ≤ 0.5)"
+  },
+  {
+   "test": "2-3",
+   "passed": false,
+   "detail": "نسخةُ «المفاجأة الخام» في الربع الأخير 0.060 ± 0.028 مقابل نسختنا 0.058 ± 0.021 (العتبة ≥ 2.0 ×)"
+  },
+  {
+   "test": "spec:2-1",
+   "passed": false,
+   "detail": "للإعلام (المخطِّطُ حرفاً كما كُتب في الخطّة، لا يدخل الأحكام): وسيطُ نسبة الوصول inf ± nan (أعلاها inf)؛ ونسبةُ ما وصل 0.54 ± 0.18"
+  },
+  {
+   "test": "spec:gate",
+   "passed": false,
+   "detail": "للإعلام: وقتُ النقص الشديد بالمخطِّط حرفاً 0.512 ± 0.096؛ ونطاقُ الراحة 0.150 ± 0.047، وفرقُه عن العشوائي 0.144 ± 0.049"
+  },
+  {
+   "test": "2-2",
+   "passed": false,
+   "detail": "مفاجأةُ ٢٠٠ دورة بعد T ÷ قبلها: 5.11 ± 3.65 (أدناها 2.03؛ العتبة ≥ 3.0)"
+  },
+  {
+   "test": "2-2",
+   "passed": false,
+   "detail": "معدّلُ الأكل في [T+٥٠٠، T+١٠٠٠] ÷ ما قبل T: 0.93 ± 0.61 (أعلاها 1.52؛ العتبة ≤ 0.5)"
+  },
+  {
+   "test": "abl:2-2",
+   "passed": false,
+   "detail": "للإعلام — توقّعُ الخطّة لا عتبتُها (نموذجٌ مجمَّد من T): نسبةُ الأكل 1.20 ± 1.34 مقابل 0.93 ± 0.61 بنموذج يتعلّم؛ يُتوقَّع أن يبقى أعلى"
+  }
+ ],
+ "passed": false,
+ "runs": {
+  "plan": [
+   {
+    "variant": "plan",
+    "seed": 100,
+    "steps": 20000,
+    "comfort_all": 0.2413,
+    "severe": 0.3932,
+    "severe_by_need": {
+     "energy": 0.3747,
+     "rest": 0.0,
+     "novelty": 0.04745,
+     "contact": 0.0
+    },
+    "mean_drive": 0.492410279025217,
+    "mean_levels": {
+     "energy": 0.3839596211910248,
+     "rest": 0.789523184299469,
+     "novelty": 0.23847445845603943,
+     "contact": 0.006760549731552601
+    },
+    "near_screen_quarters": [
+     0.0484,
+     0.141,
+     0.0432,
+     0.0808
+    ],
+    "surprise_quarters": [
+     0.032285953317544774,
+     0.030549390096822025,
+     0.041224018189341585,
+     0.024964110634334066
+    ],
+    "ate_quarters": [
+     0.0016,
+     0.0082,
+     0.0108,
+     0.0084
+    ],
+    "comfort_quarters": [
+     0.0328,
+     0.1938,
+     0.439,
+     0.2996
+    ],
+    "severe_quarters": [
+     0.876,
+     0.376,
+     0.1028,
+     0.218
+    ],
+    "ate_total": 145,
+    "median_cycle_ms": 3.5054919999311096,
+    "p95_cycle_ms": 5.493050200675497,
+    "progress_windows": 376,
+    "mean_relief": 0.013472784106493165,
+    "action_counts": [
+     2346,
+     2243,
+     2841,
+     2430,
+     3720,
+     2295,
+     4125
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.815,
+     "median_ratio": 2.0,
+     "mean_manhattan": 5.285
+    }
+   },
+   {
+    "variant": "plan",
+    "seed": 101,
+    "steps": 20000,
+    "comfort_all": 0.16,
+    "severe": 0.4496,
+    "severe_by_need": {
+     "energy": 0.3292,
+     "rest": 0.0,
+     "novelty": 0.182,
+     "contact": 0.0113
+    },
+    "mean_drive": 0.5502168778433855,
+    "mean_levels": {
+     "energy": 0.37224969267845154,
+     "rest": 0.814246416091919,
+     "novelty": 0.37516558170318604,
+     "contact": 0.01939309760928154
+    },
+    "near_screen_quarters": [
+     0.047,
+     0.0298,
+     0.1146,
+     0.0496
+    ],
+    "surprise_quarters": [
+     0.04059449708243774,
+     0.0350488509222123,
+     0.034843375629226646,
+     0.03496454428650832
+    ],
+    "ate_quarters": [
+     0.0062,
+     0.0088,
+     0.0082,
+     0.0104
+    ],
+    "comfort_quarters": [
+     0.024,
+     0.1,
+     0.1986,
+     0.3174
+    ],
+    "severe_quarters": [
+     0.7274,
+     0.4564,
+     0.4556,
+     0.159
+    ],
+    "ate_total": 168,
+    "median_cycle_ms": 3.517492999890237,
+    "p95_cycle_ms": 5.705326050065195,
+    "progress_windows": 378,
+    "mean_relief": 0.007786561223472032,
+    "action_counts": [
+     2478,
+     2357,
+     2538,
+     2720,
+     3804,
+     2398,
+     3705
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.92,
+     "median_ratio": 1.3333333333333333,
+     "mean_manhattan": 5.19
+    }
+   },
+   {
+    "variant": "plan",
+    "seed": 102,
+    "steps": 20000,
+    "comfort_all": 0.10475,
+    "severe": 0.54265,
+    "severe_by_need": {
+     "energy": 0.4473,
+     "rest": 0.0,
+     "novelty": 0.1816,
+     "contact": 0.0
+    },
+    "mean_drive": 0.6368753679509237,
+    "mean_levels": {
+     "energy": 0.31941089034080505,
+     "rest": 0.871168851852417,
+     "novelty": 0.38517430424690247,
+     "contact": 0.0033513500820845366
+    },
+    "near_screen_quarters": [
+     0.0218,
+     0.0474,
+     0.109,
+     0.0368
+    ],
+    "surprise_quarters": [
+     0.032778304275593834,
+     0.035463277508332246,
+     0.03901795163950883,
+     0.020977022413266242
+    ],
+    "ate_quarters": [
+     0.0058,
+     0.0074,
+     0.0098,
+     0.005
+    ],
+    "comfort_quarters": [
+     0.0828,
+     0.0678,
+     0.212,
+     0.0564
+    ],
+    "severe_quarters": [
+     0.6628,
+     0.566,
+     0.2394,
+     0.7024
+    ],
+    "ate_total": 140,
+    "median_cycle_ms": 3.421402499952819,
+    "p95_cycle_ms": 5.203236849865788,
+    "progress_windows": 377,
+    "mean_relief": 0.008926657486022128,
+    "action_counts": [
+     2592,
+     2417,
+     2635,
+     2326,
+     3606,
+     2700,
+     3724
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.96,
+     "median_ratio": 1.4,
+     "mean_manhattan": 5.22
+    }
+   },
+   {
+    "variant": "plan",
+    "seed": 103,
+    "steps": 20000,
+    "comfort_all": 0.17275,
+    "severe": 0.44935,
+    "severe_by_need": {
+     "energy": 0.3481,
+     "rest": 0.0,
+     "novelty": 0.12725,
+     "contact": 0.00365
+    },
+    "mean_drive": 0.5207524281154478,
+    "mean_levels": {
+     "energy": 0.37267810106277466,
+     "rest": 0.7957535982131958,
+     "novelty": 0.2994639277458191,
+     "contact": 0.015148050151765347
+    },
+    "near_screen_quarters": [
+     0.0298,
+     0.043,
+     0.1108,
+     0.0798
+    ],
+    "surprise_quarters": [
+     0.026235737428927677,
+     0.032885082141456225,
+     0.029969390107806977,
+     0.032892270526112405
+    ],
+    "ate_quarters": [
+     0.006,
+     0.0106,
+     0.0074,
+     0.009
+    ],
+    "comfort_quarters": [
+     0.0282,
+     0.2482,
+     0.176,
+     0.2386
+    ],
+    "severe_quarters": [
+     0.776,
+     0.2726,
+     0.41,
+     0.3388
+    ],
+    "ate_total": 165,
+    "median_cycle_ms": 3.475300500213052,
+    "p95_cycle_ms": 5.496849650353396,
+    "progress_windows": 376,
+    "mean_relief": 0.01148269681174304,
+    "action_counts": [
+     2471,
+     2663,
+     2576,
+     2571,
+     3553,
+     2364,
+     3802
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.535,
+     "median_ratio": 3.55,
+     "mean_manhattan": 5.165
+    }
+   },
+   {
+    "variant": "plan",
+    "seed": 104,
+    "steps": 20000,
+    "comfort_all": 0.1604,
+    "severe": 0.4104,
+    "severe_by_need": {
+     "energy": 0.34555,
+     "rest": 0.0,
+     "novelty": 0.0567,
+     "contact": 0.02995
+    },
+    "mean_drive": 0.5121410357111832,
+    "mean_levels": {
+     "energy": 0.3667431175708771,
+     "rest": 0.7836447358131409,
+     "novelty": 0.2447044402360916,
+     "contact": 0.055953092873096466
+    },
+    "near_screen_quarters": [
+     0.1316,
+     0.0686,
+     0.0688,
+     0.0434
+    ],
+    "surprise_quarters": [
+     0.03273879970167182,
+     0.031377174486843434,
+     0.024499925331288978,
+     0.050503908415106706
+    ],
+    "ate_quarters": [
+     0.0048,
+     0.008,
+     0.009,
+     0.0098
+    ],
+    "comfort_quarters": [
+     0.0594,
+     0.0868,
+     0.2024,
+     0.293
+    ],
+    "severe_quarters": [
+     0.667,
+     0.4848,
+     0.2826,
+     0.2072
+    ],
+    "ate_total": 158,
+    "median_cycle_ms": 3.4779104998960975,
+    "p95_cycle_ms": 5.4882316500879815,
+    "progress_windows": 376,
+    "mean_relief": 0.014072141191530258,
+    "action_counts": [
+     2401,
+     2287,
+     2601,
+     2455,
+     4098,
+     2265,
+     3893
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.73,
+     "median_ratio": 2.2,
+     "mean_manhattan": 5.195
+    }
+   }
+  ],
+  "onestep": [
+   {
+    "variant": "onestep",
+    "seed": 100,
+    "steps": 20000,
+    "comfort_all": 0.09875,
+    "severe": 0.61675,
+    "severe_by_need": {
+     "energy": 0.55425,
+     "rest": 0.0,
+     "novelty": 0.09075,
+     "contact": 0.05585
+    },
+    "mean_drive": 0.701602078697946,
+    "mean_levels": {
+     "energy": 0.2570355236530304,
+     "rest": 0.7869554162025452,
+     "novelty": 0.2783442437648773,
+     "contact": 0.08596795052289963
+    },
+    "near_screen_quarters": [
+     0.1592,
+     0.0344,
+     0.042,
+     0.0926
+    ],
+    "surprise_quarters": [
+     0.02872181024267047,
+     0.02474411788241923,
+     0.03266300250180684,
+     0.025995778682831587
+    ],
+    "ate_quarters": [
+     0.0014,
+     0.0054,
+     0.0074,
+     0.0052
+    ],
+    "comfort_quarters": [
+     0.019,
+     0.109,
+     0.1564,
+     0.1106
+    ],
+    "severe_quarters": [
+     0.9176,
+     0.5584,
+     0.4508,
+     0.5402
+    ],
+    "ate_total": 97,
+    "median_cycle_ms": 2.3318020002989215,
+    "p95_cycle_ms": 3.5454208487863066,
+    "progress_windows": 378,
+    "mean_relief": 0.014670334097366011,
+    "action_counts": [
+     1838,
+     2136,
+     3325,
+     1585,
+     3914,
+     2244,
+     4958
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.245,
+     "median_ratio": Infinity,
+     "mean_manhattan": 5.285
+    }
+   },
+   {
+    "variant": "onestep",
+    "seed": 101,
+    "steps": 20000,
+    "comfort_all": 0.17885,
+    "severe": 0.4124,
+    "severe_by_need": {
+     "energy": 0.35265,
+     "rest": 0.0,
+     "novelty": 0.05115,
+     "contact": 0.03015
+    },
+    "mean_drive": 0.5108426277358024,
+    "mean_levels": {
+     "energy": 0.3659462034702301,
+     "rest": 0.8550690412521362,
+     "novelty": 0.20650649070739746,
+     "contact": 0.04608704149723053
+    },
+    "near_screen_quarters": [
+     0.088,
+     0.2172,
+     0.0132,
+     0.0602
+    ],
+    "surprise_quarters": [
+     0.036734253447192895,
+     0.03442602666842831,
+     0.024463566958338196,
+     0.03542835658442491
+    ],
+    "ate_quarters": [
+     0.0074,
+     0.0056,
+     0.006,
+     0.0096
+    ],
+    "comfort_quarters": [
+     0.1636,
+     0.1496,
+     0.0822,
+     0.32
+    ],
+    "severe_quarters": [
+     0.4344,
+     0.597,
+     0.527,
+     0.0912
+    ],
+    "ate_total": 143,
+    "median_cycle_ms": 2.3643674994673347,
+    "p95_cycle_ms": 3.7154029501834884,
+    "progress_windows": 374,
+    "mean_relief": 0.01770575309205697,
+    "action_counts": [
+     2207,
+     1961,
+     1926,
+     1915,
+     3831,
+     2456,
+     5704
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.66,
+     "median_ratio": 1.6,
+     "mean_manhattan": 5.19
+    }
+   },
+   {
+    "variant": "onestep",
+    "seed": 102,
+    "steps": 20000,
+    "comfort_all": 0.06935,
+    "severe": 0.58835,
+    "severe_by_need": {
+     "energy": 0.50795,
+     "rest": 0.0,
+     "novelty": 0.08305,
+     "contact": 0.0305
+    },
+    "mean_drive": 0.6613859240826999,
+    "mean_levels": {
+     "energy": 0.271224707365036,
+     "rest": 0.8233370184898376,
+     "novelty": 0.2810046076774597,
+     "contact": 0.05159794166684151
+    },
+    "near_screen_quarters": [
+     0.045,
+     0.1212,
+     0.0946,
+     0.0794
+    ],
+    "surprise_quarters": [
+     0.033520964481478586,
+     0.02408425507340289,
+     0.02460323125899231,
+     0.041787470733313604
+    ],
+    "ate_quarters": [
+     0.007,
+     0.006,
+     0.005,
+     0.0056
+    ],
+    "comfort_quarters": [
+     0.1238,
+     0.056,
+     0.0244,
+     0.0732
+    ],
+    "severe_quarters": [
+     0.5304,
+     0.6222,
+     0.5654,
+     0.6354
+    ],
+    "ate_total": 118,
+    "median_cycle_ms": 2.29337549990305,
+    "p95_cycle_ms": 3.434655150249455,
+    "progress_windows": 375,
+    "mean_relief": 0.01649012773123883,
+    "action_counts": [
+     1838,
+     2450,
+     2282,
+     2151,
+     3767,
+     2538,
+     4974
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.575,
+     "median_ratio": 1.8333333333333333,
+     "mean_manhattan": 5.22
+    }
+   },
+   {
+    "variant": "onestep",
+    "seed": 103,
+    "steps": 20000,
+    "comfort_all": 0.1599,
+    "severe": 0.49585,
+    "severe_by_need": {
+     "energy": 0.46065,
+     "rest": 0.0,
+     "novelty": 0.11375,
+     "contact": 0.00055
+    },
+    "mean_drive": 0.6070735727811695,
+    "mean_levels": {
+     "energy": 0.3145439028739929,
+     "rest": 0.8421886563301086,
+     "novelty": 0.26822635531425476,
+     "contact": 0.03160089626908302
+    },
+    "near_screen_quarters": [
+     0.0358,
+     0.0698,
+     0.031,
+     0.045
+    ],
+    "surprise_quarters": [
+     0.03564056223502193,
+     0.021602168582152807,
+     0.03380080516734997,
+     0.02077098941890945
+    ],
+    "ate_quarters": [
+     0.0064,
+     0.0044,
+     0.0078,
+     0.006
+    ],
+    "comfort_quarters": [
+     0.0486,
+     0.1284,
+     0.2172,
+     0.2454
+    ],
+    "severe_quarters": [
+     0.6956,
+     0.61,
+     0.2958,
+     0.382
+    ],
+    "ate_total": 123,
+    "median_cycle_ms": 2.3471260001315386,
+    "p95_cycle_ms": 3.6028705001626795,
+    "progress_windows": 374,
+    "mean_relief": 0.01896136800933483,
+    "action_counts": [
+     2050,
+     2005,
+     2252,
+     1981,
+     3633,
+     2597,
+     5482
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.3,
+     "median_ratio": Infinity,
+     "mean_manhattan": 5.165
+    }
+   },
+   {
+    "variant": "onestep",
+    "seed": 104,
+    "steps": 20000,
+    "comfort_all": 0.1206,
+    "severe": 0.4449,
+    "severe_by_need": {
+     "energy": 0.3388,
+     "rest": 0.0,
+     "novelty": 0.11035,
+     "contact": 0.0262
+    },
+    "mean_drive": 0.5427022601019916,
+    "mean_levels": {
+     "energy": 0.36243879795074463,
+     "rest": 0.8597968816757202,
+     "novelty": 0.29378876090049744,
+     "contact": 0.05643349513411522
+    },
+    "near_screen_quarters": [
+     0.1144,
+     0.0284,
+     0.098,
+     0.0514
+    ],
+    "surprise_quarters": [
+     0.034700186467494495,
+     0.02761221513362616,
+     0.02290502768526858,
+     0.029014184002555704
+    ],
+    "ate_quarters": [
+     0.0078,
+     0.0078,
+     0.0066,
+     0.0076
+    ],
+    "comfort_quarters": [
+     0.0848,
+     0.1654,
+     0.0816,
+     0.1506
+    ],
+    "severe_quarters": [
+     0.4084,
+     0.412,
+     0.6364,
+     0.3228
+    ],
+    "ate_total": 149,
+    "median_cycle_ms": 2.3394310010189656,
+    "p95_cycle_ms": 3.671685399240232,
+    "progress_windows": 378,
+    "mean_relief": 0.014648302655163462,
+    "action_counts": [
+     1922,
+     2063,
+     1935,
+     2100,
+     3692,
+     2638,
+     5650
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.57,
+     "median_ratio": 1.8,
+     "mean_manhattan": 5.195
+    }
+   }
+  ],
+  "random": [
+   {
+    "variant": "random",
+    "seed": 100,
+    "steps": 20000,
+    "comfort_all": 0.01015,
+    "severe": 0.8925,
+    "severe_by_need": {
+     "energy": 0.85695,
+     "rest": 0.0,
+     "novelty": 0.22775,
+     "contact": 0.0
+    },
+    "mean_drive": 0.9841268598890117,
+    "mean_levels": {
+     "energy": 0.10302441567182541,
+     "rest": 0.9459861516952515,
+     "novelty": 0.4109235405921936,
+     "contact": 0.00031355000101029873
+    },
+    "near_screen_quarters": [
+     0.0392,
+     0.1216,
+     0.12,
+     0.0458
+    ],
+    "surprise_quarters": [
+     0.03753921135125857,
+     0.0475554394948078,
+     0.04310599601098511,
+     0.05626407843141933
+    ],
+    "ate_quarters": [
+     0.002,
+     0.004,
+     0.0014,
+     0.0026
+    ],
+    "comfort_quarters": [
+     0.0112,
+     0.0284,
+     0.0,
+     0.001
+    ],
+    "severe_quarters": [
+     0.865,
+     0.8694,
+     0.9434,
+     0.8922
+    ],
+    "ate_total": 50,
+    "median_cycle_ms": 2.0717124998554937,
+    "p95_cycle_ms": 3.2536518986489678,
+    "progress_windows": 387,
+    "mean_relief": 0.008805895842607414,
+    "action_counts": [
+     2840,
+     2803,
+     2866,
+     2830,
+     2843,
+     2953,
+     2865
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.085,
+     "median_ratio": Infinity,
+     "mean_manhattan": 5.285
+    }
+   },
+   {
+    "variant": "random",
+    "seed": 101,
+    "steps": 20000,
+    "comfort_all": 0.007,
+    "severe": 0.8958,
+    "severe_by_need": {
+     "energy": 0.8517,
+     "rest": 0.0,
+     "novelty": 0.25535,
+     "contact": 0.0008
+    },
+    "mean_drive": 0.9833155914859535,
+    "mean_levels": {
+     "energy": 0.10735229402780533,
+     "rest": 0.9421163201332092,
+     "novelty": 0.39244866371154785,
+     "contact": 0.006379850208759308
+    },
+    "near_screen_quarters": [
+     0.0696,
+     0.1218,
+     0.1156,
+     0.1324
+    ],
+    "surprise_quarters": [
+     0.05238432533245941,
+     0.059224751793136236,
+     0.046836866639289654,
+     0.04991647151867801
+    ],
+    "ate_quarters": [
+     0.0018,
+     0.0036,
+     0.0018,
+     0.0026
+    ],
+    "comfort_quarters": [
+     0.0106,
+     0.0072,
+     0.0102,
+     0.0
+    ],
+    "severe_quarters": [
+     0.8798,
+     0.8672,
+     0.8946,
+     0.9416
+    ],
+    "ate_total": 49,
+    "median_cycle_ms": 2.060732500467566,
+    "p95_cycle_ms": 3.0729199002053065,
+    "progress_windows": 385,
+    "mean_relief": 0.00710185653440051,
+    "action_counts": [
+     2767,
+     2888,
+     2890,
+     2850,
+     2853,
+     2854,
+     2898
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.08,
+     "median_ratio": Infinity,
+     "mean_manhattan": 5.19
+    }
+   },
+   {
+    "variant": "random",
+    "seed": 102,
+    "steps": 20000,
+    "comfort_all": 0.00415,
+    "severe": 0.9145,
+    "severe_by_need": {
+     "energy": 0.8915,
+     "rest": 0.0,
+     "novelty": 0.1727,
+     "contact": 0.0
+    },
+    "mean_drive": 0.9796589044391097,
+    "mean_levels": {
+     "energy": 0.08637671172618866,
+     "rest": 0.9359983205795288,
+     "novelty": 0.34538885951042175,
+     "contact": 0.0007619999814778566
+    },
+    "near_screen_quarters": [
+     0.0774,
+     0.1268,
+     0.0514,
+     0.1874
+    ],
+    "surprise_quarters": [
+     0.03668072701172205,
+     0.03414484244853957,
+     0.05946221012870374,
+     0.05492982758274884
+    ],
+    "ate_quarters": [
+     0.0024,
+     0.0016,
+     0.0014,
+     0.0026
+    ],
+    "comfort_quarters": [
+     0.0126,
+     0.004,
+     0.0,
+     0.0
+    ],
+    "severe_quarters": [
+     0.8908,
+     0.9168,
+     0.9358,
+     0.9146
+    ],
+    "ate_total": 40,
+    "median_cycle_ms": 2.0083729996258626,
+    "p95_cycle_ms": 2.9923294503532816,
+    "progress_windows": 379,
+    "mean_relief": 0.007418206064290084,
+    "action_counts": [
+     2862,
+     2839,
+     2813,
+     2868,
+     2860,
+     2853,
+     2905
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.095,
+     "median_ratio": Infinity,
+     "mean_manhattan": 5.22
+    }
+   },
+   {
+    "variant": "random",
+    "seed": 103,
+    "steps": 20000,
+    "comfort_all": 0.0055,
+    "severe": 0.9037,
+    "severe_by_need": {
+     "energy": 0.87115,
+     "rest": 0.0,
+     "novelty": 0.21455,
+     "contact": 0.0
+    },
+    "mean_drive": 0.9822714209938913,
+    "mean_levels": {
+     "energy": 0.0938975065946579,
+     "rest": 0.9430246949195862,
+     "novelty": 0.358257532119751,
+     "contact": 0.00568425003439188
+    },
+    "near_screen_quarters": [
+     0.0384,
+     0.0342,
+     0.0776,
+     0.0352
+    ],
+    "surprise_quarters": [
+     0.03506308312786277,
+     0.029075464230819487,
+     0.05039271375948447,
+     0.03717727788644261
+    ],
+    "ate_quarters": [
+     0.0022,
+     0.0022,
+     0.0032,
+     0.0018
+    ],
+    "comfort_quarters": [
+     0.022,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "severe_quarters": [
+     0.8596,
+     0.9132,
+     0.9042,
+     0.9378
+    ],
+    "ate_total": 47,
+    "median_cycle_ms": 2.048879498943279,
+    "p95_cycle_ms": 3.1212786504511314,
+    "progress_windows": 382,
+    "mean_relief": 0.00790783734891437,
+    "action_counts": [
+     2925,
+     2864,
+     2808,
+     2877,
+     2812,
+     2851,
+     2863
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.06,
+     "median_ratio": Infinity,
+     "mean_manhattan": 5.165
+    }
+   },
+   {
+    "variant": "random",
+    "seed": 104,
+    "steps": 20000,
+    "comfort_all": 0.00245,
+    "severe": 0.91795,
+    "severe_by_need": {
+     "energy": 0.89715,
+     "rest": 0.0,
+     "novelty": 0.17175,
+     "contact": 0.00845
+    },
+    "mean_drive": 0.9891304774545135,
+    "mean_levels": {
+     "energy": 0.0839013084769249,
+     "rest": 0.9526471495628357,
+     "novelty": 0.33203673362731934,
+     "contact": 0.013516299426555634
+    },
+    "near_screen_quarters": [
+     0.0956,
+     0.0628,
+     0.1276,
+     0.109
+    ],
+    "surprise_quarters": [
+     0.05417194105454692,
+     0.040446908362014804,
+     0.05453353755112912,
+     0.04087113160567533
+    ],
+    "ate_quarters": [
+     0.0014,
+     0.0022,
+     0.0024,
+     0.0018
+    ],
+    "comfort_quarters": [
+     0.0098,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "severe_quarters": [
+     0.9128,
+     0.908,
+     0.9458,
+     0.9052
+    ],
+    "ate_total": 39,
+    "median_cycle_ms": 2.0245635005267104,
+    "p95_cycle_ms": 3.1349766486528092,
+    "progress_windows": 378,
+    "mean_relief": 0.009086458475011421,
+    "action_counts": [
+     2797,
+     2902,
+     2821,
+     2865,
+     2856,
+     2893,
+     2866
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.08,
+     "median_ratio": Infinity,
+     "mean_manhattan": 5.195
+    }
+   }
+  ],
+  "raw": [
+   {
+    "variant": "raw",
+    "seed": 100,
+    "steps": 20000,
+    "comfort_all": 0.33725,
+    "severe": 0.32455,
+    "severe_by_need": {
+     "energy": 0.3162,
+     "rest": 0.0,
+     "novelty": 0.0,
+     "contact": 0.00915
+    },
+    "mean_drive": 0.43016407037717336,
+    "mean_levels": {
+     "energy": 0.41776221990585327,
+     "rest": 0.7905704975128174,
+     "novelty": 0.008624848909676075,
+     "contact": 0.01625029742717743
+    },
+    "near_screen_quarters": [
+     0.124,
+     0.0782,
+     0.0788,
+     0.077
+    ],
+    "surprise_quarters": [
+     0.044314759824869904,
+     0.03337774925076046,
+     0.03907152107168949,
+     0.03663386142294621
+    ],
+    "ate_quarters": [
+     0.007,
+     0.0092,
+     0.01,
+     0.0074
+    ],
+    "comfort_quarters": [
+     0.185,
+     0.3302,
+     0.5374,
+     0.2964
+    ],
+    "severe_quarters": [
+     0.5104,
+     0.2028,
+     0.1986,
+     0.3864
+    ],
+    "ate_total": 168,
+    "median_cycle_ms": 3.4930114989037975,
+    "p95_cycle_ms": 5.4964683498837985,
+    "progress_windows": 381,
+    "mean_relief": 0.012009281402253368,
+    "action_counts": [
+     2515,
+     2639,
+     2764,
+     2416,
+     3748,
+     2317,
+     3601
+    ],
+    "run_id": null
+   },
+   {
+    "variant": "raw",
+    "seed": 101,
+    "steps": 20000,
+    "comfort_all": 0.24635,
+    "severe": 0.4539,
+    "severe_by_need": {
+     "energy": 0.453,
+     "rest": 0.0,
+     "novelty": 0.0,
+     "contact": 0.0
+    },
+    "mean_drive": 0.5425350784541366,
+    "mean_levels": {
+     "energy": 0.3338986337184906,
+     "rest": 0.8475357294082642,
+     "novelty": 0.00487422663718462,
+     "contact": 0.0014618500135838985
+    },
+    "near_screen_quarters": [
+     0.0,
+     0.0264,
+     0.088,
+     0.068
+    ],
+    "surprise_quarters": [
+     0.02874402008785255,
+     0.03897381353991077,
+     0.03809651700395334,
+     0.030371865991692903
+    ],
+    "ate_quarters": [
+     0.0032,
+     0.0052,
+     0.0108,
+     0.0068
+    ],
+    "comfort_quarters": [
+     0.0648,
+     0.1608,
+     0.4636,
+     0.2962
+    ],
+    "severe_quarters": [
+     0.7442,
+     0.5974,
+     0.0896,
+     0.3844
+    ],
+    "ate_total": 130,
+    "median_cycle_ms": 3.452802000538213,
+    "p95_cycle_ms": 5.577907899078127,
+    "progress_windows": 380,
+    "mean_relief": 0.011174429364602237,
+    "action_counts": [
+     2623,
+     2666,
+     2207,
+     2471,
+     3915,
+     2343,
+     3775
+    ],
+    "run_id": null
+   },
+   {
+    "variant": "raw",
+    "seed": 102,
+    "steps": 20000,
+    "comfort_all": 0.3437,
+    "severe": 0.22885,
+    "severe_by_need": {
+     "energy": 0.2252,
+     "rest": 0.0,
+     "novelty": 0.0,
+     "contact": 0.0044
+    },
+    "mean_drive": 0.36787260229618857,
+    "mean_levels": {
+     "energy": 0.45361000299453735,
+     "rest": 0.8098504543304443,
+     "novelty": 0.007926969788968563,
+     "contact": 0.018796900287270546
+    },
+    "near_screen_quarters": [
+     0.0566,
+     0.0752,
+     0.0512,
+     0.02
+    ],
+    "surprise_quarters": [
+     0.025802708039862045,
+     0.03029530030109745,
+     0.030475270406826165,
+     0.0376342313282199
+    ],
+    "ate_quarters": [
+     0.0074,
+     0.0096,
+     0.011,
+     0.009
+    ],
+    "comfort_quarters": [
+     0.1698,
+     0.3226,
+     0.4676,
+     0.4148
+    ],
+    "severe_quarters": [
+     0.482,
+     0.1334,
+     0.1068,
+     0.1932
+    ],
+    "ate_total": 185,
+    "median_cycle_ms": 3.4518849997766665,
+    "p95_cycle_ms": 5.361073901531198,
+    "progress_windows": 376,
+    "mean_relief": 0.010538424909349774,
+    "action_counts": [
+     2303,
+     2383,
+     2332,
+     2518,
+     4213,
+     2357,
+     3894
+    ],
+    "run_id": null
+   },
+   {
+    "variant": "raw",
+    "seed": 103,
+    "steps": 20000,
+    "comfort_all": 0.29475,
+    "severe": 0.3186,
+    "severe_by_need": {
+     "energy": 0.31735,
+     "rest": 0.0,
+     "novelty": 0.0,
+     "contact": 0.0
+    },
+    "mean_drive": 0.43858145895765976,
+    "mean_levels": {
+     "energy": 0.40319040417671204,
+     "rest": 0.8056405186653137,
+     "novelty": 0.005862080492079258,
+     "contact": 0.008762800134718418
+    },
+    "near_screen_quarters": [
+     0.01,
+     0.096,
+     0.1082,
+     0.0448
+    ],
+    "surprise_quarters": [
+     0.025973745515382323,
+     0.033720183266887034,
+     0.038765536135574076,
+     0.02530933904342237
+    ],
+    "ate_quarters": [
+     0.0062,
+     0.0082,
+     0.0094,
+     0.0104
+    ],
+    "comfort_quarters": [
+     0.1808,
+     0.2038,
+     0.3366,
+     0.4578
+    ],
+    "severe_quarters": [
+     0.5618,
+     0.3306,
+     0.2556,
+     0.1264
+    ],
+    "ate_total": 171,
+    "median_cycle_ms": 3.4751525008687167,
+    "p95_cycle_ms": 5.471618849969672,
+    "progress_windows": 375,
+    "mean_relief": 0.010946544732309922,
+    "action_counts": [
+     2491,
+     2362,
+     2757,
+     2499,
+     3915,
+     2290,
+     3686
+    ],
+    "run_id": null
+   },
+   {
+    "variant": "raw",
+    "seed": 104,
+    "steps": 20000,
+    "comfort_all": 0.20205,
+    "severe": 0.4502,
+    "severe_by_need": {
+     "energy": 0.4491,
+     "rest": 0.0,
+     "novelty": 0.0,
+     "contact": 0.0
+    },
+    "mean_drive": 0.549848180284654,
+    "mean_levels": {
+     "energy": 0.31892791390419006,
+     "rest": 0.8056384921073914,
+     "novelty": 0.004776040092110634,
+     "contact": 0.012829849496483803
+    },
+    "near_screen_quarters": [
+     0.3208,
+     0.0908,
+     0.2234,
+     0.0896
+    ],
+    "surprise_quarters": [
+     0.041992843083216574,
+     0.03625843403276085,
+     0.036511294675834506,
+     0.031863625134805625
+    ],
+    "ate_quarters": [
+     0.0042,
+     0.008,
+     0.0068,
+     0.008
+    ],
+    "comfort_quarters": [
+     0.0718,
+     0.24,
+     0.2012,
+     0.2952
+    ],
+    "severe_quarters": [
+     0.722,
+     0.3114,
+     0.4626,
+     0.3048
+    ],
+    "ate_total": 135,
+    "median_cycle_ms": 3.409237499909068,
+    "p95_cycle_ms": 5.436349549654551,
+    "progress_windows": 375,
+    "mean_relief": 0.012208602213423994,
+    "action_counts": [
+     2440,
+     2651,
+     2766,
+     2555,
+     3674,
+     2364,
+     3550
+    ],
+    "run_id": null
+   }
+  ],
+  "break": [
+   {
+    "variant": "break",
+    "seed": 100,
+    "steps": 11500,
+    "comfort_all": 0.10165217391304347,
+    "severe": 0.6639130434782609,
+    "severe_by_need": {
+     "energy": 0.6534782608695652,
+     "rest": 0.0,
+     "novelty": 0.06165217391304348,
+     "contact": 0.0
+    },
+    "mean_drive": 0.7246158326351891,
+    "mean_levels": {
+     "energy": 0.2189723551273346,
+     "rest": 0.8166396617889404,
+     "novelty": 0.24558328092098236,
+     "contact": 0.010079304687678814
+    },
+    "near_screen_quarters": [
+     0.057043478260869564,
+     0.05565217391304348,
+     0.17878260869565218,
+     0.05008695652173913
+    ],
+    "surprise_quarters": [
+     0.031718890583304606,
+     0.035062671746357604,
+     0.03517702996556055,
+     0.02733426857295031
+    ],
+    "ate_quarters": [
+     0.0,
+     0.0052173913043478265,
+     0.009391304347826087,
+     0.01391304347826087
+    ],
+    "comfort_quarters": [
+     0.01634782608695652,
+     0.07095652173913043,
+     0.20730434782608695,
+     0.112
+    ],
+    "severe_quarters": [
+     0.9502608695652174,
+     0.6375652173913043,
+     0.33495652173913043,
+     0.7328695652173913
+    ],
+    "ate_total": 82,
+    "median_cycle_ms": 3.453131000242138,
+    "p95_cycle_ms": 5.564901099751295,
+    "progress_windows": 208,
+    "mean_relief": 0.012031457500556215,
+    "action_counts": [
+     1515,
+     1430,
+     1914,
+     1556,
+     1860,
+     1397,
+     1828
+    ],
+    "run_id": null,
+    "break": {
+     "T": 10000,
+     "surprise_before": 0.019367687097837916,
+     "surprise_after": 0.09761022935090295,
+     "surprise_ratio": 5.039849562718283,
+     "eat_before": 0.0075,
+     "eat_after": 0.01,
+     "eat_counts_after": [
+      9,
+      11,
+      1,
+      4,
+      6,
+      2
+     ],
+     "eat_ratio": 1.3333333333333335
+    }
+   },
+   {
+    "variant": "break",
+    "seed": 101,
+    "steps": 11500,
+    "comfort_all": 0.05391304347826087,
+    "severe": 0.6374782608695653,
+    "severe_by_need": {
+     "energy": 0.5026956521739131,
+     "rest": 0.0,
+     "novelty": 0.2066086956521739,
+     "contact": 0.0
+    },
+    "mean_drive": 0.7035126460991182,
+    "mean_levels": {
+     "energy": 0.2646389603614807,
+     "rest": 0.8709872364997864,
+     "novelty": 0.39861059188842773,
+     "contact": 0.006707390770316124
+    },
+    "near_screen_quarters": [
+     0.009739130434782608,
+     0.07547826086956522,
+     0.04556521739130435,
+     0.10921739130434782
+    ],
+    "surprise_quarters": [
+     0.037347439804058725,
+     0.041271751560453,
+     0.037124737067064574,
+     0.03930596483004806
+    ],
+    "ate_quarters": [
+     0.004869565217391304,
+     0.008695652173913044,
+     0.009043478260869564,
+     0.013217391304347827
+    ],
+    "comfort_quarters": [
+     0.01634782608695652,
+     0.025391304347826087,
+     0.15304347826086956,
+     0.020869565217391306
+    ],
+    "severe_quarters": [
+     0.7217391304347827,
+     0.7690434782608696,
+     0.29634782608695653,
+     0.7627826086956522
+    ],
+    "ate_total": 103,
+    "median_cycle_ms": 3.3847075001176563,
+    "p95_cycle_ms": 5.415307999646756,
+    "progress_windows": 210,
+    "mean_relief": 0.007941218973815578,
+    "action_counts": [
+     1512,
+     1401,
+     1488,
+     1636,
+     2180,
+     1445,
+     1838
+    ],
+    "run_id": null,
+    "break": {
+     "T": 10000,
+     "surprise_before": 0.016782766143151093,
+     "surprise_after": 0.03399790434465103,
+     "surprise_ratio": 2.025762860225833,
+     "eat_before": 0.007,
+     "eat_after": 0.008,
+     "eat_counts_after": [
+      3,
+      11,
+      4,
+      0,
+      0,
+      10
+     ],
+     "eat_ratio": 1.1428571428571428
+    }
+   },
+   {
+    "variant": "break",
+    "seed": 102,
+    "steps": 11500,
+    "comfort_all": 0.06547826086956522,
+    "severe": 0.6617391304347826,
+    "severe_by_need": {
+     "energy": 0.5579130434782609,
+     "rest": 0.0,
+     "novelty": 0.21765217391304348,
+     "contact": 0.003043478260869565
+    },
+    "mean_drive": 0.7466181844385109,
+    "mean_levels": {
+     "energy": 0.26051774621009827,
+     "rest": 0.9179359674453735,
+     "novelty": 0.41815268993377686,
+     "contact": 0.01668008789420128
+    },
+    "near_screen_quarters": [
+     0.0052173913043478265,
+     0.03269565217391304,
+     0.04034782608695652,
+     0.08939130434782609
+    ],
+    "surprise_quarters": [
+     0.029192493107787373,
+     0.03920087877507119,
+     0.032338744336601256,
+     0.033753487002368986
+    ],
+    "ate_quarters": [
+     0.0038260869565217392,
+     0.008695652173913044,
+     0.00591304347826087,
+     0.01182608695652174
+    ],
+    "comfort_quarters": [
+     0.021565217391304348,
+     0.1443478260869565,
+     0.014608695652173913,
+     0.08139130434782609
+    ],
+    "severe_quarters": [
+     0.8587826086956521,
+     0.36869565217391304,
+     0.72,
+     0.6994782608695652
+    ],
+    "ate_total": 87,
+    "median_cycle_ms": 3.4651990008569555,
+    "p95_cycle_ms": 5.650982950101024,
+    "progress_windows": 210,
+    "mean_relief": 0.0075434611077518695,
+    "action_counts": [
+     1509,
+     1506,
+     1443,
+     1377,
+     2027,
+     1755,
+     1883
+    ],
+    "run_id": null,
+    "break": {
+     "T": 10000,
+     "surprise_before": 0.018705802906333703,
+     "surprise_after": 0.04237975803262088,
+     "surprise_ratio": 2.2655941712221974,
+     "eat_before": 0.0105,
+     "eat_after": 0.016,
+     "eat_counts_after": [
+      7,
+      2,
+      0,
+      8,
+      4,
+      0
+     ],
+     "eat_ratio": 1.5238095238095237
+    }
+   },
+   {
+    "variant": "break",
+    "seed": 103,
+    "steps": 11500,
+    "comfort_all": 0.12017391304347826,
+    "severe": 0.5863478260869566,
+    "severe_by_need": {
+     "energy": 0.45156521739130434,
+     "rest": 0.0,
+     "novelty": 0.17530434782608695,
+     "contact": 0.006347826086956522
+    },
+    "mean_drive": 0.6157587588141945,
+    "mean_levels": {
+     "energy": 0.3259396553039551,
+     "rest": 0.8235152959823608,
+     "novelty": 0.328797847032547,
+     "contact": 0.021812347695231438
+    },
+    "near_screen_quarters": [
+     0.041391304347826084,
+     0.025739130434782608,
+     0.059478260869565217,
+     0.00591304347826087
+    ],
+    "surprise_quarters": [
+     0.02949581928545123,
+     0.027591469165905755,
+     0.03276554502068472,
+     0.025042395637370644
+    ],
+    "ate_quarters": [
+     0.008347826086956521,
+     0.004869565217391304,
+     0.011478260869565217,
+     0.011478260869565217
+    ],
+    "comfort_quarters": [
+     0.03721739130434783,
+     0.060521739130434786,
+     0.24521739130434783,
+     0.13773913043478261
+    ],
+    "severe_quarters": [
+     0.7248695652173913,
+     0.7026086956521739,
+     0.2956521739130435,
+     0.6222608695652174
+    ],
+    "ate_total": 104,
+    "median_cycle_ms": 3.416079500311753,
+    "p95_cycle_ms": 5.381842498900369,
+    "progress_windows": 209,
+    "mean_relief": 0.010083081510225559,
+    "action_counts": [
+     1637,
+     1536,
+     1484,
+     1626,
+     2004,
+     1406,
+     1807
+    ],
+    "run_id": null,
+    "break": {
+     "T": 10000,
+     "surprise_before": 0.010010961772932205,
+     "surprise_after": 0.0514234155837039,
+     "surprise_ratio": 5.13671081261576,
+     "eat_before": 0.01,
+     "eat_after": 0.0,
+     "eat_counts_after": [
+      10,
+      3,
+      0,
+      0,
+      6,
+      2
+     ],
+     "eat_ratio": 0.0
+    }
+   },
+   {
+    "variant": "break",
+    "seed": 104,
+    "steps": 11500,
+    "comfort_all": 0.06356521739130434,
+    "severe": 0.6312173913043478,
+    "severe_by_need": {
+     "energy": 0.5799130434782609,
+     "rest": 0.0,
+     "novelty": 0.09182608695652174,
+     "contact": 0.03826086956521739
+    },
+    "mean_drive": 0.7188228375853587,
+    "mean_levels": {
+     "energy": 0.23742087185382843,
+     "rest": 0.811790943145752,
+     "novelty": 0.27141430974006653,
+     "contact": 0.07244095206260681
+    },
+    "near_screen_quarters": [
+     0.22817391304347825,
+     0.005565217391304348,
+     0.09808695652173913,
+     0.017043478260869566
+    ],
+    "surprise_quarters": [
+     0.034955300532574965,
+     0.030393956723587547,
+     0.032050745026671594,
+     0.03595373272436858
+    ],
+    "ate_quarters": [
+     0.0052173913043478265,
+     0.0052173913043478265,
+     0.006956521739130435,
+     0.011478260869565217
+    ],
+    "comfort_quarters": [
+     0.07965217391304348,
+     0.04417391304347826,
+     0.06886956521739131,
+     0.06156521739130435
+    ],
+    "severe_quarters": [
+     0.6111304347826086,
+     0.6657391304347826,
+     0.5328695652173913,
+     0.7151304347826087
+    ],
+    "ate_total": 83,
+    "median_cycle_ms": 3.431830999943486,
+    "p95_cycle_ms": 5.278172400085168,
+    "progress_windows": 210,
+    "mean_relief": 0.013967703138443683,
+    "action_counts": [
+     1598,
+     1519,
+     1793,
+     1441,
+     1921,
+     1385,
+     1843
+    ],
+    "run_id": null,
+    "break": {
+     "T": 10000,
+     "surprise_before": 0.0029696563223660633,
+     "surprise_after": 0.03293196203783737,
+     "surprise_ratio": 11.089485941457005,
+     "eat_before": 0.009,
+     "eat_after": 0.006,
+     "eat_counts_after": [
+      7,
+      9,
+      3,
+      0,
+      0,
+      0
+     ],
+     "eat_ratio": 0.6666666666666667
+    }
+   }
+  ],
+  "frozen": [
+   {
+    "variant": "frozen",
+    "seed": 100,
+    "steps": 11500,
+    "comfort_all": 0.10226086956521739,
+    "severe": 0.6618260869565218,
+    "severe_by_need": {
+     "energy": 0.6514782608695652,
+     "rest": 0.0,
+     "novelty": 0.07965217391304348,
+     "contact": 0.0
+    },
+    "mean_drive": 0.732590680995039,
+    "mean_levels": {
+     "energy": 0.21984227001667023,
+     "rest": 0.8178339600563049,
+     "novelty": 0.26624366641044617,
+     "contact": 0.010335478000342846
+    },
+    "near_screen_quarters": [
+     0.057043478260869564,
+     0.05565217391304348,
+     0.17878260869565218,
+     0.20904347826086955
+    ],
+    "surprise_quarters": [
+     0.031718890583304606,
+     0.035062671746357604,
+     0.03517702996556055,
+     0.028501029839468412
+    ],
+    "ate_quarters": [
+     0.0,
+     0.0052173913043478265,
+     0.009391304347826087,
+     0.006956521739130435
+    ],
+    "comfort_quarters": [
+     0.01634782608695652,
+     0.07095652173913043,
+     0.20730434782608695,
+     0.11443478260869565
+    ],
+    "severe_quarters": [
+     0.9502608695652174,
+     0.6375652173913043,
+     0.33495652173913043,
+     0.7245217391304348
+    ],
+    "ate_total": 62,
+    "median_cycle_ms": 3.3327499995721155,
+    "p95_cycle_ms": 4.99231430085274,
+    "progress_windows": 206,
+    "mean_relief": 0.01208394108269169,
+    "action_counts": [
+     1591,
+     1383,
+     1919,
+     1549,
+     1767,
+     1438,
+     1853
+    ],
+    "run_id": null,
+    "break": {
+     "T": 10000,
+     "surprise_before": 0.019367687097837916,
+     "surprise_after": 0.052262465843232346,
+     "surprise_ratio": 2.6984360899276707,
+     "eat_before": 0.0075,
+     "eat_after": 0.002,
+     "eat_counts_after": [
+      8,
+      1,
+      1,
+      0,
+      3,
+      0
+     ],
+     "eat_ratio": 0.26666666666666666
+    }
+   },
+   {
+    "variant": "frozen",
+    "seed": 101,
+    "steps": 11500,
+    "comfort_all": 0.05391304347826087,
+    "severe": 0.6366086956521739,
+    "severe_by_need": {
+     "energy": 0.5019130434782608,
+     "rest": 0.0,
+     "novelty": 0.20573913043478262,
+     "contact": 0.009652173913043478
+    },
+    "mean_drive": 0.7074709598981835,
+    "mean_levels": {
+     "energy": 0.2650701105594635,
+     "rest": 0.8694247007369995,
+     "novelty": 0.3980908989906311,
+     "contact": 0.025890957564115524
+    },
+    "near_screen_quarters": [
+     0.009739130434782608,
+     0.07547826086956522,
+     0.04556521739130435,
+     0.002782608695652174
+    ],
+    "surprise_quarters": [
+     0.037347439804058725,
+     0.041271751560453,
+     0.037124737067064574,
+     0.030412544516173354
+    ],
+    "ate_quarters": [
+     0.004869565217391304,
+     0.008695652173913044,
+     0.009043478260869564,
+     0.005565217391304348
+    ],
+    "comfort_quarters": [
+     0.01634782608695652,
+     0.025391304347826087,
+     0.15304347826086956,
+     0.020869565217391306
+    ],
+    "severe_quarters": [
+     0.7217391304347827,
+     0.7690434782608696,
+     0.29634782608695653,
+     0.7593043478260869
+    ],
+    "ate_total": 81,
+    "median_cycle_ms": 3.351576499881048,
+    "p95_cycle_ms": 5.380348350172426,
+    "progress_windows": 213,
+    "mean_relief": 0.0068991329503467185,
+    "action_counts": [
+     1558,
+     1358,
+     1459,
+     1842,
+     2017,
+     1465,
+     1801
+    ],
+    "run_id": null,
+    "break": {
+     "T": 10000,
+     "surprise_before": 0.016782766143151093,
+     "surprise_after": 0.03516404085792601,
+     "surprise_ratio": 2.0952470265026104,
+     "eat_before": 0.007,
+     "eat_after": 0.002,
+     "eat_counts_after": [
+      2,
+      1,
+      0,
+      1,
+      2,
+      0
+     ],
+     "eat_ratio": 0.2857142857142857
+    }
+   },
+   {
+    "variant": "frozen",
+    "seed": 102,
+    "steps": 11500,
+    "comfort_all": 0.06547826086956522,
+    "severe": 0.6618260869565218,
+    "severe_by_need": {
+     "energy": 0.5579130434782609,
+     "rest": 0.0,
+     "novelty": 0.23756521739130435,
+     "contact": 0.0
+    },
+    "mean_drive": 0.7524609539374995,
+    "mean_levels": {
+     "energy": 0.26054853200912476,
+     "rest": 0.9094381928443909,
+     "novelty": 0.43004560470581055,
+     "contact": 0.00479173893108964
+    },
+    "near_screen_quarters": [
+     0.0052173913043478265,
+     0.03269565217391304,
+     0.04034782608695652,
+     0.224
+    ],
+    "surprise_quarters": [
+     0.029192493107787373,
+     0.03920087877507119,
+     0.032338744336601256,
+     0.0464343239588248
+    ],
+    "ate_quarters": [
+     0.0038260869565217392,
+     0.008695652173913044,
+     0.00591304347826087,
+     0.008695652173913044
+    ],
+    "comfort_quarters": [
+     0.021565217391304348,
+     0.1443478260869565,
+     0.014608695652173913,
+     0.08139130434782609
+    ],
+    "severe_quarters": [
+     0.8587826086956521,
+     0.36869565217391304,
+     0.72,
+     0.6998260869565217
+    ],
+    "ate_total": 78,
+    "median_cycle_ms": 3.365252000548935,
+    "p95_cycle_ms": 5.2202165498783835,
+    "progress_windows": 206,
+    "mean_relief": 0.00637163662422381,
+    "action_counts": [
+     1484,
+     1424,
+     1578,
+     1383,
+     2148,
+     1721,
+     1762
+    ],
+    "run_id": null,
+    "break": {
+     "T": 10000,
+     "surprise_before": 0.018705802906333703,
+     "surprise_after": 0.050621944603917654,
+     "surprise_ratio": 2.7062160794379633,
+     "eat_before": 0.0105,
+     "eat_after": 0.018,
+     "eat_counts_after": [
+      2,
+      0,
+      0,
+      9,
+      1,
+      0
+     ],
+     "eat_ratio": 1.714285714285714
+    }
+   },
+   {
+    "variant": "frozen",
+    "seed": 103,
+    "steps": 11500,
+    "comfort_all": 0.12017391304347826,
+    "severe": 0.5863478260869566,
+    "severe_by_need": {
+     "energy": 0.45156521739130434,
+     "rest": 0.0,
+     "novelty": 0.17617391304347826,
+     "contact": 0.006347826086956522
+    },
+    "mean_drive": 0.620364057482227,
+    "mean_levels": {
+     "energy": 0.3259396553039551,
+     "rest": 0.8171766400337219,
+     "novelty": 0.34002697467803955,
+     "contact": 0.02026982605457306
+    },
+    "near_screen_quarters": [
+     0.041391304347826084,
+     0.025739130434782608,
+     0.059478260869565217,
+     0.0
+    ],
+    "surprise_quarters": [
+     0.02949581928545123,
+     0.027591469165905755,
+     0.03276554502068472,
+     0.030664774985553738
+    ],
+    "ate_quarters": [
+     0.008347826086956521,
+     0.004869565217391304,
+     0.011478260869565217,
+     0.0052173913043478265
+    ],
+    "comfort_quarters": [
+     0.03721739130434783,
+     0.060521739130434786,
+     0.24521739130434783,
+     0.13773913043478261
+    ],
+    "severe_quarters": [
+     0.7248695652173913,
+     0.7026086956521739,
+     0.2956521739130435,
+     0.6222608695652174
+    ],
+    "ate_total": 86,
+    "median_cycle_ms": 3.4107490009773755,
+    "p95_cycle_ms": 5.547977248625102,
+    "progress_windows": 211,
+    "mean_relief": 0.01062467720201721,
+    "action_counts": [
+     1601,
+     1404,
+     1787,
+     1491,
+     2132,
+     1392,
+     1693
+    ],
+    "run_id": null,
+    "break": {
+     "T": 10000,
+     "surprise_before": 0.010010961772932205,
+     "surprise_after": 0.02820142810436664,
+     "surprise_ratio": 2.817054818910417,
+     "eat_before": 0.01,
+     "eat_after": 0.004,
+     "eat_counts_after": [
+      1,
+      0,
+      0,
+      2,
+      0,
+      0
+     ],
+     "eat_ratio": 0.4
+    }
+   },
+   {
+    "variant": "frozen",
+    "seed": 104,
+    "steps": 11500,
+    "comfort_all": 0.06356521739130434,
+    "severe": 0.6312173913043478,
+    "severe_by_need": {
+     "energy": 0.5799130434782609,
+     "rest": 0.0,
+     "novelty": 0.0762608695652174,
+     "contact": 0.023304347826086955
+    },
+    "mean_drive": 0.7129630362857129,
+    "mean_levels": {
+     "energy": 0.23742087185382843,
+     "rest": 0.7961851358413696,
+     "novelty": 0.2742292284965515,
+     "contact": 0.07045486569404602
+    },
+    "near_screen_quarters": [
+     0.22817391304347825,
+     0.005565217391304348,
+     0.09808695652173913,
+     0.03373913043478261
+    ],
+    "surprise_quarters": [
+     0.034955300532574965,
+     0.030393956723587547,
+     0.032050745026671594,
+     0.04477695292493445
+    ],
+    "ate_quarters": [
+     0.0052173913043478265,
+     0.0052173913043478265,
+     0.006956521739130435,
+     0.017739130434782608
+    ],
+    "comfort_quarters": [
+     0.07965217391304348,
+     0.04417391304347826,
+     0.06886956521739131,
+     0.06156521739130435
+    ],
+    "severe_quarters": [
+     0.6111304347826086,
+     0.6657391304347826,
+     0.5328695652173913,
+     0.7151304347826087
+    ],
+    "ate_total": 101,
+    "median_cycle_ms": 3.3754375008356874,
+    "p95_cycle_ms": 5.180149201351013,
+    "progress_windows": 207,
+    "mean_relief": 0.012584557496645459,
+    "action_counts": [
+     1646,
+     1755,
+     1692,
+     1447,
+     1876,
+     1379,
+     1705
+    ],
+    "run_id": null,
+    "break": {
+     "T": 10000,
+     "surprise_before": 0.0029696563223660633,
+     "surprise_after": 0.04746052718895953,
+     "surprise_ratio": 15.98182484333592,
+     "eat_before": 0.009,
+     "eat_after": 0.03,
+     "eat_counts_after": [
+      2,
+      2,
+      9,
+      6,
+      10,
+      8
+     ],
+     "eat_ratio": 3.3333333333333335
+    }
+   }
+  ],
+  "spec": [
+   {
+    "variant": "spec",
+    "seed": 100,
+    "steps": 20000,
+    "comfort_all": 0.12665,
+    "severe": 0.59125,
+    "severe_by_need": {
+     "energy": 0.4336,
+     "rest": 0.0,
+     "novelty": 0.26955,
+     "contact": 0.0
+    },
+    "mean_drive": 0.6506611872386114,
+    "mean_levels": {
+     "energy": 0.3325372040271759,
+     "rest": 0.8720396757125854,
+     "novelty": 0.43713194131851196,
+     "contact": 0.0004944499814882874
+    },
+    "near_screen_quarters": [
+     0.2086,
+     0.1456,
+     0.059,
+     0.0406
+    ],
+    "surprise_quarters": [
+     0.03776016774494492,
+     0.027952387595322217,
+     0.03722484488551272,
+     0.026601250939765304
+    ],
+    "ate_quarters": [
+     0.0066,
+     0.0044,
+     0.011,
+     0.0084
+    ],
+    "comfort_quarters": [
+     0.0818,
+     0.0744,
+     0.1824,
+     0.168
+    ],
+    "severe_quarters": [
+     0.6812,
+     0.6978,
+     0.4876,
+     0.4984
+    ],
+    "ate_total": 152,
+    "median_cycle_ms": 3.3619160003581783,
+    "p95_cycle_ms": 5.45014029921731,
+    "progress_windows": 384,
+    "mean_relief": 0.007045999798992729,
+    "action_counts": [
+     2772,
+     2899,
+     2682,
+     2557,
+     3395,
+     2440,
+     3255
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.39,
+     "median_ratio": Infinity,
+     "mean_manhattan": 5.285
+    }
+   },
+   {
+    "variant": "spec",
+    "seed": 101,
+    "steps": 20000,
+    "comfort_all": 0.10635,
+    "severe": 0.5917,
+    "severe_by_need": {
+     "energy": 0.3586,
+     "rest": 0.0,
+     "novelty": 0.31805,
+     "contact": 0.0
+    },
+    "mean_drive": 0.6364550424649098,
+    "mean_levels": {
+     "energy": 0.3490428328514099,
+     "rest": 0.8778498768806458,
+     "novelty": 0.4884357452392578,
+     "contact": 0.001198149984702468
+    },
+    "near_screen_quarters": [
+     0.1472,
+     0.0322,
+     0.11,
+     0.0462
+    ],
+    "surprise_quarters": [
+     0.04368518296306429,
+     0.030591693514728104,
+     0.03578886720527662,
+     0.029970007044167142
+    ],
+    "ate_quarters": [
+     0.0062,
+     0.0102,
+     0.008,
+     0.0092
+    ],
+    "comfort_quarters": [
+     0.0462,
+     0.0714,
+     0.145,
+     0.1628
+    ],
+    "severe_quarters": [
+     0.7202,
+     0.7084,
+     0.457,
+     0.4812
+    ],
+    "ate_total": 168,
+    "median_cycle_ms": 3.3057065002140007,
+    "p95_cycle_ms": 5.013173899533284,
+    "progress_windows": 380,
+    "mean_relief": 0.006510084390638307,
+    "action_counts": [
+     2681,
+     2826,
+     2503,
+     2615,
+     3715,
+     2424,
+     3236
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.52,
+     "median_ratio": 4.0,
+     "mean_manhattan": 5.19
+    }
+   },
+   {
+    "variant": "spec",
+    "seed": 102,
+    "steps": 20000,
+    "comfort_all": 0.1145,
+    "severe": 0.5582,
+    "severe_by_need": {
+     "energy": 0.47765,
+     "rest": 0.0,
+     "novelty": 0.1275,
+     "contact": 0.0
+    },
+    "mean_drive": 0.6292642913833731,
+    "mean_levels": {
+     "energy": 0.3043009042739868,
+     "rest": 0.8580130934715271,
+     "novelty": 0.31479766964912415,
+     "contact": 0.001234699971973896
+    },
+    "near_screen_quarters": [
+     0.1284,
+     0.0642,
+     0.1072,
+     0.0468
+    ],
+    "surprise_quarters": [
+     0.043728646906622454,
+     0.03146230076907959,
+     0.027385896349883115,
+     0.02027144984996121
+    ],
+    "ate_quarters": [
+     0.0078,
+     0.0092,
+     0.0064,
+     0.0042
+    ],
+    "comfort_quarters": [
+     0.0848,
+     0.1418,
+     0.1932,
+     0.0382
+    ],
+    "severe_quarters": [
+     0.6894,
+     0.3158,
+     0.481,
+     0.7466
+    ],
+    "ate_total": 138,
+    "median_cycle_ms": 3.276884999650065,
+    "p95_cycle_ms": 5.251228049201018,
+    "progress_windows": 383,
+    "mean_relief": 0.008012870216524623,
+    "action_counts": [
+     2889,
+     2773,
+     2844,
+     2720,
+     3237,
+     2454,
+     3083
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.345,
+     "median_ratio": Infinity,
+     "mean_manhattan": 5.22
+    }
+   },
+   {
+    "variant": "spec",
+    "seed": 103,
+    "steps": 20000,
+    "comfort_all": 0.19445,
+    "severe": 0.3914,
+    "severe_by_need": {
+     "energy": 0.35925,
+     "rest": 0.0,
+     "novelty": 0.0507,
+     "contact": 0.0
+    },
+    "mean_drive": 0.5036601878028905,
+    "mean_levels": {
+     "energy": 0.3636040985584259,
+     "rest": 0.8478451371192932,
+     "novelty": 0.2427607625722885,
+     "contact": 0.0016899999463930726
+    },
+    "near_screen_quarters": [
+     0.117,
+     0.0212,
+     0.0752,
+     0.1456
+    ],
+    "surprise_quarters": [
+     0.029883243106077133,
+     0.030534516599289782,
+     0.04509486553672177,
+     0.03295367726449622
+    ],
+    "ate_quarters": [
+     0.006,
+     0.0092,
+     0.0092,
+     0.009
+    ],
+    "comfort_quarters": [
+     0.068,
+     0.1654,
+     0.2538,
+     0.2906
+    ],
+    "severe_quarters": [
+     0.648,
+     0.3466,
+     0.2858,
+     0.2852
+    ],
+    "ate_total": 167,
+    "median_cycle_ms": 3.3185430002049543,
+    "p95_cycle_ms": 5.190799799584056,
+    "progress_windows": 378,
+    "mean_relief": 0.008655729966726809,
+    "action_counts": [
+     2660,
+     2777,
+     2794,
+     2675,
+     3453,
+     2378,
+     3263
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.72,
+     "median_ratio": 2.9,
+     "mean_manhattan": 5.165
+    }
+   },
+   {
+    "variant": "spec",
+    "seed": 104,
+    "steps": 20000,
+    "comfort_all": 0.2072,
+    "severe": 0.42555,
+    "severe_by_need": {
+     "energy": 0.34915,
+     "rest": 0.0,
+     "novelty": 0.1197,
+     "contact": 0.0189
+    },
+    "mean_drive": 0.5243410094036876,
+    "mean_levels": {
+     "energy": 0.3756592869758606,
+     "rest": 0.8443013429641724,
+     "novelty": 0.2857016324996948,
+     "contact": 0.023549851030111313
+    },
+    "near_screen_quarters": [
+     0.1006,
+     0.037,
+     0.0366,
+     0.0796
+    ],
+    "surprise_quarters": [
+     0.03918580291196995,
+     0.03219001131960831,
+     0.04017552036488632,
+     0.03167523016512714
+    ],
+    "ate_quarters": [
+     0.0062,
+     0.0098,
+     0.0098,
+     0.008
+    ],
+    "comfort_quarters": [
+     0.0432,
+     0.315,
+     0.299,
+     0.1716
+    ],
+    "severe_quarters": [
+     0.6984,
+     0.2566,
+     0.2816,
+     0.4656
+    ],
+    "ate_total": 169,
+    "median_cycle_ms": 3.2806580002215924,
+    "p95_cycle_ms": 5.165761700391158,
+    "progress_windows": 378,
+    "mean_relief": 0.0078054640746569905,
+    "action_counts": [
+     2765,
+     2754,
+     2777,
+     2712,
+     3355,
+     2377,
+     3260
+    ],
+    "run_id": null,
+    "reach": {
+     "attempts": 200,
+     "reached": 0.74,
+     "median_ratio": 3.0,
+     "mean_manhattan": 5.195
+    }
+   }
+  ]
+ }
+}
