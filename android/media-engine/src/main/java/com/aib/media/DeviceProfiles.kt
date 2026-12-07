@@ -50,7 +50,9 @@ object DeviceProfiles {
         val hdr = try {
             val d = (ctx.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(android.view.Display.DEFAULT_DISPLAY)
             if (Build.VERSION.SDK_INT >= 30) { val m = d.mode; w = m.physicalWidth; h = m.physicalHeight } else { val pt = android.graphics.Point(); @Suppress("DEPRECATION") d.getRealSize(pt); w = pt.x; h = pt.y }
-            @Suppress("DEPRECATION") d.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true
+            @Suppress("DEPRECATION")
+            val types = d.hdrCapabilities?.supportedHdrTypes
+            types?.isNotEmpty() == true
         } catch (e: Exception) { false }
         // neural times belong to the old app / system / pack: dropped. WebGPU is kept until the page engine reports again.
         return DeviceProfile(Npu.SOC, htp(ctx), emptyMap(), old?.webGpu == true, hdr, minOf(w, h), want, System.currentTimeMillis())

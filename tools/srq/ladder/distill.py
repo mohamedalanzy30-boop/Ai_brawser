@@ -8,7 +8,7 @@ Loss L1 (+ optional FFT and LPIPS terms), AdamW, warm-up + cosine LR, EMA of the
 Stronger recipe (run_all.sh PRESET=strong):
   --teacher-arch x4plus  target = Real-ESRGAN x4plus (RRDBNet, the app's picture model), stronger than x4v3; the student still
                          starts from x4v3's layers. x4plus is ~20x heavier, so it runs on the second GPU when there is one
-                         (Kaggle T4 x2) and feeds a replay buffer; the student reuses each teacher batch at most --max-reuse
+                         (two GPUs) and feeds a replay buffer; the student reuses each teacher batch at most --max-reuse
                          times, with a random flip / 90-degree turn applied to input and target together.
   --jpeg P               share of input crops JPEG-compressed (quality --jpeg-q) BEFORE the teacher sees them: web video is
                          compressed, so the student learns the teacher's clean-up of blocks and ringing, not only upscaling.

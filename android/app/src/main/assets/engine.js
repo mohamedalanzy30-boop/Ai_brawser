@@ -402,7 +402,7 @@ void main(){
   fsBtn.setAttribute('data-aib-fs', '1')
   fsBtn.style.cssText = 'position:fixed;z-index:2147483647;width:44px;height:44px;border-radius:22px;background:rgba(20,20,20,.72);' +
     'color:#fff;font:22px/44px sans-serif;text-align:center;display:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none'
-  let fsTarget = null; let lastTouch = 0; let fsOk = false
+  let fsTarget = null; let lastTouch = 0
   function playerBox (video) { // climb to the element that wraps the video + its controls
     const r = video.getBoundingClientRect(); let el = video
     for (let i = 0; i < 6 && el.parentElement && el.parentElement !== document.body; i++) {
@@ -421,7 +421,7 @@ void main(){
     else if (fsTarget.webkitEnterFullscreen) fsTarget.webkitEnterFullscreen()
   }
   fsBtn.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); enterFs() }, true)
-  const bump = (e) => { lastTouch = performance.now(); if (e && e.target === fsBtn) return }
+  const bump = () => { lastTouch = performance.now() }
   ;['touchstart', 'pointerdown', 'mousemove', 'click'].forEach(ev => document.addEventListener(ev, bump, { capture: true, passive: true }))
   /* ---------------- player controls: speed, PiP, lock, double-tap seek, swipe brightness/volume ---------------- */
   const NATIVE = window.AIBNative

@@ -47,8 +47,7 @@ jobs:
           # Optional: if anything here fails the app simply uses the float models.
           ( pip install --quiet --only-binary=:all: onnxruntime==1.29.0 imageio-ffmpeg &&  # 1.29 has the calibration cache quantize_qnn.py uses
             FFMPEG=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())") &&
-            for SRC in https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4 \
-                       https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_5MB.mp4 \
+            for SRC in https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_5MB.mp4 \
                        https://download.blender.org/peach/bigbuckbunny_movies/big_buck_bunny_480p_h264.mov; do
               "$FFMPEG" -loglevel error -y -i "$SRC" -t 600 \
                 -vf "select='not(mod(n\,10))',scale=640:360:flags=bicubic" -fps_mode vfr -frames:v 24 -f rawvideo -pix_fmt rgb24 "$RUNNER_TEMP/calib.rgb" \

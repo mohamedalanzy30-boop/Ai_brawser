@@ -99,6 +99,25 @@ object Ui {
         }
     }
 
+    /**
+     * Full screen for video: status and navigation bars hidden, a swipe from the edge shows them for a moment.
+     * [layoutBehind]: the window also draws under the bars (native player); the browser keeps its own insets.
+     */
+    fun immersive(w: android.view.Window, on: Boolean, layoutBehind: Boolean = false) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            if (layoutBehind) w.setDecorFitsSystemWindows(false)
+            val c = w.insetsController ?: return
+            if (on) { c.hide(android.view.WindowInsets.Type.systemBars()); c.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
+            else c.show(android.view.WindowInsets.Type.systemBars())
+        } else {
+            @Suppress("DEPRECATION")
+            val flags = if (!on) 0 else View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                (if (layoutBehind) View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE else 0)
+            @Suppress("DEPRECATION")
+            w.decorView.systemUiVisibility = flags
+        }
+    }
+
     /** Icon (button when [onClick] is set). [desc] is what TalkBack reads and what a long press shows. */
     fun icon(a: Activity, res: Int, tint: Int = LABEL, desc: String? = null, onClick: (() -> Unit)? = null) = ImageView(a).apply {
         setImageResource(res); imageTintList = ColorStateList.valueOf(tint); scaleType = ImageView.ScaleType.CENTER
@@ -113,6 +132,12 @@ object Ui {
 
     fun text(a: Activity, t: String, size: Float = 17f, color: Int = LABEL, bold: Boolean = false) = TextView(a).apply {
         text = t; textSize = size; setTextColor(color); if (bold) typeface = MEDIUM
+    }
+
+    /** TalkBack "checked" state (Android 16 replaced the boolean setter with a tri-state one). */
+    fun checked(info: android.view.accessibility.AccessibilityNodeInfo, on: Boolean) {
+        if (Build.VERSION.SDK_INT >= 36) info.setChecked(if (on) android.view.accessibility.AccessibilityNodeInfo.CHECKED_STATE_TRUE else android.view.accessibility.AccessibilityNodeInfo.CHECKED_STATE_FALSE)
+        else @Suppress("DEPRECATION") info.setChecked(on)
     }
 
     /** iOS switch look: white thumb, green track when on. */
@@ -157,7 +182,7 @@ object Ui {
             r.accessibilityDelegate = object : View.AccessibilityDelegate() {
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = Switch::class.java.name; info.isCheckable = true; info.isChecked = sw.isChecked; info.text = title
+                    info.className = Switch::class.java.name; info.isCheckable = true; checked(info, sw.isChecked); info.text = title
                 }
             }
         }
@@ -238,7 +263,7 @@ object Ui {
                 liquidPress(this)
                 accessibilityDelegate = object : View.AccessibilityDelegate() {
                     override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(host, info); info.className = android.widget.RadioButton::class.java.name; info.isCheckable = true; info.isChecked = host.isSelected
+                        super.onInitializeAccessibilityNodeInfo(host, info); info.className = android.widget.RadioButton::class.java.name; info.isCheckable = true; checked(info, host.isSelected)
                     }
                 }
             }

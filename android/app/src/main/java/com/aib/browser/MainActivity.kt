@@ -326,7 +326,7 @@ class MainActivity : Activity() {
             .putExtra("url", m.url).putExtra("hls", m.hls).putExtra("referer", m.referer ?: page)
             .putExtra("ua", web.settings.userAgentString).putExtra("cookie", CookieManager.getInstance().getCookie(m.url) ?: "")
             .putExtra("pos", pos).putExtra("title", web.title ?: "").putExtra("page", page)
-            .putExtra(PlayerActivity.EXTRA_DATA_SAVER, on("dataSaver") && profile360Realtime()), PLAYER_REQ)
+            .putExtra(PlayerActivity.EXTRA_DATA_SAVER, on("dataSaver") && MediaGlue.realtime360(this)), PLAYER_REQ)
     }
 
     /** Small bridge for the in-page player controls. Every method is harmless if a page calls it. */
@@ -393,9 +393,6 @@ class MainActivity : Activity() {
         if (inPip) content.setPadding(0, 0, 0, 0) else content.requestApplyInsets()
         web.evaluateJavascript("window.__aibPip&&window.__aibPip($inPip)", null)
     }
-
-    /* ======================= protection ======================= */
-    private fun cleanUrl(u: Uri): Uri? = UrlCleaner.cleanUrl(u)
 
     /* ======================= privacy: sites and trackers cannot collect and sell your data ======================= */
     /** "Do not sell or share my data" (Global Privacy Control, legally binding in several US states) + Do Not Track, on pages the app opens */
@@ -683,10 +680,6 @@ class MainActivity : Activity() {
         if (!gate.onResult(requestCode)) super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
-    /* ======================= data saver ======================= */
-    /** True only when this phone's saved DeviceProfile measured 360p neural SR in real time (DeviceProfile.realtime(640, 360)). */
-    private fun profile360Realtime(): Boolean = MediaGlue.realtime360(this)
-
     /** Settings > عام > «اختبار الذكاء الاصطناعي»: the built-in 360p clip through the native player, with a copyable report. */
     private fun openSelfTest() = startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_SELFTEST, true))
 
@@ -854,11 +847,6 @@ class MainActivity : Activity() {
         fwdBtn.alpha = if (web.canGoForward()) 1f else 0.35f; fwdBtn.isEnabled = web.canGoForward()
     }
 
-    /** WebView tells every site which app is browsing (X-Requested-With: com.aib.browser), a free tracking id: switched off */
-    private fun noAppId(s: WebSettings) {
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, emptySet())
-    }
-
     /** Everything a page WebView needs; every tab's WebView goes through here (the tab on screen is [web]). */
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun setupWebView(w: WebView) {
@@ -882,7 +870,7 @@ class MainActivity : Activity() {
             }
         }
         w.settings.apply {
-            javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true
+            javaScriptEnabled = true; domStorageEnabled = true
             // data saver: videos start only when you tap play (pages cannot autoplay)
             mediaPlaybackRequiresUserGesture = on("noAutoplay")
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -892,7 +880,8 @@ class MainActivity : Activity() {
             // text follows the phone's font size setting (or the size picked in ✨), and desktop-only pages get readable
             // text the way Chrome does it (font boosting) instead of tiny zoomed-out text
             textZoom = textZoomNow()
-            @Suppress("DEPRECATION") layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
+            @Suppress("DEPRECATION")
+            layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
             setSupportMultipleWindows(true); javaScriptCanOpenWindowsAutomatically = false
             offscreenPreRaster = true
             // look like Chrome, not like an embedded WebView: Google sign-in and some sites refuse WebViews
@@ -900,7 +889,6 @@ class MainActivity : Activity() {
             // location: the site asks, the person answers (site rule: ask / allow / block); before, it was always off
             allowFileAccess = false; allowContentAccess = false; setGeolocationEnabled(true)
             if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) WebSettingsCompat.setSafeBrowsingEnabled(this, true)
-            noAppId(this)
         }
         // dark mode + third-party cookies (allowed unless a site blocks them: embedded movie players and sign-in need them;
         // trackers are cut by the host list); set again for every page by applySite
@@ -924,8 +912,7 @@ class MainActivity : Activity() {
             customView = view; customCallback = cb
             content.addView(view, FrameLayout.LayoutParams(-1, -1))
             content.setPadding(0, 0, 0, 0)
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            Ui.immersive(window, true)
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             keepScreenOn(true)
             if (on("brightness")) window.attributes = window.attributes.also { it.screenBrightness = 1f }
@@ -965,7 +952,7 @@ class MainActivity : Activity() {
             val strict = popupsFor(tabHost(view))
             if (strict && !isUserGesture) { popupsBlocked++; addLog("[AIB] blocked pop-up (no tap)"); return false }
             val pw = WebView(this@MainActivity)
-            pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = web.settings.userAgentString; setSupportMultipleWindows(false); noAppId(this) }
+            pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = web.settings.userAgentString; setSupportMultipleWindows(false) }
             CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
             var decided = false
             pw.webViewClient = object : WebViewClient() {
@@ -1083,7 +1070,7 @@ class MainActivity : Activity() {
             }
             if (req.isForMainFrame && isAdult(req.url.host)) { blockedPage(req.url.host, view); return true }
             if (req.isForMainFrame && on("protect")) {
-                val clean = cleanUrl(req.url)
+                val clean = UrlCleaner.cleanUrl(req.url)
                 if (scheme == "http" && !req.isRedirect && req.url.host !in noHttps) { req.url.host?.let { upgraded.add(it) }; load((clean ?: req.url).buildUpon().scheme("https").build().toString(), view); return true }
                 if (clean != null) { load(clean.toString(), view); return true }
             }
@@ -1137,8 +1124,8 @@ class MainActivity : Activity() {
     }
 
     /* ======================= stealth blocking: sites cannot tell that ads were blocked ======================= */
-    /** Known ad / tracking libraries are swapped for silent stand-ins that "work" (assets/surrogates). */
     /**
+     * Known ad / tracking libraries are swapped for silent stand-ins that "work" (assets/surrogates).
      * A blocked request gets a normal-looking "200 OK" of the right kind instead of an error: scripts load (as harmless stand-ins
      * or empty), images are a transparent pixel, frames are an empty page. Anti-adblock checks that watch for failed loads see nothing.
      */
@@ -1240,7 +1227,7 @@ class MainActivity : Activity() {
         customView?.let { content.removeView(it) }
         customView = null
         customCallback?.onCustomViewHidden(); customCallback = null
-        @Suppress("DEPRECATION") window.decorView.systemUiVisibility = 0
+        Ui.immersive(window, false)
         window.attributes = window.attributes.also { it.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         keepScreenOn(videoPlaying)
@@ -1267,7 +1254,7 @@ class MainActivity : Activity() {
             }
             MediaGlue.settings(this, col) // player mode (heat / battery), device profile, NPU pack
             Ui.Group(this, col, "توفير الباقة", "يختار المشغّل الأصلي 360p تلقائياً، فقط إذا أثبت قياس جوالك أنه يحسّن 360p بالذكاء الاصطناعي في الوقت الحقيقي" +
-                (if (profile360Realtime()) " (جوالك يستطيع)." else ". لم يثبت ذلك بعد على هذا الجوال، فيبقى المشغّل على الجودة التلقائية.")).apply {
+                (if (MediaGlue.realtime360(this)) " (جوالك يستطيع)." else ". لم يثبت ذلك بعد على هذا الجوال، فيبقى المشغّل على الجودة التلقائية.")).apply {
                 toggle("توفير الباقة", on("dataSaver")) { set("dataSaver", it) }
             }
             Ui.Group(this, col, "الخصوصية والحماية").apply {
@@ -1493,7 +1480,7 @@ class MainActivity : Activity() {
         return when (d) {
             today -> "اليوم"
             yesterday -> "أمس"
-            else -> java.text.SimpleDateFormat("EEEE d/M", java.util.Locale("ar")).format(java.util.Date(t)).replace(Regex("[٠-٩]")) { (it.value[0] - '٠').toString() }
+            else -> java.text.SimpleDateFormat("EEEE d/M", java.util.Locale.forLanguageTag("ar")).format(java.util.Date(t)).replace(Regex("[٠-٩]")) { (it.value[0] - '٠').toString() }
         }
     }
 
@@ -1723,8 +1710,6 @@ class MainActivity : Activity() {
     @Deprecated("Android 12 and older only")
     override fun onBackPressed() { if (!goBackOnce()) leaveApp(isTaskRoot && intent?.action == Intent.ACTION_MAIN) }
 
-    /** The browser is fully hidden (native player on top, or the app in the background but not in PiP): page timers stop,
-     *  so site players stop buffering and scripts stop using battery and data. */
     /* ======================= stale page: the site's own files come back as HTML ======================= */
     // A page shown from the cache (a restored session, back/forward) whose session token or anti-bot cookie has expired:
     // the site answers its own .css/.js with an HTML page (login / challenge / error), so nothing works ("jQuery is not defined").
