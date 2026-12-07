@@ -25,8 +25,13 @@ object Ui {
      * Liquid glass: translucent tinted glass with a light rim and a sheen, floating bars. Text colours are checked
      * (WCAG AA) on the worst case: a white page dimmed behind a sheet, seen through the glass card.
      */
-    const val BG = 0xFF000000.toInt()            // systemBackground (dark)
-    const val SHEET = 0xF21C1C1E.toInt()         // 95%: frosted, but a busy page behind never shows through the text
+    /** Brand navy of the logo (icon background, splash screen, window): the app's own background. */
+    const val BG = 0xFF0F1525.toInt()
+    /** Opaque raised surface on BG (pop-up windows, the pull-to-refresh disc). */
+    const val SURFACE = 0xFF182035.toInt()
+    const val SHEET = 0xF2141B2E.toInt()         // 95%: frosted navy, a busy page behind never shows through the text
+    /** Glass bars: dark navy tint that keeps white text readable on white pages (about 6.5:1 over white). */
+    const val GLASS = 0xB8141B2E.toInt()
     const val CARD = 0x1AFFFFFF
     const val FIELD = 0x1FFFFFFF
     const val SEPARATOR = 0x24FFFFFF
@@ -34,13 +39,15 @@ object Ui {
     const val SECONDARY = 0xFFAEAEB2.toInt()     // 4.8:1 on CARD
     const val CHEVRON = 0xFF98989D.toInt()       // graphics need 3:1
     const val LINK = 0xFF6CB4FF.toInt()          // 4.9:1 on CARD
-    const val BLUE = 0xFF0A84FF.toInt()
+    /** Logo cyan-blue: accents, progress, the selected tab. */
+    const val BLUE = 0xFF3DA5F0.toInt()
     /** Toolbar icons: white, as on tinted glass bars. */
     const val ACTION = LABEL
-    const val GREEN = 0xFF30D158.toInt()
     const val RED = 0xFFFF8A80.toInt()           // 4.8:1 on CARD
     const val RIPPLE = 0x33FFFFFF
-    const val AI = 0xFFBF5AF2.toInt()            // systemPurple, used for the AI features
+    const val AI = 0xFFA27BF5.toInt()            // logo violet, used for the AI features
+    /** The logo's sweep, cyan to violet (progress line, start page, highlights). */
+    val BRAND = intArrayOf(0xFF4FC3F7.toInt(), 0xFF5B7CF0.toInt(), 0xFF9B6BF2.toInt())
     val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
     fun dp(a: Activity, v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), a.resources.displayMetrics).toInt()
@@ -84,7 +91,7 @@ object Ui {
         @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
     }
     /** Glass with the same radius on every corner (bars, pills, cards). Tint: dark glass that keeps white text readable on white pages. */
-    fun glass(a: Activity, r: Int, tint: Int = 0xB81C1C1E.toInt()) =
+    fun glass(a: Activity, r: Int, tint: Int = GLASS) =
         GlassDrawable(a.resources.displayMetrics.density, tint, FloatArray(8) { dp(a, r).toFloat() }, a.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
 
     /** Glass press: the control swells a little with a springy overshoot and settles back, like a drop of liquid. */
@@ -119,10 +126,29 @@ object Ui {
         }
     }
 
+    /**
+     * System bars + keyboard (+ camera cutout) of [i] as a Rect, on every Android version the app installs on:
+     * getInsets(Type) is Android 11+, older versions report the same through the system-window insets.
+     */
+    fun bars(i: android.view.WindowInsets, cutout: Boolean = false): android.graphics.Rect {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val t = android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime() or (if (cutout) android.view.WindowInsets.Type.displayCutout() else 0)
+            return i.getInsets(t).let { android.graphics.Rect(it.left, it.top, it.right, it.bottom) }
+        }
+        @Suppress("DEPRECATION") val r = android.graphics.Rect(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom)
+        if (cutout && Build.VERSION.SDK_INT >= 28) i.displayCutout?.let { c ->
+            r.set(maxOf(r.left, c.safeInsetLeft), maxOf(r.top, c.safeInsetTop), maxOf(r.right, c.safeInsetRight), maxOf(r.bottom, c.safeInsetBottom))
+        }
+        return r
+    }
+    /** The insets are used up (children do not pad again). */
+    fun consumed(i: android.view.WindowInsets): android.view.WindowInsets =
+        if (Build.VERSION.SDK_INT >= 30) android.view.WindowInsets.CONSUMED else @Suppress("DEPRECATION") i.consumeSystemWindowInsets()
+
     /** Icon (button when [onClick] is set). [desc] is what TalkBack reads and what a long press shows. */
     fun icon(a: Activity, res: Int, tint: Int = LABEL, desc: String? = null, onClick: (() -> Unit)? = null) = ImageView(a).apply {
         setImageResource(res); imageTintList = ColorStateList.valueOf(tint); scaleType = ImageView.ScaleType.CENTER
-        if (desc != null) { contentDescription = desc; if (Build.VERSION.SDK_INT >= 26) tooltipText = desc }
+        if (desc != null) { contentDescription = desc; tooltipText = desc }
         else importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         if (onClick != null) {
             setOnClickListener { ActionLog.run(desc ?: "زر") { onClick() } } // only problems are logged, not taps
@@ -135,17 +161,18 @@ object Ui {
         text = t; textSize = size; setTextColor(color); if (bold) typeface = MEDIUM
     }
 
-    /** TalkBack "checked" state (Android 16 replaced the boolean setter with a tri-state one). */
-    fun checked(info: android.view.accessibility.AccessibilityNodeInfo, on: Boolean) {
-        if (Build.VERSION.SDK_INT >= 36) info.setChecked(if (on) android.view.accessibility.AccessibilityNodeInfo.CHECKED_STATE_TRUE else android.view.accessibility.AccessibilityNodeInfo.CHECKED_STATE_FALSE)
-        else @Suppress("DEPRECATION") info.setChecked(on)
-    }
+    /**
+     * TalkBack "checked" state. Android 16 added a tri-state setter and deprecated the boolean one, which still works there
+     * (it maps to checked / unchecked); one call for every version, and it compiles against older SDKs (UI harness).
+     */
+    @Suppress("DEPRECATION")
+    fun checked(info: android.view.accessibility.AccessibilityNodeInfo, on: Boolean) { info.isChecked = on }
 
-    /** iOS switch look: white thumb, green track when on. */
+    /** iOS switch look: white thumb, brand-blue track when on. */
     fun switch(a: Activity, on: Boolean, onChange: (Boolean) -> Unit) = Switch(a).apply {
         isChecked = on
         thumbTintList = ColorStateList.valueOf(Color.WHITE)
-        trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(GREEN, 0x40FFFFFF))
+        trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(BLUE, 0x40FFFFFF))
         trackTintMode = android.graphics.PorterDuff.Mode.SRC
         setOnCheckedChangeListener { _, c -> onChange(c) }
     }
@@ -227,6 +254,41 @@ object Ui {
         }
     }
 
+    /** One button of [actionGrid]: icon, short label, [on] = a switch that is on (filled in brand blue). */
+    class Action(val icon: Int, val label: String, val on: Boolean = false, val onClick: () -> Unit)
+
+    /**
+     * Page actions as a grid of round glass buttons (4 per row) with their names underneath, like the share sheets of
+     * iOS / One UI: big targets, one glance. Each tap runs through the problems log like every other button.
+     */
+    fun actionGrid(a: Activity, parent: LinearLayout, items: List<Action>) {
+        val grid = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(a, 12), 0, 0) }
+        for (rowItems in items.chunked(4)) {
+            val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+            for (it in rowItems) {
+                val cell = LinearLayout(a).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(a, 6), 0, dp(a, 6))
+                    contentDescription = it.label + if (it.on) "، مفعّل" else ""; isClickable = true
+                    setOnClickListener { _ -> ActionLog.run(it.label) { it.onClick() } }
+                    background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(RIPPLE), null, round(a, Color.WHITE, 16))
+                }
+                val circle = android.widget.FrameLayout(a).apply {
+                    background = if (it.on) round(a, BLUE, 26) else glass(a, 26, 0x33FFFFFF); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    addView(icon(a, it.icon, LABEL), android.widget.FrameLayout.LayoutParams(dp(a, 24), dp(a, 24), Gravity.CENTER))
+                }
+                liquidPress(cell)
+                cell.addView(circle, LinearLayout.LayoutParams(dp(a, 52), dp(a, 52)))
+                cell.addView(text(a, it.label, 12f, if (it.on) LINK else LABEL).apply {
+                    gravity = Gravity.CENTER; maxLines = 2; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO; setPadding(dp(a, 2), dp(a, 6), dp(a, 2), 0)
+                }, LinearLayout.LayoutParams(-1, -2))
+                row.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            repeat(4 - rowItems.size) { row.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f)) }
+            grid.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+        parent.addView(grid, LinearLayout.LayoutParams(-1, -2))
+    }
+
     /** Frame whose height follows its width (page thumbnails keep the shape of the captured page). */
     class Ratio(a: Activity, private val ratio: Float) : android.widget.FrameLayout(a) {
         override fun onMeasure(w: Int, h: Int) {
@@ -243,6 +305,34 @@ object Ui {
             gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             background = round(a, colors[Math.floorMod(name.hashCode(), colors.size)], 10, 0x33FFFFFF)
         }
+    }
+
+    /**
+     * Snackbar: a glass capsule that rises from the bottom of [host] for [ms], with an optional action (open, undo...).
+     * One at a time: a new one replaces the one on screen. TalkBack reads it out.
+     */
+    fun snack(a: Activity, host: android.widget.FrameLayout, msg: String, action: String? = null, bottomPx: Int = 0, ms: Long = 4_000, onAction: (() -> Unit)? = null) {
+        host.findViewWithTag<View>("aib-snack")?.let { host.removeView(it) }
+        val bar = LinearLayout(a).apply {
+            tag = "aib-snack"; orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = glass(a, 22, 0xE6141B2E.toInt()); setPaddingRelative(dp(a, 18), 0, dp(a, if (action != null) 6 else 18), 0)
+            minimumHeight = dp(a, 48); elevation = dp(a, 6).toFloat(); isClickable = true
+        }
+        // a polite live region: TalkBack reads the message when its text is set, after the bar is on screen
+        val label = text(a, "", 15f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        bar.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+        val hide = Runnable { bar.animate().alpha(0f).translationY(dp(a, 24).toFloat()).setDuration(180).withEndAction { host.removeView(bar) }.start() }
+        if (action != null && onAction != null) bar.addView(text(a, action, 15f, LINK, bold = true).apply {
+            gravity = Gravity.CENTER; setPadding(dp(a, 14), 0, dp(a, 14), 0)
+            background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(RIPPLE), null, round(a, Color.WHITE, 18))
+            setOnClickListener { bar.removeCallbacks(hide); hide.run(); ActionLog.run(action) { onAction() } }
+        }, LinearLayout.LayoutParams(-2, dp(a, 44)))
+        host.addView(bar, android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(a, 16), 0, dp(a, 16), bottomPx + dp(a, 12)) })
+        bar.alpha = 0f; bar.translationY = dp(a, 24).toFloat()
+        bar.animate().alpha(1f).translationY(0f).setDuration(260).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        label.text = msg
+        bar.postDelayed(hide, ms)
     }
 
     /** Empty-list message, centred in the sheet (instead of an empty card). */
@@ -320,7 +410,7 @@ object Ui {
         dlg.setContentView(outer)
         dlg.window?.apply {
             // without system blur (battery saver, older Android) the glass is nearly opaque so text stays readable
-            setBackgroundDrawable(GradientDrawable().apply { setColor(if (!blur) 0xF51C1C1E.toInt() else SHEET); cornerRadii = radii })
+            setBackgroundDrawable(GradientDrawable().apply { setColor(if (!blur) 0xF5141B2E.toInt() else SHEET); cornerRadii = radii })
             setGravity(Gravity.BOTTOM)
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, if (full) maxH else ViewGroup.LayoutParams.WRAP_CONTENT)
             setWindowAnimations(android.R.style.Animation_InputMethod)

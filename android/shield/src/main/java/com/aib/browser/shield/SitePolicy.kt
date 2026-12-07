@@ -22,6 +22,8 @@ data class SitePolicy(
     val camera: Perm = Perm.ASK,
     val mic: Perm = Perm.ASK,
     val location: Perm = Perm.ASK,
+    /** «نسخة سطح المكتب»: the site gets a desktop browser's identity (full site instead of the mobile one) */
+    val desktop: Boolean? = null,
 ) {
     val isDefault get() = this == SitePolicy()
 
@@ -33,7 +35,7 @@ data class SitePolicy(
 
     fun toJson(): JSONObject = JSONObject().apply {
         fun b(k: String, v: Boolean?) { if (v != null) put(k, v) }
-        b("ab", adblock); b("en", enhance); b("dk", dark); b("tc", thirdPartyCookies); b("pp", popups); b("fp", antiFp); b("ck", cookieBanner)
+        b("ab", adblock); b("en", enhance); b("dk", dark); b("tc", thirdPartyCookies); b("pp", popups); b("fp", antiFp); b("ck", cookieBanner); b("dt", desktop)
         if (camera != Perm.ASK) put("cam", camera.name)
         if (mic != Perm.ASK) put("mic", mic.name)
         if (location != Perm.ASK) put("loc", location.name)
@@ -43,7 +45,7 @@ data class SitePolicy(
         fun fromJson(o: JSONObject): SitePolicy {
             fun b(k: String): Boolean? = if (o.has(k)) o.optBoolean(k) else null
             fun p(k: String): Perm = try { Perm.valueOf(o.optString(k, "ASK")) } catch (e: Exception) { Perm.ASK }
-            return SitePolicy(b("ab"), b("en"), b("dk"), b("tc"), b("pp"), b("fp"), b("ck"), p("cam"), p("mic"), p("loc"))
+            return SitePolicy(b("ab"), b("en"), b("dk"), b("tc"), b("pp"), b("fp"), b("ck"), p("cam"), p("mic"), p("loc"), b("dt"))
         }
     }
 }

@@ -101,7 +101,7 @@ object BrowseSheets {
         fun pick(i: Int) { if (!done) { done = true; decide(i) } }
         val s = Ui.sheet(a, "طلب إذن") { col, dlg ->
             col.addView(Ui.badge(a, host), LinearLayout.LayoutParams(Ui.dp(a, 44), Ui.dp(a, 44)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; topMargin = Ui.dp(a, 8) })
-            col.addView(Ui.text(a, "⁨$host⁩ يريد استخدام $what", 17f, bold = true).apply { gravity = android.view.Gravity.CENTER; setPadding(Ui.dp(a, 16), Ui.dp(a, 12), Ui.dp(a, 16), 0) })
+            col.addView(Ui.text(a, "\u2068$host\u2069 يريد استخدام $what", 17f, bold = true).apply { gravity = android.view.Gravity.CENTER; setPadding(Ui.dp(a, 16), Ui.dp(a, 12), Ui.dp(a, 16), 0) })
             col.addView(Ui.text(a, "تستطيع تغيير هذا لاحقاً من زر الحماية في شريط العنوان.", 13f, Ui.SECONDARY).apply { gravity = android.view.Gravity.CENTER; setPadding(Ui.dp(a, 16), Ui.dp(a, 6), Ui.dp(a, 16), 0) })
             Ui.Group(a, col, null).apply {
                 action("السماح هذه المرة") { pick(0); dlg.dismiss() }

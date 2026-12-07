@@ -19,7 +19,6 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -58,8 +57,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.FileNotFoundException
 
-private const val ASSET_HOST = "appassets.min.local"
-private const val HOME = "https://www.google.com"
+private const val ASSET_HOST = StartPage.HOST
 private const val FILE_REQ = 41
 private const val PLAYER_REQ = 42
 
@@ -114,10 +112,12 @@ class MainActivity : Activity() {
     }
     private fun logText(): String {
         val wv = WebViewCompat.getCurrentWebViewPackage(this)
-        val d = windowManager.defaultDisplay
-        val hdr = d.hdrCapabilities?.supportedHdrTypes?.joinToString { when (it) { 1 -> "DolbyVision"; 2 -> "HDR10"; 3 -> "HLG"; 4 -> "HDR10+"; else -> "$it" } } ?: "none"
-        val m = android.util.DisplayMetrics().also { d.getRealMetrics(it) }
-        val head = "display=${m.widthPixels}x${m.heightPixels} dpi=${m.densityDpi} refresh=${Math.round(d.refreshRate)}Hz hdr=$hdr\n" +
+        @Suppress("DEPRECATION") val d = (if (android.os.Build.VERSION.SDK_INT >= 30) try { display } catch (e: Exception) { null } else null) ?: windowManager.defaultDisplay
+        @Suppress("DEPRECATION") val hdrTypes = if (android.os.Build.VERSION.SDK_INT >= 34) d.mode.supportedHdrTypes else d.hdrCapabilities?.supportedHdrTypes
+        val hdr = hdrTypes?.takeIf { it.isNotEmpty() }?.joinToString { when (it) { 1 -> "DolbyVision"; 2 -> "HDR10"; 3 -> "HLG"; 4 -> "HDR10+"; else -> "$it" } } ?: "none"
+        val size = if (android.os.Build.VERSION.SDK_INT >= 30) windowManager.maximumWindowMetrics.bounds.let { "${it.width()}x${it.height()}" }
+            else @Suppress("DEPRECATION") android.util.DisplayMetrics().also { d.getRealMetrics(it) }.let { "${it.widthPixels}x${it.heightPixels}" }
+        val head = "display=$size dpi=${resources.displayMetrics.densityDpi} refresh=${Math.round(d.refreshRate)}Hz hdr=$hdr\n" +
             "AI Browser ${packageManager.getPackageInfo(packageName, 0).versionName} | ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) | WebView ${wv?.versionName}\n" +
             "config=${config()}\nadblock=${if (adblockOn) "on" else "off"} hosts=${adHosts.size} adult=${adultHosts.size} blocked=$blocked popups=$popupsBlocked\n" +
             "tabs=${tabs.list.size} live=${tabs.liveViews().size}/${tabs.limit} sites=${policies.map.size}\nurl=${web.url}\n"
@@ -134,7 +134,6 @@ class MainActivity : Activity() {
     )
     /** search engines: Google keeps the old behaviour; DuckDuckGo and Startpage do not build a profile of your searches */
     private val engineLabels = arrayOf("Google", "DuckDuckGo", "Startpage")
-    private val engineHome = arrayOf(HOME, "https://duckduckgo.com/", "https://www.startpage.com/")
     private val engineSearch = arrayOf("https://www.google.com/search?q=", "https://duckduckgo.com/?q=", "https://www.startpage.com/sp/search?query=")
     private fun engine() = prefs.getInt("engine", 0).coerceIn(0, engineLabels.size - 1)
     private val zooms = intArrayOf(0, 90, 110, 125)
@@ -155,6 +154,12 @@ class MainActivity : Activity() {
     @Volatile private var adHosts: Set<String> = emptySet()
     @Volatile private var adultHosts: Set<String> = emptySet()
     @Volatile private var blocked = 0
+    /** Ads and trackers blocked since the app was installed (start page): saved when the app goes to the background. */
+    private fun blockedTotal(): Long = prefs.getLong("blockedTotal", 0L) + blocked - blockedSaved
+    @Volatile private var blockedSaved = 0
+    private fun saveBlocked() { val n = blocked; prefs.edit().putLong("blockedTotal", prefs.getLong("blockedTotal", 0L) + n - blockedSaved).apply(); blockedSaved = n }
+    /** The logo (assets/brand, shared with the start page) for native views: welcome sheet, start-page cards. */
+    private val brandLogo: Bitmap? by lazy { try { assets.open("brand/logo.webp").use { android.graphics.BitmapFactory.decodeStream(it) } } catch (e: Exception) { null } }
     @Volatile private var popupsBlocked = 0
     @Volatile private var adblockOn = true
     @Volatile private var adultOn = false
@@ -215,10 +220,39 @@ class MainActivity : Activity() {
     private fun enhanceFor(host: String?) = policy(host).enhance ?: on("enabled")
     /** third-party cookies stay allowed unless a site is set to block them: embedded movie players and sign-in need them */
     private fun thirdPartyFor(host: String?) = policy(host).thirdPartyCookies ?: true
-    /** Dark mode and third-party cookies for the page about to load in [w] (set on every navigation). */
+    /** Dark mode, third-party cookies and mobile / desktop site for the page about to load in [w] (set on every navigation). */
     private fun applySite(w: WebView, host: String?) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, darkFor(host))
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, thirdPartyFor(host))
+        applyDesktop(w, policy(host).desktop == true)
+    }
+
+    /* ---- «نسخة سطح المكتب» (per site, menu ✨): the site sees a desktop Chrome on Linux, as Chrome's "desktop site" does ---- */
+    /** The phone's Chrome-like identity (set up in [setupWebView]) and its client hints. */
+    private var mobileUa: String? = null
+    private var mobileMeta: androidx.webkit.UserAgentMetadata? = null
+    private fun desktopUa(mobile: String) = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+        (Regex("Chrome/[\\d.]+").find(mobile)?.value ?: "Chrome/131.0.0.0") + " Safari/537.36"
+    private fun applyDesktop(w: WebView, desktop: Boolean) {
+        val m = mobileUa ?: return
+        val ua = if (desktop) desktopUa(m) else m
+        if (w.settings.userAgentString == ua) return
+        w.settings.userAgentString = ua // used from the next navigation on
+        // Sec-CH-UA-Mobile / navigator.userAgentData must agree with the string, or sites still send the phone page
+        val meta = mobileMeta ?: return
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
+        try {
+            WebSettingsCompat.setUserAgentMetadata(w.settings, if (!desktop) meta else
+                androidx.webkit.UserAgentMetadata.Builder(meta).setMobile(false).setPlatform("Linux").setPlatformVersion("").setModel("").build())
+        } catch (e: Exception) { addLog("[AIB] desktop client hints: $e") }
+    }
+    private fun toggleDesktop() {
+        val url = web.url ?: return
+        val host = Uri.parse(url).host ?: return
+        val on = policy(host).desktop != true
+        setPolicy(host, policy(host).copy(desktop = if (on) true else null))
+        snack(if (on) "نسخة سطح المكتب لـ ${host.removePrefix("www.")}" else "عادت نسخة الجوال")
+        load(url) // same address again, now with the other identity
     }
 
     private fun site(host: String?) = HostLists.site(host)
@@ -314,7 +348,7 @@ class MainActivity : Activity() {
     private fun launchNative(m: Media?, src: String, posSec: Double) {
         if (m == null) {
             addLog("[AIB] native player: no video address found (src=${src.take(40)}, seen=${media.size})")
-            Toast.makeText(this, "لم أجد رابط الفيديو الحقيقي (قد يكون محمياً)", Toast.LENGTH_LONG).show(); return
+            snack("لم أجد رابط الفيديو الحقيقي (قد يكون محمياً)"); return
         }
         val page = web.url ?: ""
         val saved = Resume.position(this, page)
@@ -368,8 +402,39 @@ class MainActivity : Activity() {
         }
         @android.webkit.JavascriptInterface fun pip() { ui.post { if (front()) enterPip() } }
         @android.webkit.JavascriptInterface fun pullOk(ok: Boolean) { pullOk = ok }
+        /* blob: downloads (saveBlob): only with the one-time key the app gave the page for a download the person started */
+        @android.webkit.JavascriptInterface fun blobStart(key: String, size: Double, type: String) {
+            val j = blobJobs[key] ?: return
+            if (size > 2e9) { blobJobs.remove(key); ui.post { downloadFailed(java.io.IOException("file over 2 GB")) }; return }
+            val mime = type.ifBlank { j.mime }
+            try { j.target = Saver.create(this@MainActivity, Saver.nameFor(j.name, mime), mime) } catch (e: Exception) { blobJobs.remove(key); ui.post { downloadFailed(e) } }
+        }
+        @android.webkit.JavascriptInterface fun blobChunk(key: String, b64: String) {
+            val j = blobJobs[key] ?: return; val tg = j.target ?: return
+            try { val b = android.util.Base64.decode(b64, android.util.Base64.DEFAULT); tg.out.write(b); j.bytes += b.size }
+            catch (e: Exception) { blobJobs.remove(key); Saver.finish(this@MainActivity, tg, false); ui.post { downloadFailed(e) } }
+        }
+        @android.webkit.JavascriptInterface fun blobEnd(key: String, ok: Boolean) {
+            val j = blobJobs.remove(key) ?: return; val tg = j.target
+            if (tg == null || !ok) { tg?.let { Saver.finish(this@MainActivity, it, false) }; ui.post { downloadFailed(null) }; return }
+            val uri = Saver.finish(this@MainActivity, tg, true)
+            ui.post { saved(tg, uri) }
+        }
+        /** navigator.share() for sites (WebView has none): the phone's share sheet, where the person picks or cancels. */
+        @android.webkit.JavascriptInterface fun share(title: String, text: String, url: String) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (!front() || now - lastShare < 2_000) return // one sheet at a time; background tabs cannot pop it up
+            lastShare = now
+            ui.post { shareText(title, listOf(text, url).filter { it.isNotBlank() }.joinToString("\n")) }
+        }
         /** playing film position (any frame), kept for restoring the session after Android closes the app */
         @android.webkit.JavascriptInterface fun position(t: Double, dur: Double) { if (front() && t > 5 && dur - t > 20) { sessPos = t; sessPage = pageUrl } }
+    }
+
+    @Volatile private var lastShare = 0L
+    private fun shareText(subject: String, text: String) {
+        try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text), "مشاركة")) }
+        catch (e: Exception) { ActionLog.problem(ActionLog.Kind.FAIL, "مشاركة", ActionLog.describe(e)) }
     }
 
     /** The screen must not go dark while a video plays (the phone's sleep timer ignores web video). */
@@ -397,7 +462,20 @@ class MainActivity : Activity() {
     /* ======================= privacy: sites and trackers cannot collect and sell your data ======================= */
     /** "Do not sell or share my data" (Global Privacy Control, legally binding in several US states) + Do Not Track, on pages the app opens */
     private fun privacyHeaders(): Map<String, String> = if (on("gpc")) mapOf("Sec-GPC" to "1", "DNT" to "1") else emptyMap()
-    private fun load(url: String, w: WebView = web) { applySite(w, Uri.parse(url).host); w.loadUrl(url, privacyHeaders()) }
+    private fun load(url: String, w: WebView = web) { applySite(w, Uri.parse(url).host); if (w === web) mainTarget = url; w.loadUrl(url, privacyHeaders()) }
+
+    /* ======================= error pages ======================= */
+    /** The page on screen that failed (its error page is shown under its address), or null. */
+    private var errorPageFor: String? = null
+    private var errorLoading = false
+    /** The address the tab on screen is going to (for telling a page's certificate error from a picture's). */
+    @Volatile private var mainTarget: String? = null
+    private fun online() = try { (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).activeNetwork != null } catch (e: Exception) { true }
+    /** A site's page (not the start page, not an error page): what bookmarks, saving, printing and site settings act on. */
+    private fun isWebPage(url: String?) = url != null && (url.startsWith("https://") || url.startsWith("http://")) && !StartPage.isStart(url) && url != errorPageFor
+    private fun showErrorPage(w: WebView, url: String, html: String) { errorLoading = true; w.loadDataWithBaseURL(url, html, "text/html", "utf-8", url) }
+    /** Reload button / pull to refresh: an error page tries its address again (WebView's reload would only redraw the error). */
+    private fun reloadPage() { val e = errorPageFor; if (e != null && web.url == e) { errorPageFor = null; load(e) } else web.reload() }
     /**
      * Runs before any site script, in every frame. Small and free at run time (a few property getters):
      * - GPC / DNT signals for scripts that read them (navigator.globalPrivacyControl, navigator.doNotTrack)
@@ -432,7 +510,7 @@ class MainActivity : Activity() {
     private fun registerScript(w: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         scriptHandlers.remove(w)?.remove()
-        val extra = "\n;if(__aibOn('ck',${on("cookies")})){\n" + cookieJs + "\n}\n;" + PULL_JS + "\n;" + privacyJs()
+        val extra = "\n;if(__aibOn('ck',${on("cookies")})){\n" + cookieJs + "\n}\n;" + PULL_JS + "\n;" + privacyJs() + "\n;" + SHARE_JS
         scriptHandlers[w] = WebViewCompat.addDocumentStartJavaScript(w, siteJs() + "\nwindow.__minCfg0=${config()};__minCfg0.enabled=__aibOn('en',__minCfg0.enabled);\n$bundle$extra", setOf("*"))
     }
     /**
@@ -448,6 +526,11 @@ class MainActivity : Activity() {
     /** Tells the app on every touch whether the touched content is scrolled to its top (inner scroll areas too), so pull-to-refresh never fires mid-page. */
     private val PULL_JS = """(function(){if(window.__aibPull)return;window.__aibPull=1;addEventListener('touchstart',function(e){var n=window.AIBNative;if(!n||!n.pullOk)return;var ok=(document.scrollingElement||document.documentElement).scrollTop<=0;for(var el=e.target;ok&&el&&el.nodeType===1;el=el.parentElement){if(el.scrollTop>0)ok=false}try{n.pullOk(ok)}catch(x){}},{passive:true,capture:true});window.__aibResume=function(t,play,fresh){var vs=[].slice.call(document.querySelectorAll('video')).filter(function(v){return v.duration>0});vs.sort(function(a,b){return b.duration-a.duration});var v=vs[0];if(v){if(t>1&&!(fresh&&v.currentTime>2))v.currentTime=t;if(play)v.play().catch(function(){})}for(var i=0;i<frames.length;i++)try{frames[i].postMessage({__aibResume:[t,play,fresh]},'*')}catch(x){}};addEventListener('message',function(e){if(e.data&&e.data.__aibResume&&e.source===parent)window.__aibResume(e.data.__aibResume[0],e.data.__aibResume[1],e.data.__aibResume[2])})})();"""
     @Volatile private var pullOk = true
+    /**
+     * navigator.share() (WebView has none, so "share" buttons on sites did nothing): only after a tap in the page, through the
+     * phone's share sheet where the person picks or cancels. Files are not shared (canShare says so).
+     */
+    private val SHARE_JS = """(function(){try{if(navigator.share||window.top!==window||!window.AIBNative)return;var N=window.AIBNative;navigator.share=function(d){d=d||{};var a=navigator.userActivation;if(a&&!a.isActive)return Promise.reject(new DOMException('Must be handling a user gesture','NotAllowedError'));if(d.files&&d.files.length)return Promise.reject(new DOMException('Files are not supported','NotAllowedError'));var u='';try{u=d.url?new URL(d.url,location.href).href:''}catch(e){return Promise.reject(new TypeError('Invalid URL'))}N.share(String(d.title||''),String(d.text||''),u);return Promise.resolve()};navigator.canShare=function(d){return !!d&&!(d.files&&d.files.length)&&(d.url!==undefined||d.text!==undefined||d.title!==undefined)}}catch(e){}})();"""
     private fun applyConfig() {
         registerScript()
         for (w in liveViews()) w.evaluateJavascript("window.__minEnhanceSet&&window.__minEnhanceSet(${configFor(tabHost(w))})", null)
@@ -459,12 +542,9 @@ class MainActivity : Activity() {
     /* ======================= UI ======================= */
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
-        ActionLog.init(this) // first, so a crash while the screen is built is logged too
-        ExitReport.init(this); ExitReport.check(this) // a native crash / low-memory kill of the last run (the Java handler cannot see those)
+        // problems log, crash handler, last-run exit report, crash-loop guard and freeze watchdog start in AibApp
         super.onCreate(savedInstanceState)
         MediaGlue.init(this) // device profile (re-measured after an app / system update), NPU pack list
-        window.statusBarColor = Ui.BG
-        window.navigationBarColor = Color.TRANSPARENT
         adblockOn = on("adblock"); adultOn = on("adult")
         if (android.os.Build.VERSION.SDK_INT >= 33)
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
@@ -484,8 +564,8 @@ class MainActivity : Activity() {
         pages = FrameLayout(this).apply { addView(web, FrameLayout.LayoutParams(-1, -1)) }
         refresher = SwipeRefreshLayout(this).apply {
             addView(pages)
-            setColorSchemeColors(Ui.BLUE); setProgressBackgroundColorSchemeColor(0xFF2C2C2E.toInt()) // opaque in both looks
-            setOnRefreshListener { web.reload() }
+            setColorSchemeColors(Ui.BLUE); setProgressBackgroundColorSchemeColor(Ui.SURFACE) // opaque in both looks
+            setOnRefreshListener { reloadPage() }
             // only when the page itself is scrolled to the top (pages with their own scrolling area keep working)
             setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 || customView != null || !pullOk }
         }
@@ -498,20 +578,25 @@ class MainActivity : Activity() {
         // Android 15 draws edge-to-edge: keep content clear of the system bars; the bar colour runs under the nav bar
         content.setOnApplyWindowInsetsListener { v, insets ->
             // the camera cutout counts too: in landscape the page and the bar must not slide under it
-            val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
+            val b = Ui.bars(insets, cutout = true)
             v.setPadding(b.left, b.top, b.right, 0)
             insetBottom = b.bottom; placeBar()
-            WindowInsets.CONSUMED
+            Ui.consumed(insets)
         }
 
         loadLists()
         updateTabButton()
         val restore = prefs.getString("restoreUrl", null); prefs.edit().remove("restoreUrl").apply()
+        // crash-loop guard (StartGuard): the app closed twice right after starting, so the last page is not reopened this time;
+        // it stays in its tab (asleep), a new tab with the start page goes on screen
+        val safe = StartGuard.safeMode && !safeStartDone
+        if (safe) safeStartDone = true
         val start = {
             when {
-                restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks HOME)
+                restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks the start page)
                 intent?.dataString != null -> openLinkAtStart(intent.dataString!!)
-                !restoreSession() -> go(engineHome[engine()])
+                safe -> openLinkAtStart(StartPage.URL)
+                !restoreSession() -> go(StartPage.URL)
             }
         }
         // "clear on exit": the app was left (Home, swiped from recents, or killed) without a clean exit, so clear now, before any page loads
@@ -520,20 +605,74 @@ class MainActivity : Activity() {
             try { clearSiteData { ui.post { start() } } } catch (e: Exception) { start() }
         } else { prefs.edit().putBoolean("clearPending", false).apply(); start() }
         // CI / adb: am start -n com.aib.browser/.MainActivity --ez aib_selftest true
-        if (intent?.getBooleanExtra("aib_selftest", false) == true) openSelfTest()
+        val selfTest = intent?.getBooleanExtra("aib_selftest", false) == true
+        if (selfTest) openSelfTest()
         // adb: am start -n com.aib.browser/.MainActivity --es aib_framebridge <url>  (frame bridge measurement, logcat tag AIBFrameBridge)
-        intent?.getStringExtra(FrameBridgeProbe.EXTRA)?.let { startFrameBridge(it) }
+        val bridge = intent?.getStringExtra(FrameBridgeProbe.EXTRA)?.also { startFrameBridge(it) }
+        if (!selfTest && bridge == null) ui.postDelayed({ if (!isFinishing) startNotices(safe, restore != null) }, 700)
+    }
+
+    /**
+     * Once the first page is on its way: the welcome sheet on the very first start, otherwise a short note when the last run
+     * ended badly (crash, freeze, crash loop, page engine died), with «التفاصيل» opening the problems log.
+     */
+    private fun startNotices(safe: Boolean, pageRestarted: Boolean) {
+        val seen = prefs.getLong("crashSeen", 0L)
+        val severe = ActionLog.severeSince(seen)
+        prefs.edit().putLong("crashSeen", System.currentTimeMillis()).apply()
+        when {
+            !prefs.getBoolean("welcomed", false) -> showWelcome()
+            safe -> snack("أُغلق المتصفح مرتين بعد فتحه مباشرة، ففتحته بصفحة جديدة. صفحتك السابقة باقية في علامات التبويب.", "التفاصيل") { showProblems() }
+            pageRestarted -> snack("توقفت الصفحة عن العمل فأعدت فتحها", "التفاصيل") { showProblems() }
+            seen > 0 && severe.isNotEmpty() -> snack(
+                if (severe.last().kind == ActionLog.Kind.FREEZE) "علِق المتصفح في المرة السابقة، وسُجّل السبب" else "أُغلق المتصفح بشكل غير متوقع في المرة السابقة، وسُجّل السبب",
+                "التفاصيل") { showProblems() }
+        }
+    }
+
+    /** First start: what the browser does, in four lines, and where everything is. */
+    private fun showWelcome() {
+        prefs.edit().putBoolean("welcomed", true).apply()
+        Ui.sheet(this, "") { col, dlg ->
+            col.addView(ImageView(this).apply { setImageBitmap(brandLogo); scaleType = ImageView.ScaleType.FIT_CENTER; contentDescription = "شعار AI Browser" },
+                LinearLayout.LayoutParams(dp(84), dp(84)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            col.addView(Ui.text(this, "أهلاً بك في AI Browser", 24f, bold = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(4)) }, LinearLayout.LayoutParams(-1, -2))
+            col.addView(Ui.text(this, "متصفح خفيف يحمي خصوصيتك ويحسّن الفيديو على جوالك.", 15f, Ui.SECONDARY).apply { gravity = Gravity.CENTER; setPadding(dp(12), 0, dp(12), dp(16)) }, LinearLayout.LayoutParams(-1, -2))
+            fun feature(icon: Int, tint: Int, title: String, body: String) {
+                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPaddingRelative(dp(4), dp(10), dp(4), dp(10)) }
+                r.addView(FrameLayout(this).apply { background = Ui.round(this@MainActivity, Ui.CARD, 14); addView(Ui.icon(this@MainActivity, icon, tint), FrameLayout.LayoutParams(-1, -1)) },
+                    LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(14) })
+                val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                t.addView(Ui.text(this, title, 16f, bold = true).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+                t.addView(Ui.text(this, body, 13f, Ui.SECONDARY).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+                r.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+                col.addView(r, LinearLayout.LayoutParams(-1, -2))
+            }
+            feature(R.drawable.ic_sparkle, Ui.AI, "فيديو أوضح بالذكاء الاصطناعي", "يرفع دقة الأفلام والصور على معالج جوالك، دون رفعها لأي خادم.")
+            feature(R.drawable.ic_shield, Ui.BLUE, "بدون إعلانات ولا متتبعات", "يحظر الإعلانات والنوافذ المنبثقة والتحويلات على جهازك.")
+            feature(R.drawable.ic_lock, Ui.LINK, "خصوصيتك لك", "لا إحصاءات ولا تقارير ولا معرّف. السجل والصور المصغّرة على جوالك فقط.")
+            feature(R.drawable.ic_play, Ui.LABEL, "أكمل من حيث توقفت", "علامات التبويب والأفلام تعود كما تركتها، حتى لو أغلق Android التطبيق.")
+            col.addView(Ui.text(this, "كل الأدوات في زر ✨ أسفل الشاشة، والضغط عليه مطوّلاً يفتح الإعدادات.", 13f, Ui.SECONDARY).apply { gravity = Gravity.CENTER; setPadding(dp(12), dp(14), dp(12), dp(14)) }, LinearLayout.LayoutParams(-1, -2))
+            col.addView(Ui.text(this, "ابدأ التصفح", 17f, bold = true).apply {
+                gravity = Gravity.CENTER; isClickable = true; contentDescription = "ابدأ التصفح"
+                background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE),
+                    android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, Ui.BRAND).apply { cornerRadius = dp(26).toFloat() }, null)
+                setOnClickListener { dlg.dismiss() }
+                Ui.liquidPress(this)
+            }, LinearLayout.LayoutParams(-1, dp(52)))
+        }.show()
     }
 
     /** Settings > عام > «قياس جسر الإطارات (تجريبي)»: measurement only (phase 3 step A), see FrameBridgeProbe. */
     private var frameBridge: FrameBridgeProbe? = null
     private fun startFrameBridge(url: String?) {
-        if (url == null && !videoPlaying) { Toast.makeText(this, "شغّل فيديو أولاً", Toast.LENGTH_SHORT).show(); return }
+        if (url == null && !videoPlaying) { snack("شغّل فيديو أولاً"); return }
         frameBridge?.cancel(); frameBridge = FrameBridgeProbe(this, web, ::addLog) { load(it) }.also { it.start(url) }
     }
 
     /* ======================= tabs ======================= */
     private lateinit var pages: FrameLayout
+    private var tabsSheet: Ui.Sheet? = null
     /** Live pages allowed at once, by the phone's memory (the rest sleep as saved state). */
     private fun liveTabLimit(): Int {
         val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
@@ -562,6 +701,7 @@ class MainActivity : Activity() {
     private fun showTab(t: TabInfo): Boolean {
         val old = web
         val (w, restored) = tabs.open(t)
+        hideFind()
         if (w !== old) {
             if (customView != null) exitFullscreen()
             old.onPause()
@@ -584,7 +724,7 @@ class MainActivity : Activity() {
         if (t.id != tabs.list.cur()?.id || !tabs.isLive(id)) {
             captureThumb() // the page being left keeps its current picture in the switcher
             tabs.list.select(id)
-            if (showTab(t)) go(t.url.ifEmpty { engineHome[engine()] })
+            if (showTab(t)) go(t.url.ifEmpty { StartPage.URL })
             tabs.enforceLimit()
         }
         tabs.persist()
@@ -593,9 +733,10 @@ class MainActivity : Activity() {
     private fun newTab(url: String?, select: Boolean = true) {
         val t = tabs.list.add(url ?: "", select = false)
         if (select) switchTab(t.id)
-        else { tabs.persist(); updateTabButton(); Toast.makeText(this, "فُتح في علامة تبويب في الخلفية", Toast.LENGTH_SHORT).show() }
+        else { tabs.persist(); updateTabButton(); snack("فُتح في علامة تبويب في الخلفية", "عرض") { switchTab(t.id) } }
     }
     private fun closeTab(id: Long) {
+        val gone = tabs.list.byId(id)?.copy()
         if (tabs.list.cur()?.id == id) {
             val i = tabs.list.indexOf(id)
             // the next tab takes its place (the one before if it was the last); closing the only tab leaves a new start page
@@ -603,6 +744,11 @@ class MainActivity : Activity() {
             switchTab(next.id)
         }
         tabs.close(id); tabs.persist(); updateTabButton()
+        // «تراجع» brings the page back (its address; the tab's back history went with it)
+        if (gone != null && gone.url.isNotEmpty() && !StartPage.isStart(gone.url))
+            snack("أُغلقت: ${gone.title.ifBlank { Uri.parse(gone.url).host ?: gone.url }}", "تراجع", over = tabsSheet?.dialog) {
+                tabs.list.add(gone.url, gone.title, select = false); tabs.persist(); updateTabButton(); tabsSheet?.takeIf { it.dialog.isShowing }?.refresh()
+            }
     }
     private fun closeAllTabs() {
         val keep = tabs.list.add("", select = false)
@@ -620,14 +766,16 @@ class MainActivity : Activity() {
         captureThumb()
         var sheet: Ui.Sheet? = null
         sheet = BrowseSheets.tabs(this, { tabs.list.tabs.toList() }, { tabs.list.cur()?.id }, card = { t, cur, dismiss ->
-            val host = Uri.parse(t.url).host?.removePrefix("www.") ?: ""
-            pageCard(t.url, t.title.ifBlank { host.ifEmpty { "صفحة جديدة" } }, host.ifEmpty { "صفحة جديدة" }, histGen,
+            val fresh = t.url.isEmpty() || StartPage.isStart(t.url)
+            val host = if (fresh) "" else Uri.parse(t.url).host?.removePrefix("www.") ?: ""
+            pageCard(t.url.ifEmpty { StartPage.URL }, if (fresh) "صفحة جديدة" else t.title.ifBlank { host }, host.ifEmpty { "صفحة جديدة" }, histGen,
                 onOpen = { dismiss(); switchTab(t.id) },
                 onRemove = { closeTab(t.id); histGen++; sheet?.refresh() }, removeDesc = "إغلاق علامة التبويب", openDesc = "فتح علامة تبويب").also {
                 if (cur) it.background = Ui.round(this, Ui.CARD, 18).apply { setStroke(dp(2), Ui.BLUE) }
             }
         }, onNew = { newTab(null) }, onCloseAll = { closeAllTabs() })
-        sheet.dialog.setOnDismissListener { histGen++ }
+        sheet.dialog.setOnDismissListener { histGen++; tabsSheet = null }
+        tabsSheet = sheet
         sheet.show()
     }
     /** Long press on a link (or a linked picture). */
@@ -635,16 +783,16 @@ class MainActivity : Activity() {
         if (!url.startsWith("http")) return
         BrowseSheets.linkMenu(this, url, onNewTab = { newTab(url) }, onBackground = { newTab(url, select = false) }, onCopy = {
             (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("link", url))
-            Toast.makeText(this, "تم نسخ الرابط", Toast.LENGTH_SHORT).show()
+            snack("تم نسخ الرابط")
         }).show()
     }
 
     /* ======================= bookmarks ======================= */
     private fun toggleBookmark() {
         val url = web.url
-        if (url == null || !url.startsWith("http")) { ActionLog.problem(ActionLog.Kind.NOOP, "إشارة مرجعية", "لا توجد صفحة ويب مفتوحة"); return }
+        if (url == null || !isWebPage(url)) { ActionLog.problem(ActionLog.Kind.NOOP, "إشارة مرجعية", "لا توجد صفحة ويب مفتوحة"); return }
         val added = Bookmarks.toggle(this, url, web.title ?: "")
-        Toast.makeText(this, if (added) "أُضيفت إلى الإشارات المرجعية" else "أُزيلت من الإشارات المرجعية", Toast.LENGTH_SHORT).show()
+        if (added) snack("أُضيفت إلى الإشارات المرجعية", "عرض") { showBookmarks() } else snack("أُزيلت من الإشارات المرجعية")
         updateStar()
     }
     private fun updateStar() {
@@ -661,7 +809,7 @@ class MainActivity : Activity() {
     /* ======================= site settings and permissions ======================= */
     private fun showSiteSettings() {
         val host = Uri.parse(web.url ?: "").host
-        if (host == null || !(web.url ?: "").startsWith("http")) { Toast.makeText(this, "افتح موقعاً أولاً", Toast.LENGTH_SHORT).show(); return }
+        if (host == null || !isWebPage(web.url)) { snack("افتح موقعاً أولاً"); return }
         BrowseSheets.siteSettings(this, host.removePrefix("www."), get = { policy(host) }, g = BrowseSheets.Globals(adblockOn, on("enabled"), on("dark"))) { p, reload ->
             setPolicy(host, p)
             if (reload) web.reload()
@@ -707,7 +855,8 @@ class MainActivity : Activity() {
         }
         val shown = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(44), 0, dp(44), 0) }
         lock = Ui.icon(this, R.drawable.ic_lock, Ui.SECONDARY, "اتصال آمن")
-        addressText = Ui.text(this, "", 16f).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_FIRST_STRONG }
+        addressText = Ui.text(this, "", 16f).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            hint = "ابحث أو اكتب عنواناً"; setHintTextColor(Ui.SECONDARY) }
         shown.addView(lock, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) })
         shown.addView(addressText)
         urlEdit = EditText(this).apply {
@@ -719,14 +868,22 @@ class MainActivity : Activity() {
             setOnEditorActionListener { _, _, _ -> ActionLog.run("فتح العنوان") { go(text.toString()); endEdit() }; true }
             setOnFocusChangeListener { _, f -> if (!f) endEdit() }
             addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(e: android.text.Editable?) { if (visibility == View.VISIBLE) clearBtn.visibility = if (e.isNullOrEmpty()) View.GONE else View.VISIBLE }
+                override fun afterTextChanged(e: android.text.Editable?) {
+                    if (visibility != View.VISIBLE) return
+                    clearBtn.visibility = if (e.isNullOrEmpty()) View.GONE else View.VISIBLE
+                    updateSuggestions(e?.toString() ?: "")
+                }
                 override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
                 override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
             })
         }
         clearBtn = Ui.icon(this, R.drawable.ic_clear, Ui.SECONDARY, "مسح النص") { urlEdit.setText("") }.apply { visibility = View.GONE }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; visibility = View.GONE; progressTintList = ColorStateList.valueOf(Ui.BLUE); progressBackgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+            max = 100; visibility = View.GONE
+            // the loading line in the logo's colours (blue -> violet), clipped to the progress
+            progressDrawable = android.graphics.drawable.LayerDrawable(arrayOf(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT),
+                android.graphics.drawable.ClipDrawable(android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, Ui.BRAND),
+                    Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL))).apply { setId(0, android.R.id.background); setId(1, android.R.id.progress) }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         addressPill.addView(shown, FrameLayout.LayoutParams(-1, -1))
@@ -754,20 +911,20 @@ class MainActivity : Activity() {
         starBtn = Ui.icon(this, R.drawable.ic_star, Ui.SECONDARY, "إضافة إلى الإشارات المرجعية") { toggleBookmark() }.apply { setOnLongClickListener { showBookmarks(); true } }
         addressPill.addView(siteBtn, FrameLayout.LayoutParams(dp(44), -1, Gravity.START or Gravity.CENTER_VERTICAL))
         addressPill.addView(starBtn, FrameLayout.LayoutParams(dp(44), -1, Gravity.END or Gravity.CENTER_VERTICAL))
-        // toolbar: back · forward · AI · history · reload · tabs (48dp touch targets)
+        // toolbar: back · forward · ✨ menu (long press: settings) · history · reload · tabs (48dp touch targets)
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         backBtn = Ui.icon(this, R.drawable.ic_back, Ui.ACTION, "رجوع") { goBackOnce() }.apply { setOnLongClickListener { showHistory(); true } }
         fwdBtn = Ui.icon(this, R.drawable.ic_forward, Ui.ACTION, "تقدّم") { if (web.canGoForward()) web.goForward() }
-        aiBtn = Ui.icon(this, R.drawable.ic_sparkle, Ui.ACTION, "الإعدادات") { showSettings() }
+        aiBtn = Ui.icon(this, R.drawable.ic_sparkle, Ui.ACTION, "القائمة") { showMenu() }.apply { setOnLongClickListener { showSettings(); true } }
         val hist = Ui.icon(this, R.drawable.ic_history, Ui.ACTION, "السجل") { showHistory() }
-        val reload = Ui.icon(this, R.drawable.ic_reload, Ui.ACTION, "إعادة التحميل") { web.reload() }
+        val reload = Ui.icon(this, R.drawable.ic_reload, Ui.ACTION, "إعادة التحميل") { reloadPage() }
         // tab count in a rounded square; tap = the tabs, long press = new tab
         tabBtn = Ui.text(this, "1", 12f, Ui.ACTION, bold = true).apply {
             gravity = Gravity.CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setStroke(dp(2), Ui.ACTION) }
         }
         val tabsBox = FrameLayout(this).apply {
-            contentDescription = "علامات التبويب"; if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = "علامات التبويب"
+            contentDescription = "علامات التبويب"; tooltipText = "علامات التبويب"
             setOnClickListener { ActionLog.run("علامات التبويب") { showTabs() } }
             setOnLongClickListener { ActionLog.run("علامة تبويب جديدة") { newTab(null) }; true }
             background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(this@MainActivity, Color.WHITE, 24))
@@ -797,6 +954,7 @@ class MainActivity : Activity() {
     private fun placeBar() {
         (bottomBar.layoutParams as? FrameLayout.LayoutParams)?.let { it.setMargins(dp(10), 0, dp(10), insetBottom + dp(8)); bottomBar.layoutParams = it }
         miniBar?.let { m -> (m.layoutParams as FrameLayout.LayoutParams).let { it.bottomMargin = insetBottom + dp(6); m.layoutParams = it } }
+        placeSuggestions()
     }
     /**
      * Scrolling down tucks the bar away and leaves a small address capsule (more page, nothing over a
@@ -820,31 +978,159 @@ class MainActivity : Activity() {
         }
     }
     private fun startEdit() {
-        urlEdit.setText(web.url ?: ""); urlEdit.visibility = View.VISIBLE; addressText.parent.let { (it as View).visibility = View.INVISIBLE }
+        urlEdit.setText(web.url?.takeUnless { StartPage.isStart(it) || it == errorPageFor } ?: ""); urlEdit.visibility = View.VISIBLE; addressText.parent.let { (it as View).visibility = View.INVISIBLE }
         siteBtn.visibility = View.GONE; starBtn.visibility = View.GONE
         clearBtn.visibility = if (urlEdit.text.isEmpty()) View.GONE else View.VISIBLE
         urlEdit.requestFocus(); urlEdit.selectAll()
-        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(urlEdit, InputMethodManager.SHOW_IMPLICIT)
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(urlEdit, 0)
+        hideFind(); editStart = urlEdit.text.toString(); updateSuggestions(editStart)
     }
     private fun endEdit() {
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(urlEdit.windowToken, 0)
         urlEdit.visibility = View.GONE; clearBtn.visibility = View.GONE; (addressText.parent as View).visibility = View.VISIBLE; urlEdit.clearFocus()
+        hideSuggestions()
         showAddress(web.url) // a redirect may have landed while the field was open
     }
     private fun showAddress(url: String?) {
         val u = Uri.parse(url ?: "")
         addressText.text = when {
+            StartPage.isStart(url) -> "" // the hint shows instead: «ابحث أو اكتب عنواناً»
             u.host == null -> url ?: ""
             u.host!!.contains("google.") && u.path == "/search" -> u.getQueryParameter("q") ?: u.host
             else -> u.host!!.removePrefix("www.")
         }
-        lock.visibility = if (u.scheme == "https") View.VISIBLE else View.GONE
-        val page = urlEdit.visibility != View.VISIBLE && (u.scheme == "https" || u.scheme == "http") && u.host != null
+        lock.visibility = if (u.scheme == "https" && !StartPage.isStart(url)) View.VISIBLE else View.GONE
+        val page = urlEdit.visibility != View.VISIBLE && (u.scheme == "https" || u.scheme == "http") && u.host != null && !StartPage.isStart(url)
         siteBtn.visibility = if (page) View.VISIBLE else View.INVISIBLE; starBtn.visibility = if (page) View.VISIBLE else View.INVISIBLE
         if (page) updateStar()
-        miniBar?.text = addressText.text
+        miniBar?.text = if (StartPage.isStart(url)) "صفحة جديدة" else addressText.text
         backBtn.alpha = if (web.canGoBack()) 1f else 0.35f; backBtn.isEnabled = web.canGoBack() || customView != null
         fwdBtn.alpha = if (web.canGoForward()) 1f else 0.35f; fwdBtn.isEnabled = web.canGoForward()
+    }
+
+    /* ======================= snackbar, address suggestions, find in page ======================= */
+    /**
+     * A short message that rises above the bar, with an optional action («فتح», «تراجع»...). With [over] (an open sheet)
+     * it shows on that sheet instead, where it can be seen and tapped.
+     */
+    private fun snack(msg: String, action: String? = null, over: Dialog? = null, onAction: (() -> Unit)? = null) {
+        val decor = over?.takeIf { it.isShowing }?.window?.decorView as? FrameLayout
+        if (decor != null) { Ui.snack(this, decor, msg, action, onAction = onAction); return }
+        val bar = if (bottomBar.visibility == View.VISIBLE && !barCollapsed) bottomBar.height + dp(8) else dp(46)
+        Ui.snack(this, content, msg, action, bottomPx = bar + insetBottom, ms = if (action != null) 5_000 else 3_000, onAction = onAction)
+    }
+
+    /** What was in the address field when editing began (the page's own address: no suggestions for it). */
+    private var editStart = ""
+    private var suggestBox: LinearLayout? = null
+    private fun hideSuggestions() { suggestBox?.let { content.removeView(it) }; suggestBox = null }
+    private fun placeSuggestions() {
+        val box = suggestBox ?: return
+        (box.layoutParams as? FrameLayout.LayoutParams)?.let { it.setMargins(dp(10), 0, dp(10), insetBottom + dp(8) + bottomBar.height + dp(8)); box.layoutParams = it }
+    }
+    /**
+     * While typing in the address bar: open the address / search for the words, then pages from the history and bookmarks that
+     * contain every typed word (most visited first). Untouched address of a page: copy or share it. All on the phone.
+     */
+    private fun updateSuggestions(typed: String) {
+        val q = typed.trim()
+        val page = web.url?.takeIf { isWebPage(it) }
+        if (q.isEmpty() && page == null) { hideSuggestions(); return }
+        val box = suggestBox ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = Ui.glass(this@MainActivity, 22, 0xF2141B2E.toInt())
+            setPadding(dp(6), dp(6), dp(6), dp(6)); elevation = dp(6).toFloat()
+        }.also { suggestBox = it; content.addView(it, content.indexOfChild(bottomBar) + 1, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)); placeSuggestions() }
+        box.removeAllViews()
+        // as many rows as fit above the bar and the keyboard (landscape leaves little room)
+        val room = content.height - content.paddingTop - insetBottom - bottomBar.height - dp(40)
+        val maxRows = if (content.height == 0) 6 else (room / dp(56)).coerceIn(1, 6)
+        fun row(icon: View, title: String, sub: String?, desc: String, onClick: () -> Unit): LinearLayout {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(52); setPaddingRelative(dp(10), dp(4), dp(6), dp(4))
+                background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(this@MainActivity, Color.WHITE, 16))
+                isClickable = true; contentDescription = desc
+                setOnClickListener { ActionLog.run(desc) { onClick() } }
+            }
+            r.addView(icon, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(12) })
+            val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+            t.addView(Ui.text(this, title, 15f).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START; textDirection = View.TEXT_DIRECTION_FIRST_STRONG })
+            if (!sub.isNullOrEmpty()) t.addView(Ui.text(this, sub, 12f, Ui.SECONDARY).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START; textDirection = View.TEXT_DIRECTION_LOCALE })
+            r.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+            box.addView(r, LinearLayout.LayoutParams(-1, -2))
+            return r
+        }
+        fun glyph(res: Int, tint: Int = Ui.SECONDARY) = Ui.icon(this, res, tint).apply { background = Ui.round(this@MainActivity, Ui.CARD, 10) }
+        if (q.isEmpty() || typed == editStart) {
+            // the page's own address: copy / share (the field is selected, typing replaces it)
+            val p = page ?: run { hideSuggestions(); return }
+            val host = Uri.parse(p).host?.removePrefix("www.") ?: p
+            val r = row(Ui.badge(this, host), web.title?.takeIf { it.isNotBlank() } ?: host, p, "الصفحة الحالية") { endEdit() }
+            r.addView(Ui.icon(this, R.drawable.ic_copy, Ui.ACTION, "نسخ الرابط") {
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("link", p))
+                endEdit(); snack("تم نسخ الرابط")
+            }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            r.addView(Ui.icon(this, R.drawable.ic_share, Ui.ACTION, "مشاركة الرابط") { endEdit(); shareText(web.title ?: host, p) }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            return
+        }
+        val looksUrl = (q.contains(".") || q.startsWith("localhost")) && !q.contains(" ")
+        if (looksUrl) {
+            val host = Uri.parse(if (q.contains("://")) q else "https://$q").host ?: q
+            row(Ui.badge(this, host), q, "فتح الموقع", "فتح $q") { go(q); endEdit() }
+        } else row(glyph(R.drawable.ic_find, Ui.LABEL), q, "بحث في ${engineLabels[engine()]}", "بحث عن $q") { go(q); endEdit() }
+        val words = q.lowercase().split(' ').filter { it.isNotBlank() }
+        val seen = HashSet<String>()
+        val marks = Bookmarks.load(this).items.filter { b -> words.all { b.url.lowercase().contains(it) || b.title.lowercase().contains(it) } }.take(2)
+        for (b in marks) {
+            if (box.childCount >= maxRows || !seen.add(hist.pageKey(b.url))) continue
+            val host = Uri.parse(b.url).host?.removePrefix("www.") ?: ""
+            row(glyph(R.drawable.ic_star_fill, Ui.LINK), b.title.ifBlank { host }, host, "إشارة مرجعية: ${b.title.ifBlank { host }}") { load(b.url); endEdit() }
+        }
+        for (p in hist.suggest(q, 6)) {
+            if (box.childCount >= maxRows) break
+            if (!seen.add(hist.pageKey(p.url))) continue
+            row(Ui.badge(this, p.host), p.title, p.host, "من السجل: ${p.title}") { load(p.url); endEdit() }
+        }
+    }
+
+    /** Find in page: a bar at the top (the keyboard covers the bottom), "3/12", previous / next. */
+    private var findBar: LinearLayout? = null
+    private fun showFind() {
+        if (findBar != null) return
+        if (!isWebPage(web.url) && !(web.url ?: "").startsWith("file")) { snack("افتح صفحة أولاً"); return }
+        val count = Ui.text(this, "", 13f, Ui.SECONDARY).apply { textDirection = View.TEXT_DIRECTION_LTR; setPadding(dp(6), 0, dp(6), 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES }
+        val field = EditText(this).apply {
+            setSingleLine(); hint = "بحث في الصفحة"; setHintTextColor(Ui.SECONDARY); setTextColor(Ui.LABEL); textSize = 16f; background = null
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG; imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { _, _, _ -> web.findNext(true); true }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(e: android.text.Editable?) { val t = e?.toString() ?: ""; if (t.isEmpty()) { web.clearMatches(); count.text = "" } else web.findAllAsync(t) }
+                override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+                override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            })
+        }
+        web.setFindListener { active, total, done -> if (done) { count.text = if (total == 0) "0/0" else "${active + 1}/$total"; count.contentDescription = if (total == 0) "لا نتائج" else "${active + 1} من $total" } }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = Ui.glass(this@MainActivity, 24); elevation = dp(6).toFloat()
+            setPaddingRelative(dp(12), 0, dp(4), 0)
+        }
+        bar.addView(Ui.icon(this, R.drawable.ic_find, Ui.SECONDARY).apply { scaleType = ImageView.ScaleType.FIT_CENTER }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(8) })
+        bar.addView(field, LinearLayout.LayoutParams(0, -1, 1f))
+        bar.addView(count)
+        bar.addView(Ui.icon(this, R.drawable.ic_up, Ui.ACTION, "النتيجة السابقة") { web.findNext(false) }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        bar.addView(Ui.icon(this, R.drawable.ic_down, Ui.ACTION, "النتيجة التالية") { web.findNext(true) }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        bar.addView(Ui.icon(this, R.drawable.ic_clear, Ui.ACTION, "إغلاق البحث") { hideFind() }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        content.addView(bar, FrameLayout.LayoutParams(-1, dp(52), Gravity.TOP).apply { setMargins(dp(10), dp(8), dp(10), 0) })
+        findBar = bar
+        bar.alpha = 0f; bar.translationY = -dp(20).toFloat(); bar.animate().alpha(1f).translationY(0f).setDuration(220).start()
+        field.requestFocus()
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0)
+    }
+    private fun hideFind() {
+        val b = findBar ?: return
+        findBar = null
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(b.windowToken, 0)
+        web.clearMatches(); web.setFindListener(null)
+        content.removeView(b)
     }
 
     /** Everything a page WebView needs; every tab's WebView goes through here (the tab on screen is [web]). */
@@ -885,7 +1171,7 @@ class MainActivity : Activity() {
             setSupportMultipleWindows(true); javaScriptCanOpenWindowsAutomatically = false
             offscreenPreRaster = true
             // look like Chrome, not like an embedded WebView: Google sign-in and some sites refuse WebViews
-            userAgentString = userAgentString.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")
+            userAgentString = (mobileUa ?: userAgentString.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "").also { mobileUa = it })
             // location: the site asks, the person answers (site rule: ask / allow / block); before, it was always off
             allowFileAccess = false; allowContentAccess = false; setGeolocationEnabled(true)
             if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) WebSettingsCompat.setSafeBrowsingEnabled(this, true)
@@ -893,6 +1179,8 @@ class MainActivity : Activity() {
         // dark mode + third-party cookies (allowed unless a site blocks them: embedded movie players and sign-in need them;
         // trackers are cut by the host list); set again for every page by applySite
         CookieManager.getInstance().setAcceptCookie(true)
+        if (mobileMeta == null && WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA))
+            mobileMeta = try { WebSettingsCompat.getUserAgentMetadata(w.settings) } catch (e: Exception) { null }
         applySite(w, null)
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         w.addJavascriptInterface(Bridge(w), "AIBNative")
@@ -951,6 +1239,8 @@ class MainActivity : Activity() {
             // sign-in pages open as a real window, same-site links open here, ads and pop-unders to other sites are dropped.
             val strict = popupsFor(tabHost(view))
             if (strict && !isUserGesture) { popupsBlocked++; addLog("[AIB] blocked pop-up (no tap)"); return false }
+            // the link the person tapped, if any: a window that opens exactly that address is a target=_blank link, not an ad
+            val tapped = view.hitTestResult.takeIf { it.type == WebView.HitTestResult.SRC_ANCHOR_TYPE }?.extra
             val pw = WebView(this@MainActivity)
             pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = web.settings.userAgentString; setSupportMultipleWindows(false) }
             CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
@@ -959,13 +1249,23 @@ class MainActivity : Activity() {
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                     if (decided) return false
                     decided = true
-                    val host = r.url.host
+                    val host = r.url.host; val u = r.url.toString()
                     return when {
                         host in authHosts -> { showPopup(pw); false }
-                        isAd(host) || isAdult(host) || (strict && site(host) != site(tabHost(view))) -> { popupsBlocked++; addLog("[AIB] blocked pop-up -> $host"); ui.post { v.destroy() }; true }
-                        else -> { load(r.url.toString(), view); ui.post { v.destroy() }; true }
+                        isAd(host) || isAdult(host) -> { popupsBlocked++; addLog("[AIB] blocked pop-up -> $host"); ui.post { v.destroy() }; true }
+                        // target=_blank: a new tab, as in Chrome
+                        tapped != null && sameLink(tapped, u) && (u.startsWith("http")) -> { ui.post { v.destroy(); if (view === web) newTab(u) else load(u, view) }; true }
+                        strict && site(host) != site(tabHost(view)) -> {
+                            popupsBlocked++; addLog("[AIB] blocked pop-up -> $host")
+                            // not an ad host: the person may have wanted it (Chrome's "pop-up blocked" bar)
+                            ui.post { v.destroy(); if (view === web && u.startsWith("http")) snack("حُظرت نافذة منبثقة: ${host?.removePrefix("www.") ?: ""}", "فتح") { newTab(u) } }
+                            true
+                        }
+                        else -> { load(u, view); ui.post { v.destroy() }; true }
                     }
                 }
+                // without this a crash of the pop-up's page engine closes the whole browser
+                override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { addLog("[CRASH] pop-up renderer gone"); ui.post { v.destroy() }; return true }
             }
             (resultMsg.obj as WebView.WebViewTransport).webView = pw
             resultMsg.sendToTarget()
@@ -980,12 +1280,14 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun sameLink(a: String, b: String) = a.substringBefore('#').trimEnd('/') == b.substringBefore('#').trimEnd('/')
+
     /** A real pop-up window (sign-in with Google/Apple/...): shown as a sheet, closes itself when the page calls window.close(). */
     private fun showPopup(pw: WebView) {
         val dlg = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF1C1C1E.toInt()) /* full-screen page: opaque */ }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.SURFACE) /* full-screen page: opaque */ }
         // full-screen window on Android 15 is edge-to-edge: keep the header below the status bar
-        col.setOnApplyWindowInsetsListener { v, i -> val b = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime()); v.setPadding(b.left, b.top, b.right, b.bottom); WindowInsets.CONSUMED }
+        col.setOnApplyWindowInsetsListener { v, i -> val b = Ui.bars(i); v.setPadding(b.left, b.top, b.right, b.bottom); Ui.consumed(i) }
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPaddingRelative(dp(16), 0, dp(4), 0) }
         head.addView(Ui.text(this, "تسجيل الدخول", 17f, bold = true).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START }, LinearLayout.LayoutParams(0, -2, 1f))
         head.addView(Ui.text(this, "إغلاق", 17f, Ui.BLUE).apply { gravity = Gravity.CENTER; setPadding(dp(12), 0, dp(12), 0); setOnClickListener { dlg.dismiss() } }, LinearLayout.LayoutParams(-2, dp(48)))
@@ -993,6 +1295,11 @@ class MainActivity : Activity() {
         (pw.parent as? ViewGroup)?.removeView(pw)
         col.addView(pw, LinearLayout.LayoutParams(-1, 0, 1f))
         pw.webChromeClient = object : WebChromeClient() { override fun onCloseWindow(w: WebView) { dlg.dismiss() } }
+        pw.webViewClient = object : WebViewClient() { // sign-in pages load as usual; a crash of their page engine closes only this window
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
+                ActionLog.problem(ActionLog.Kind.CRASH, "تسجيل الدخول", "محرك صفحة تسجيل الدخول توقف، أُغلقت النافذة"); ui.post { if (dlg.isShowing) dlg.dismiss() }; return true
+            }
+        }
         dlg.setOnDismissListener { pw.destroy() }
         // back steps back inside the sign-in pages first, then closes
         if (android.os.Build.VERSION.SDK_INT >= 33)
@@ -1016,10 +1323,20 @@ class MainActivity : Activity() {
             if (u.host != ASSET_HOST) return null
             val path = u.path.orEmpty().trimStart('/')
             val cors = mapOf("Access-Control-Allow-Origin" to "*")
+            // the start page is built for each load; only it may show the page pictures (another site asking for one gets nothing)
+            if (path == "start" && request.isForMainFrame) return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+                StartPage.html(this@MainActivity, hist, blockedTotal(), engineLabels[engine()]).byteInputStream())
+            if (path.startsWith("thumb/")) {
+                val f = java.io.File(hist.thumbDir, path.substringAfter("thumb/"))
+                val fromStart = request.requestHeaders["Referer"]?.let { StartPage.isStart(it) } == true
+                return if (fromStart && f.parentFile == hist.thumbDir && f.isFile) WebResourceResponse("image/jpeg", null, 200, "OK", mapOf("Cache-Control" to "no-store"), f.inputStream())
+                    else WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), "".byteInputStream())
+            }
             return try {
                 val mime = when {
                     path.endsWith(".wasm") -> "application/wasm"
                     path.endsWith(".js") || path.endsWith(".mjs") -> "text/javascript"
+                    path.endsWith(".webp") -> "image/webp"
                     else -> "application/octet-stream"
                 }
                 WebResourceResponse(mime, null, 200, "OK", cors, assets.open(path))
@@ -1037,7 +1354,20 @@ class MainActivity : Activity() {
                 upgraded.remove(host); noHttps.add(host)
                 addLog("[AIB] $host has no https, using http")
                 load(req.url.buildUpon().scheme("http").build().toString(), view)
+                return
             }
+            // the tab on screen: a clear page with "try again" instead of WebView's grey error (Safe Browsing keeps its own warning)
+            if (req.isForMainFrame && view === web && err.errorCode != WebViewClient.ERROR_UNSAFE_RESOURCE) {
+                val (title, detail) = ErrorPage.reason(err.errorCode, online())
+                showErrorPage(view, req.url.toString(), ErrorPage.html(req.url.toString(), title, detail, "${err.description} (${err.errorCode})"))
+            }
+        }
+        /** A certificate the phone does not trust: never "continue anyway"; the page says why (sub-resources are just refused). */
+        override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+            handler.cancel()
+            addLog("[AIB] certificate refused (${error.primaryError}): ${error.url}")
+            if (view === web && error.url.trimEnd('/') == mainTarget?.trimEnd('/'))
+                showErrorPage(view, error.url, ErrorPage.html(error.url, "اتصال غير آمن", "شهادة أمان هذا الموقع غير موثوقة (منتهية أو مزوّرة أو لموقع آخر)، فأوقف المتصفح الاتصال ليحمي بياناتك.", "SSL error ${error.primaryError}", retry = false))
         }
         override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, resp: WebResourceResponse) {
             if (req.url.host == ASSET_HOST || req.isForMainFrame) addLog("[HTTP ${resp.statusCode}] ${req.url}")
@@ -1051,12 +1381,13 @@ class MainActivity : Activity() {
             // the page engine died (out of memory or a crash): reopen the same page in a fresh screen instead of staying blank
             // a page that kills the renderer again right after a restore is not reopened (no endless crash loop)
             val again = System.currentTimeMillis() - prefs.getLong("restoreAt", 0) < 15_000
-            prefs.edit().putString("restoreUrl", if (again) HOME else (view.url ?: HOME)).putLong("restoreAt", System.currentTimeMillis()).apply()
+            prefs.edit().putString("restoreUrl", if (again) StartPage.URL else (view.url ?: StartPage.URL)).putLong("restoreAt", System.currentTimeMillis()).apply()
             ui.post { recreate() }
             return true
         }
         override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
             val scheme = req.url.scheme ?: ""
+            if (req.url.toString() == StartPage.EDIT) { if (view === web && StartPage.isStart(view.url)) startEdit(); return true } // the start page's search capsule
             if (scheme != "http" && scheme != "https" && scheme != "about" && scheme != "data" && scheme != "blob" && scheme != "javascript") {
                 // intent://, market:// ... : ads use these to throw you into Chrome or the Play Store
                 if (popupsFor(tabHost(view)) && (!req.hasGesture() || req.url.toString().contains("package=com.android.chrome"))) {
@@ -1065,7 +1396,12 @@ class MainActivity : Activity() {
                 return try {
                     val it = Intent.parseUri(req.url.toString(), Intent.URI_INTENT_SCHEME)
                     it.addCategory(Intent.CATEGORY_BROWSABLE); it.component = null; it.selector = null
-                    startActivity(it); true
+                    try { startActivity(it) } catch (e: android.content.ActivityNotFoundException) {
+                        // the app is not installed: the site's own web address for it (intent:...;S.browser_fallback_url=...;end), as Chrome does
+                        val fb = it.getStringExtra("browser_fallback_url")?.takeIf { f -> f.startsWith("https://") || f.startsWith("http://") }
+                        if (fb != null) load(fb, view) else if (req.hasGesture() && view === web) snack("لا يوجد تطبيق على جوالك يفتح هذا الرابط")
+                    }
+                    true
                 } catch (e: Exception) { true }
             }
             if (req.isForMainFrame && isAdult(req.url.host)) { blockedPage(req.url.host, view); return true }
@@ -1081,12 +1417,12 @@ class MainActivity : Activity() {
             if (popupsFor(ph) && req.isForMainFrame && !req.hasGesture() && !req.isRedirect && videoPlaying && view === web && site(req.url.host) != site(ph)) {
                 popupsBlocked++; addLog("[AIB] blocked redirect -> ${req.url.host}"); return true
             }
-            if (req.isForMainFrame) applySite(view, req.url.host) // dark mode / third-party cookies of the site about to open
+            if (req.isForMainFrame) { applySite(view, req.url.host); if (view === web) mainTarget = req.url.toString() } // dark mode / cookies / desktop of the site about to open
             return false
         }
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             val host = Uri.parse(url).host
-            if (view === web) htmlAsFiles = 0
+            if (view === web) { htmlAsFiles = 0; errorPageFor = if (errorLoading) url else null; errorLoading = false; hideFind() }
             applySite(view, host)
             if (view !== web) { // a background tab: its own videos, nothing on screen changes
                 if (site(host) != site(tabs.hostOf(view))) { mediaOf(view).clear(); subsOf(view).clear() }
@@ -1143,7 +1479,7 @@ class MainActivity : Activity() {
         val h = android.text.TextUtils.htmlEncode(host ?: "")
         // viewport meta: without it the page is laid out 980px wide and zoomed out (tiny text); the address bar shows the blocked host
         w.loadDataWithBaseURL(null, "<!doctype html><html dir='rtl' lang='ar'><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>" +
-            "<body style='margin:0;background:#000;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:90vh;text-align:center'>" +
+            "<body style='margin:0;background:#0F1525;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:90vh;text-align:center'>" +
             "<div><div style='font-size:48px'>🛡️</div><p style='font-size:18px;margin:16px 0 8px'>هذا الموقع محجوب</p><p dir='ltr' style='color:#98989d;margin:0'>$h</p></div></body></html>",
             "text/html", "utf-8", if (host != null) "https://$host/" else null)
     }
@@ -1169,7 +1505,9 @@ class MainActivity : Activity() {
 
     /* ======================= downloads & uploads ======================= */
     private fun download(url: String, ua: String, disposition: String?, mime: String?) {
-        if (!url.startsWith("http")) { ActionLog.problem(ActionLog.Kind.NOOP, "تحميل", "رابط لا يمكن تحميله: ${url.substringBefore(':')}:"); Toast.makeText(this, "لا يمكن تحميل هذا الملف", Toast.LENGTH_SHORT).show(); return }
+        if (url.startsWith("data:")) { saveDataUrl(url, disposition); return }
+        if (url.startsWith("blob:")) { saveBlob(url, disposition, mime); return }
+        if (!url.startsWith("http")) { ActionLog.problem(ActionLog.Kind.NOOP, "تحميل", "رابط لا يمكن تحميله: ${url.substringBefore(':')}:"); snack("لا يمكن تحميل هذا الملف"); return }
         try {
             val name = android.webkit.URLUtil.guessFileName(url, disposition, mime)
             val r = android.app.DownloadManager.Request(Uri.parse(url))
@@ -1178,10 +1516,75 @@ class MainActivity : Activity() {
                 .setMimeType(mime).setTitle(name)
                 .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name)
-            (getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).enqueue(r)
-            Toast.makeText(this, "بدأ التحميل: $name", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) { addLog("[AIB] download failed: $e"); ActionLog.problem(ActionLog.Kind.FAIL, "تحميل", ActionLog.describe(e)); Toast.makeText(this, "فشل التحميل", Toast.LENGTH_SHORT).show() }
+            ourDownloads.add((getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).enqueue(r))
+            listenDownloads()
+            snack("بدأ التحميل: $name", "التحميلات") { showDownloads() }
+        } catch (e: Exception) { addLog("[AIB] download failed: $e"); ActionLog.problem(ActionLog.Kind.FAIL, "تحميل", ActionLog.describe(e)); snack("فشل التحميل", "السبب") { showProblems() } }
     }
+    /* ---- files the page made itself (blob: / data:), see Saver ---- */
+    private fun saved(t: Saver.Target, uri: Uri?) {
+        addLog("[AIB] saved ${t.name} (${t.mime})")
+        if (uri != null) snack("حُفظ في التحميلات: ${t.name}", "فتح") { openFile(uri, t.mime, t.name) }
+        else snack("حُفظ: ${t.file?.path ?: t.name}")
+    }
+    private fun saveDataUrl(url: String, disposition: String?) = Thread {
+        try {
+            val (mime, bytes) = Saver.decodeDataUrl(url)
+            val name = Saver.nameFor(android.webkit.URLUtil.guessFileName(null, disposition, mime).substringBeforeLast('.').ifBlank { "download" }, mime)
+            val tg = Saver.create(this, name, mime)
+            tg.out.write(bytes)
+            val uri = Saver.finish(this, tg, true)
+            ui.post { saved(tg, uri) }
+        } catch (e: Exception) { ui.post { downloadFailed(e) } }
+    }.start()
+    /** blob: lives only inside the page: the page reads it and hands it over in pieces through the bridge, tied to a one-time key. */
+    private class BlobJob(val name: String, val mime: String) { var target: Saver.Target? = null; var bytes = 0L }
+    private val blobJobs = java.util.concurrent.ConcurrentHashMap<String, BlobJob>()
+    private fun saveBlob(url: String, disposition: String?, mime: String?) {
+        val key = java.util.UUID.randomUUID().toString()
+        blobJobs[key] = BlobJob(android.webkit.URLUtil.guessFileName(url, disposition, mime), mime ?: "")
+        val js = "(async function(){var N=window.AIBNative,K=${JSONObject.quote(key)};try{var b=await (await fetch(${JSONObject.quote(url)})).blob();" +
+            "N.blobStart(K,b.size,b.type||'');for(var o=0;o<b.size;o+=1572864){var d=await new Promise(function(ok,no){var f=new FileReader();" +
+            "f.onload=function(){ok(f.result)};f.onerror=no;f.readAsDataURL(b.slice(o,o+1572864))});N.blobChunk(K,d.substring(d.indexOf(',')+1))}N.blobEnd(K,true)}" +
+            "catch(e){N.blobEnd(K,false)}})()"
+        web.evaluateJavascript(js, null)
+        ui.postDelayed({ blobJobs.remove(key)?.let { j -> j.target?.let { Saver.finish(this, it, false) }; if (j.target == null) downloadFailed(null) } }, 10 * 60_000L)
+    }
+    private fun downloadFailed(e: Exception?) {
+        addLog("[AIB] page file not saved: $e"); ActionLog.problem(ActionLog.Kind.FAIL, "تحميل", "ملف من الصفحة لم يُحفظ" + (e?.let { "\n" + ActionLog.describe(it) } ?: ""))
+        snack("تعذّر حفظ الملف")
+    }
+    private fun openFile(uri: Uri, mime: String?, name: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime?.takeIf { it.isNotBlank() } ?: contentResolver.getType(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+        catch (e: Exception) { ActionLog.problem(ActionLog.Kind.FAIL, name, "لا يوجد تطبيق يفتح هذا الملف ($mime)"); snack("لا يوجد تطبيق يفتح هذا الملف") }
+    }
+    /* ---- download finished: a snackbar with «فتح» (PDF, documents, videos open in the phone's app for them) ---- */
+    private val ourDownloads = java.util.Collections.synchronizedSet(HashSet<Long>())
+    private var downloadsReceiver: android.content.BroadcastReceiver? = null
+    private fun listenDownloads() {
+        if (downloadsReceiver != null) return
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                val id = i.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1)
+                if (!ourDownloads.remove(id)) return
+                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+                try {
+                    dm.query(android.app.DownloadManager.Query().setFilterById(id)).use { cur ->
+                        if (!cur.moveToFirst()) return
+                        val name = cur.getString(cur.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_TITLE)) ?: ""
+                        if (cur.getInt(cur.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS)) == android.app.DownloadManager.STATUS_SUCCESSFUL) {
+                            val uri = dm.getUriForDownloadedFile(id)
+                            if (uri != null) snack("اكتمل التحميل: $name", "فتح") { openFile(uri, dm.getMimeTypeForDownloadedFile(id), name) }
+                        } else { ActionLog.problem(ActionLog.Kind.FAIL, "تحميل", "التحميل لم يكتمل: $name"); snack("فشل تحميل $name", "التحميلات") { showDownloads() } }
+                    }
+                } catch (e: Exception) { addLog("[AIB] download result: $e") }
+            }
+        }
+        val f = android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_EXPORTED) else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(r, f)
+        downloadsReceiver = r
+    }
+
     @Deprecated("plain Activity API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == PLAYER_REQ) {
@@ -1191,7 +1594,7 @@ class MainActivity : Activity() {
             if (failed) {
                 noNative.add(nativeHost)
                 ActionLog.problem(ActionLog.Kind.FALLBACK, "المشغّل الأصلي", "لم يستطع تشغيل الفيديو، أُكمل في مشغّل الموقع\n$nativeHost\n" + synchronized(PlayerActivity.log) { PlayerActivity.log.takeLast(3).joinToString("\n") })
-                Toast.makeText(this, "المشغّل الأصلي لم يستطع تشغيل هذا الفيديو، أكملته هنا", Toast.LENGTH_LONG).show()
+                snack("المشغّل الأصلي لم يستطع تشغيل هذا الفيديو، أكملته هنا", "السبب") { showProblems() }
             }
             // the page video continues from where the native player stopped (it plays again only if the native player failed)
             web.evaluateJavascript("window.__aibResume&&window.__aibResume($pos,$failed)", null)
@@ -1207,7 +1610,8 @@ class MainActivity : Activity() {
     private fun pollBadge() {
         web.evaluateJavascript("(function(){var s=window.__minEnhance&&window.__minEnhance.state.stats;return JSON.stringify({a:(s&&s.active)||0})})()") { raw ->
             val j = try { JSONObject(org.json.JSONTokener(raw).nextValue() as String) } catch (e: Exception) { JSONObject() }
-            aiBtn.imageTintList = ColorStateList.valueOf(if (j.optInt("a") > 0) Ui.AI else Ui.ACTION)
+            aiActive = j.optInt("a")
+            aiBtn.imageTintList = ColorStateList.valueOf(if (aiActive > 0) Ui.AI else Ui.ACTION)
         }
         ui.removeCallbacks(badgeTick); ui.postDelayed(badgeTick, 2000)
     }
@@ -1232,6 +1636,63 @@ class MainActivity : Activity() {
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         keepScreenOn(videoPlaying)
         content.requestApplyInsets()
+    }
+
+    /* ======================= ✨ menu: the page's tools in one sheet ======================= */
+    /** Videos being enhanced on the page on screen (from [pollBadge]). */
+    @Volatile private var aiActive = 0
+    private fun showMenu() {
+        val url = web.url ?: ""
+        val page = isWebPage(url)
+        val host = if (page) Uri.parse(url).host else null
+        Ui.sheet(this, host?.removePrefix("www.") ?: "AI Browser") { col, dlg ->
+            fun then(block: () -> Unit): () -> Unit = { dlg.dismiss(); block() }
+            if (page) {
+                val g = Ui.Group(this, col, null, when {
+                    aiActive > 0 -> "✨ يُحسَّن الآن فيديو في هذه الصفحة."
+                    media.isNotEmpty() -> "في الصفحة فيديو؛ المشغّل الأصلي يحسّنه على المعالج العصبي."
+                    else -> "يعمل التحسين عندما تشغّل فيديو أو تفتح صوراً."
+                })
+                g.toggle("تحسين الفيديو والصور في هذا الموقع", enhanceFor(host)) { v ->
+                    setPolicy(host, policy(host).copy(enhance = if (v == on("enabled")) null else v)); applyConfig()
+                }
+                if (media.isNotEmpty()) g.link("فتح الفيديو في المشغّل الأصلي") { dlg.dismiss(); openNative("", 0.0) }
+            }
+            val marked = page && Bookmarks.load(this).contains(url)
+            Ui.actionGrid(this, col, if (page) listOf(
+                Ui.Action(R.drawable.ic_share, "مشاركة", onClick = then { shareText(web.title ?: url, url) }),
+                Ui.Action(R.drawable.ic_find, "بحث في الصفحة", onClick = then { showFind() }),
+                Ui.Action(R.drawable.ic_desktop, "نسخة سطح المكتب", on = policy(host).desktop == true, onClick = then { toggleDesktop() }),
+                Ui.Action(if (marked) R.drawable.ic_star_fill else R.drawable.ic_star, if (marked) "في الإشارات" else "إشارة مرجعية", on = marked, onClick = then { toggleBookmark() }),
+                Ui.Action(R.drawable.ic_save, "حفظ الصفحة", onClick = then { savePage() }),
+                Ui.Action(R.drawable.ic_print, "طباعة / PDF", onClick = then { printPage() }),
+                Ui.Action(R.drawable.ic_download, "التحميلات", onClick = then { showDownloads() }),
+                Ui.Action(R.drawable.ic_history, "السجل", onClick = then { showHistory() }),
+            ) else listOf(
+                Ui.Action(R.drawable.ic_tab_new, "علامة جديدة", onClick = then { newTab(null) }),
+                Ui.Action(R.drawable.ic_bookmarks, "الإشارات", onClick = then { showBookmarks() }),
+                Ui.Action(R.drawable.ic_download, "التحميلات", onClick = then { showDownloads() }),
+                Ui.Action(R.drawable.ic_history, "السجل", onClick = then { showHistory() }),
+            ))
+            Ui.Group(this, col, null).apply {
+                if (page) link("إعدادات هذا الموقع") { dlg.dismiss(); showSiteSettings() }
+                if (page) link("الإشارات المرجعية", Bookmarks.load(this@MainActivity).items.size.let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showBookmarks() }
+                Resume.list(this@MainActivity).size.let { n -> if (n > 0) link("أكمل المشاهدة", "$n") { dlg.dismiss(); showContinue() } }
+                (savedDir.listFiles()?.size ?: 0).let { n -> if (n > 0) link("الصفحات المحفوظة", "$n") { dlg.dismiss(); showSaved() } }
+                ActionLog.count().let { n -> if (n > 0) link("سجل المشاكل", "$n", Ui.RED) { dlg.dismiss(); showProblems() } }
+                link("الإعدادات") { dlg.dismiss(); showSettings() }
+            }
+        }.show()
+    }
+
+    /** Print or save as PDF: Android's print screen («حفظ بتنسيق PDF» is one of its printers). */
+    private fun printPage() {
+        val url = web.url
+        if (url == null || !isWebPage(url)) { snack("افتح صفحة أولاً"); return }
+        val name = (web.title?.takeIf { it.isNotBlank() } ?: Uri.parse(url).host ?: "page").replace(Regex("[\\/:*?\"<>|\n]"), " ").trim().take(60)
+        try {
+            (getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager).print(name, web.createPrintDocumentAdapter(name), android.print.PrintAttributes.Builder().build())
+        } catch (e: Exception) { ActionLog.problem(ActionLog.Kind.FAIL, "طباعة / PDF", ActionLog.describe(e)); snack("تعذّرت الطباعة") }
     }
 
     /* ======================= settings sheet ======================= */
@@ -1262,7 +1723,7 @@ class MainActivity : Activity() {
                 toggle("منع النوافذ المنبثقة والتحويلات", on("popups")) { set("popups", it) }
                 toggle("حماية متقدمة: تصفح آمن، HTTPS، إزالة روابط التتبع", on("protect")) { set("protect", it) }
                 toggle("حجب المحتوى غير اللائق", on("adult")) { set("adult", it); adultOn = it; if (it && adultHosts.isEmpty()) Thread { adultHosts = loadList("adulthosts.txt") }.start() }
-                Uri.parse(web.url ?: "").takeIf { it.scheme?.startsWith("http") == true }?.host?.let { h ->
+                web.url?.takeIf { isWebPage(it) }?.let { Uri.parse(it).host }?.let { h ->
                     link("إعدادات هذا الموقع", h.removePrefix("www.")) { dlg.dismiss(); showSiteSettings() }
                 }
             }
@@ -1296,10 +1757,15 @@ class MainActivity : Activity() {
                 toggle("لا تشغّل الفيديو تلقائياً (توفير البيانات)", on("noAutoplay")) { set("noAutoplay", it); for (w in liveViews()) w.settings.mediaPlaybackRequiresUserGesture = it }
                 link("الإشارات المرجعية", Bookmarks.load(this@MainActivity).items.size.let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showBookmarks() }
                 link("السجل") { dlg.dismiss(); showHistory() }
+            }
+            Ui.Group(this, col, "التشخيص", "كل ما هنا محفوظ على جوالك فقط، وأنت من يقرر نسخه أو مشاركته.").apply {
                 link("سجل المشاكل", ActionLog.count().let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showProblems() }
                 link("سجل الأخطاء (للنسخ)") { dlg.dismiss(); showLog() }
                 link("اختبار الذكاء الاصطناعي") { dlg.dismiss(); openSelfTest() }
                 link("قياس جسر الإطارات (تجريبي)") { dlg.dismiss(); startFrameBridge(null) }
+            }
+            Ui.Group(this, col, "حول").apply {
+                link("AI Browser", try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }) { dlg.dismiss(); showWelcome() }
             }
         }.show()
     }
@@ -1353,21 +1819,21 @@ class MainActivity : Activity() {
     private val savedDir by lazy { java.io.File(filesDir, "saved").apply { mkdirs() } }
     private fun savePage() {
         val url = web.url
-        if (url == null || !url.startsWith("http")) {
+        if (url == null || !isWebPage(url)) {
             ActionLog.problem(ActionLog.Kind.NOOP, "حفظ هذه الصفحة", "لا توجد صفحة ويب مفتوحة للحفظ (${url?.substringBefore(':') ?: "فارغة"})")
-            Toast.makeText(this, "لا توجد صفحة لحفظها", Toast.LENGTH_SHORT).show(); return
+            snack("لا توجد صفحة لحفظها"); return
         }
         val name = (web.title ?: Uri.parse(url).host ?: "page").replace(Regex("[\\/:*?\"<>|\n]"), " ").trim().take(60) + "_" + System.currentTimeMillis() + ".mht"
         web.saveWebArchive(java.io.File(savedDir, name).absolutePath, false) { path ->
             if (path == null) ActionLog.problem(ActionLog.Kind.FAIL, "حفظ هذه الصفحة", "WebView لم يحفظ الصفحة\n${Uri.parse(url).host}")
-            Toast.makeText(this, if (path != null) "حُفظت الصفحة، تفتحها بدون إنترنت" else "تعذّر حفظ الصفحة", Toast.LENGTH_SHORT).show()
+            if (path != null) snack("حُفظت الصفحة، تفتحها بدون إنترنت", "عرض") { showSaved() } else snack("تعذّر حفظ الصفحة")
         }
     }
     private fun showSaved() {
         var sheet: Ui.Sheet? = null
         sheet = Ui.sheet(this, "الصفحات المحفوظة") { col, dlg ->
             val files = savedDir.listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
-            if (files.isEmpty()) { Ui.empty(this, col, "احفظ أي صفحة من ✨ ← حفظ هذه الصفحة، وتفتحها بعدها بدون إنترنت."); return@sheet }
+            if (files.isEmpty()) { Ui.empty(this, col, "احفظ أي صفحة من ✨ ← حفظ الصفحة، وتفتحها بعدها بدون إنترنت."); return@sheet }
             val g = Ui.Group(this, col, null, "اضغط مطولاً للحذف.")
             val when_ = java.text.SimpleDateFormat("d MMMM", java.util.Locale.forLanguageTag("ar-u-nu-latn")) // Arabic month names, same digits as the times
             for (f in files) {
@@ -1396,40 +1862,10 @@ class MainActivity : Activity() {
         }.show()
     }
 
-    /* ======================= browsing history (on the phone only) ======================= */
-    private val histFile by lazy { java.io.File(filesDir, "history.json") }
-    private val history: JSONArray by lazy { try { JSONArray(histFile.readText()) } catch (e: Exception) { JSONArray() } }
-    private fun saveHistory() { val txt = history.toString(); Thread { try { histFile.writeText(txt) } catch (e: Exception) { } }.start() }
-    private fun recordHistory(url: String, title: String?) {
-        if (!url.startsWith("http") || isAd(Uri.parse(url).host)) return
-        val n = history.length()
-        val last = if (n > 0) history.getJSONObject(n - 1) else null
-        if (last != null && last.optString("u") == url) { if (!title.isNullOrBlank()) last.put("t", title); saveHistory(); return }
-        // one entry per page: a page visited again moves to the top, and the same page title on the same site within
-        // 10 minutes (search pages, players that rewrite the address) replaces the older entry
-        val now = System.currentTimeMillis(); val host = Uri.parse(url).host
-        for (i in n - 1 downTo maxOf(0, n - 200)) {
-            val o = history.getJSONObject(i)
-            val sameTitle = !title.isNullOrBlank() && o.optString("t") == title && Uri.parse(o.optString("u")).host == host && now - o.optLong("d") < 600_000
-            if (o.optString("u") == url || sameTitle) history.remove(i)
-        }
-        history.put(JSONObject().put("u", url).put("t", title ?: "").put("d", System.currentTimeMillis()))
-        while (history.length() > 1500) history.remove(0)
-        saveHistory()
-    }
-    /* ======================= page thumbnails: the history is a grid of small pages, like Chrome's tab cards ======================= */
-    // one JPEG per page (360x432, ~25 KB), kept on the phone only, at most THUMB_MAX files (~8 MB)
-    private val thumbW = 360
-    private val thumbRatio = 1.2f
-    private val thumbMax = 300
-    private val thumbDir by lazy { java.io.File(filesDir, "thumbs") }
-    private val thumbIo = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private var thumbSaves = 0
-    private fun pageKey(url: String) = url.substringBefore('#')
-    private fun thumbFile(url: String): java.io.File {
-        val md = java.security.MessageDigest.getInstance("MD5").digest(pageKey(url).toByteArray())
-        return java.io.File(thumbDir, md.joinToString("") { "%02x".format(it) } + ".jpg")
-    }
+    /* ======================= browsing history and page thumbnails (on the phone only, see History) ======================= */
+    private val hist by lazy { History(filesDir, ::addLog) }
+    /** Pages that are not visits: the start page, error pages, ad hosts. */
+    private fun recordHistory(url: String, title: String?) { if (!StartPage.isStart(url) && url != errorPageFor) hist.record(url, title, ::isAd) }
     private val captureLater = Runnable { captureThumb() }
     /**
      * Copies the top of the page as it is on screen (PixelCopy: the GPU scales it, nothing is re-drawn, so it costs about
@@ -1437,38 +1873,19 @@ class MainActivity : Activity() {
      */
     private fun captureThumb() {
         val url = web.url ?: return
-        if (!url.startsWith("http") || customView != null || nativeOpen || web.progress < 100 || web.width == 0 || web.height == 0) return
+        if (!isWebPage(url) || customView != null || nativeOpen || web.progress < 100 || web.width == 0 || web.height == 0) return
         if (isInPictureInPictureMode || isAd(Uri.parse(url).host)) return
         val loc = IntArray(2); web.getLocationInWindow(loc)
-        var w = web.width; var h = (w * thumbRatio).toInt()
-        if (h > web.height) { h = web.height; w = (h / thumbRatio).toInt() } // landscape: the middle of the page
+        var w = web.width; var h = (w * History.THUMB_RATIO).toInt()
+        if (h > web.height) { h = web.height; w = (h / History.THUMB_RATIO).toInt() } // landscape: the middle of the page
         val x = loc[0] + (web.width - w) / 2; val y = loc[1]
-        val bmp = try { Bitmap.createBitmap(thumbW, (thumbW * thumbRatio).toInt(), Bitmap.Config.ARGB_8888) } catch (e: Throwable) { return }
+        val bmp = try { Bitmap.createBitmap(History.THUMB_W, (History.THUMB_W * History.THUMB_RATIO).toInt(), Bitmap.Config.ARGB_8888) } catch (e: Throwable) { return }
         try {
             android.view.PixelCopy.request(window, android.graphics.Rect(x, y, x + w, y + h), bmp, { r ->
-                if (r == android.view.PixelCopy.SUCCESS) thumbIo.execute { saveThumb(url, bmp) } else bmp.recycle()
+                if (r == android.view.PixelCopy.SUCCESS) hist.saveThumb(url, bmp) else bmp.recycle()
             }, ui)
         } catch (e: Exception) { bmp.recycle() }
     }
-    private fun saveThumb(url: String, bmp: Bitmap) {
-        try {
-            // a page that is still one plain colour (white while loading, black video) keeps its earlier picture
-            val c0 = bmp.getPixel(0, 0); var plain = true
-            for (i in 1..63) { if (bmp.getPixel(i * 37 % bmp.width, i * 53 % bmp.height) != c0) { plain = false; break } }
-            if (plain) return
-            thumbDir.mkdirs()
-            val f = thumbFile(url); val tmp = java.io.File(thumbDir, f.name + ".tmp")
-            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 72, it) }
-            tmp.renameTo(f)
-            if (++thumbSaves % 25 == 1) pruneThumbs()
-        } catch (e: Exception) { addLog("[AIB] thumbnail failed: $e") } finally { bmp.recycle() }
-    }
-    private fun pruneThumbs() {
-        val files = thumbDir.listFiles() ?: return
-        if (files.size <= thumbMax) return
-        files.sortedBy { it.lastModified() }.take(files.size - thumbMax).forEach { it.delete() }
-    }
-    private fun clearThumbs() = thumbIo.execute { thumbDir.listFiles()?.forEach { it.delete() } }
     /** Bumped when the history sheet is redrawn or closed: thumbnails still decoding for old cards are dropped. */
     private var histGen = 0
 
@@ -1495,9 +1912,11 @@ class MainActivity : Activity() {
             setOnClickListener { ActionLog.run(openDesc) { onOpen() } }
             contentDescription = "$title، $sub"
         }
-        val shot = Ui.Ratio(this, thumbRatio).apply { setBackgroundColor(0x14FFFFFF) }
+        val shot = Ui.Ratio(this, History.THUMB_RATIO).apply { setBackgroundColor(0x14FFFFFF) }
+        val start = StartPage.isStart(url)
         val host = Uri.parse(url).host?.removePrefix("www.") ?: ""
-        val letter = Ui.text(this, host.take(1).uppercase(), 34f, Ui.SECONDARY, bold = true).apply { gravity = Gravity.CENTER }
+        val letter = if (start) ImageView(this).apply { setImageBitmap(brandLogo); scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(28), dp(28), dp(28), dp(28)) }
+            else Ui.text(this, host.take(1).uppercase(), 34f, Ui.SECONDARY, bold = true).apply { gravity = Gravity.CENTER }
         shot.addView(letter, FrameLayout.LayoutParams(-1, -1))
         val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         shot.addView(img, FrameLayout.LayoutParams(-1, -1))
@@ -1505,7 +1924,7 @@ class MainActivity : Activity() {
             setImageResource(R.drawable.ic_clear); imageTintList = ColorStateList.valueOf(Ui.LABEL)
             scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(6), dp(6), dp(6), dp(6))
             background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), Ui.round(this@MainActivity, 0x99000000.toInt(), 14), null)
-            contentDescription = removeDesc; if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = contentDescription
+            contentDescription = removeDesc; tooltipText = contentDescription
             setOnClickListener { ActionLog.run(removeDesc) { onRemove() } }
         }
         shot.addView(close, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
@@ -1514,12 +1933,7 @@ class MainActivity : Activity() {
         txt.addView(Ui.text(this, title, 14f, bold = true).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
         txt.addView(Ui.text(this, sub, 12f, Ui.SECONDARY).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START; textDirection = View.TEXT_DIRECTION_LOCALE })
         card.addView(txt)
-        val f = thumbFile(url)
-        thumbIo.execute {
-            if (!f.exists() || gen != histGen) return@execute
-            val b = try { android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }) } catch (e: Throwable) { null }
-            if (b != null) ui.post { if (gen == histGen) { img.setImageBitmap(b); letter.visibility = View.GONE } }
-        }
+        if (!start) hist.loadThumb(url, ui, wanted = { gen == histGen }) { b -> if (b != null && gen == histGen) { img.setImageBitmap(b); letter.visibility = View.GONE } }
         return card
     }
 
@@ -1541,40 +1955,30 @@ class MainActivity : Activity() {
                 val gen = ++histGen
                 list.removeAllViews()
                 // each page once (its latest visit), newest first, grouped by day, two small pages per row
-                val seen = HashSet<String>(); var shown = 0; var more = false
+                val pages = hist.pages(q, limit + 1)
                 var day = ""; var row: LinearLayout? = null
                 fun closeRow() { row?.let { if (it.childCount == 1) it.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }; row = null }
-                for (i in history.length() - 1 downTo 0) {
-                    val o = history.getJSONObject(i); val u = o.optString("u"); val key = pageKey(u)
-                    if (!seen.add(key)) continue
-                    val host = Uri.parse(u).host?.removePrefix("www.") ?: u
-                    val t = o.optString("t").ifBlank { host }
-                    if (q.isNotEmpty() && !u.contains(q, true) && !t.contains(q, true)) continue
-                    if (shown >= limit) { more = true; break }
-                    val d = o.optLong("d"); val label = dayLabel(d)
+                for (p in pages.take(limit)) {
+                    val label = dayLabel(p.time)
                     if (label != day) {
                         closeRow(); day = label
                         list.addView(Ui.text(this, label, 13f, Ui.SECONDARY).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPaddingRelative(dp(4), dp(20), dp(4), dp(8)) })
                     }
                     val r = row ?: LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }.also { row = it; list.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }) }
-                    r.addView(pageCard(u, t, "$host · ${time.format(java.util.Date(d))}", gen,
-                        onOpen = { dlg.dismiss(); load(u) },
-                        onRemove = {
-                            for (j in history.length() - 1 downTo 0) if (pageKey(history.getJSONObject(j).optString("u")) == key) history.remove(j)
-                            saveHistory(); thumbIo.execute { thumbFile(u).delete() }; fill(q)
-                        }), LinearLayout.LayoutParams(0, -2, 1f).apply { if (r.childCount == 0) marginEnd = dp(12) })
+                    r.addView(pageCard(p.url, p.title, "${p.host} · ${time.format(java.util.Date(p.time))}", gen,
+                        onOpen = { dlg.dismiss(); load(p.url) },
+                        onRemove = { hist.remove(p.url); fill(q) }), LinearLayout.LayoutParams(0, -2, 1f).apply { if (r.childCount == 0) marginEnd = dp(12) })
                     if (r.childCount == 2) row = null
-                    shown++
                 }
                 closeRow()
-                if (shown == 0) Ui.empty(this, list, if (q.isEmpty()) "لم تزر أي صفحة بعد." else "لا نتائج لـ «$q».")
-                if (more) Ui.Group(this, list, null).action("عرض المزيد") { limit += 40; fill(q) }
-                if (history.length() > 0) Ui.Group(this, list, null).action("مسح السجل", Ui.RED) {
+                if (pages.isEmpty()) Ui.empty(this, list, if (q.isEmpty()) "لم تزر أي صفحة بعد." else "لا نتائج لـ «$q».")
+                if (pages.size > limit) Ui.Group(this, list, null).action("عرض المزيد") { limit += 40; fill(q) }
+                if (hist.size() > 0) Ui.Group(this, list, null).action("مسح السجل", Ui.RED) {
                     // a one-tap wipe of 1,500 entries needs a confirmation
                     android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setTitle("مسح السجل؟").setMessage("ستُحذف كل الصفحات المحفوظة في السجل وصورها المصغّرة من هذا الجوال.")
                         .setNegativeButton("إلغاء", null)
-                        .setPositiveButton("مسح") { _, _ -> ActionLog.run("مسح السجل") { while (history.length() > 0) history.remove(0); saveHistory(); clearThumbs(); fill("") } }
+                        .setPositiveButton("مسح") { _, _ -> ActionLog.run("مسح السجل") { hist.clear(); fill("") } }
                         .show()
                 }
             }
@@ -1604,7 +2008,7 @@ class MainActivity : Activity() {
     /* ======================= problems log (buttons and actions that failed; never ordinary taps) ======================= */
     private val problemFilters = arrayOf("الكل", "أخطاء", "فشل", "لم يستجب")
     private fun problemMatch(f: Int, k: ActionLog.Kind) = when (f) {
-        1 -> k == ActionLog.Kind.ERROR || k == ActionLog.Kind.CRASH
+        1 -> k == ActionLog.Kind.ERROR || k == ActionLog.Kind.CRASH || k == ActionLog.Kind.FREEZE
         2 -> k == ActionLog.Kind.FAIL || k == ActionLog.Kind.FALLBACK
         3 -> k == ActionLog.Kind.NOOP || k == ActionLog.Kind.SLOW
         else -> true
@@ -1693,6 +2097,7 @@ class MainActivity : Activity() {
         lastBack = now
         if (customView != null) { exitFullscreen(); return true }
         if (urlEdit.visibility == View.VISIBLE) { endEdit(); return true }
+        if (findBar != null) { hideFind(); return true }
         val list = web.copyBackForwardList(); val cur = list.currentIndex
         if (cur <= 0) return false
         val here = list.currentItem?.url?.substringBefore('#')
@@ -1708,6 +2113,7 @@ class MainActivity : Activity() {
     // Back: Android 13+ delivers it through the back dispatcher registered in onCreate (from targetSdk 36 the old key /
     // onBackPressed path is gone there); Android 12 and older still call onBackPressed.
     @Deprecated("Android 12 and older only")
+    @SuppressLint("GestureBackNavigation") // Android 13+ goes through onBackInvokedDispatcher (onCreate); this is the path before it
     override fun onBackPressed() { if (!goBackOnce()) leaveApp(isTaskRoot && intent?.action == Intent.ACTION_MAIN) }
 
     /* ======================= stale page: the site's own files come back as HTML ======================= */
@@ -1764,11 +2170,16 @@ class MainActivity : Activity() {
         pendingSeek = null
         // the player may appear late (iframes, scripts): try for 30 s
         web.evaluateJavascript("(function(n){var f=function(){if(window.__aibResume){window.__aibResume($t,false,true)};if(--n>0)setTimeout(f,3000)};setTimeout(f,1500)})(10)", null)
-        Toast.makeText(this, "أكمل من ${(t / 60).toInt()}:${"%02d".format((t % 60).toInt())}", Toast.LENGTH_SHORT).show()
+        snack("أكمل من ${(t / 60).toInt()}:${"%02d".format((t % 60).toInt())}")
     }
 
     override fun onPause() { ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
-    override fun onStop() { saveSession(); if (on("clearOnExit") && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
+    override fun onStop() { saveSession(); saveBlocked(); if (on("clearOnExit") && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
     override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers(); pollBadge() }
-    override fun onDestroy() { frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
+    private companion object {
+        /** Safe start is done once per process (recreate() after a page crash must not open another new tab). */
+        @Volatile var safeStartDone = false
+    }
+
+    override fun onDestroy() { downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
 }

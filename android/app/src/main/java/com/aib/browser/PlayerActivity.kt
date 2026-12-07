@@ -38,6 +38,8 @@ import com.aib.media.SrPipeline
  * (Real-ESRGAN general x4v3) on the Snapdragon NPU through ONNX Runtime's QNN execution provider.
  * Frames that the NPU cannot finish in time are simply replaced by newer ones, so audio is never disturbed.
  */
+// Media3's HTTP source / media source factory options used here are marked unstable (they may change between releases)
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class PlayerActivity : Activity() {
     companion object {
         val log = ArrayDeque<String>()
@@ -104,8 +106,7 @@ class PlayerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ActionLog.init(this)
-        ExitReport.init(this); ExitReport.note("[player] opened ${Build.MODEL} ${intent.getStringExtra("url")?.take(100) ?: ""}")
+        ExitReport.note("[player] opened ${Build.MODEL} ${intent.getStringExtra("url")?.take(100) ?: ""}")
         MediaGlue.init(this) // NPU pack list of this build (the player may start without MainActivity)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Ui.immersive(window, true, layoutBehind = true)
