@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phase 4 on a GPU machine: distil -> export (float + W8A8) -> QAT -> desktop check -> ladder-pack.zip for SR Bench.
 #   bash run_all.sh VIDEOS_OR_FOLDERS...        (Linux, macOS, or Git Bash on Windows)
-# env: PRESET (strong), DISTILL_ARGS (extra distill.py options), MODELS ("unshuf720 lite"), STEPS (60000), QAT_STEPS (2000), BATCH (16), MAX_GB (6, RAM for frames),
+# env: PRESET (strong), CKPT_EVERY (2000; Colab 500), DISTILL_ARGS (extra distill.py options), MODELS ("unshuf720 lite"), STEPS (60000), QAT_STEPS (2000), BATCH (16), MAX_GB (6, RAM for frames),
 #      IMAGES (side-by-side pictures, >= 2560x1440 best), PY (python), OUT (tools/srq/ladder/out)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -21,7 +21,7 @@ EVERY=${EVERY:-15} # every N-th video frame; long films: 60-120, so the frames c
 for M in $MODELS; do
   if [ -f "$OUT/$M/.done" ] && [ -f "$OUT/pack/acc/${M}_qat.onnx" ]; then echo "=== $M: already finished in an earlier session (delete $OUT/$M/.done to redo) ==="; continue; fi
   echo "=== $M: distillation ($STEPS steps; resumes if stopped) ==="
-  "$PY" "$HERE/distill.py" --arch "$M" --data "$@" --out "$OUT/$M" --steps "$STEPS" --batch "$BATCH" --every "$EVERY" --resume ${DISTILL_ARGS:-}
+  "$PY" "$HERE/distill.py" --arch "$M" --data "$@" --out "$OUT/$M" --steps "$STEPS" --batch "$BATCH" --every "$EVERY" --ckpt-every "${CKPT_EVERY:-2000}" --resume ${DISTILL_ARGS:-}
   echo "=== $M: export float + W8A8 MinMax ==="
   "$PY" "$HERE/export.py" --ckpt "$OUT/$M/best.pt" --name "$M" --data "$@" --pack "$OUT/pack" --every "$EVERY" --float-timing
   echo "=== $M: QAT ($QAT_STEPS steps) ==="
