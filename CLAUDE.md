@@ -44,6 +44,8 @@ Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapd
 - **Colab instead (Basil's choice 2026-12-03):** `tools/srq/ladder/colab/train.ipynb` (T4, PRESET=strong, checkpoints + pack in Drive
   `MyDrive/aib-ladder/out`, Run all again = resume; run_all.sh skips models with `$OUT/<m>/.done`). Basil runs it; Claude cannot drive Colab.
   Hugging Face Jobs (account Basil287282, not Pro) would be paid: offered, not chosen.
+- 2026-12-07: first Colab run got 0 films (Google gtv-videos-bucket now "Access denied") -> notebook downloads Blender films from
+  download.blender.org + test-videos.co.uk / samplelib clips and stops if none; BRANCH = ccr-7a282fa1-73rfr9. kaggle/train.py still has the old list.
 
 ## Video super-resolution (native player) — how it really works (checked in code 2026-11-29)
 - Model: Real-ESRGAN `realesr-general-x4v3` (SRVGGNetCompact: 34 conv 3x3, 64 ch, PReLU, last conv 48 ch -> PixelShuffle(4) + nearest 4x of the input).
