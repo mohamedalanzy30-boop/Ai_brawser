@@ -9,6 +9,7 @@ object WebViewFeature {
     const val SAFE_BROWSING_ENABLE = "SAFE_BROWSING_ENABLE"
     const val ALGORITHMIC_DARKENING = "ALGORITHMIC_DARKENING"
     const val REQUESTED_WITH_HEADER_ALLOW_LIST = "REQUESTED_WITH_HEADER_ALLOW_LIST"
+    const val USER_AGENT_METADATA = "USER_AGENT_METADATA"
     @JvmStatic fun isFeatureSupported(f: String) = false
 }
 object WebViewCompat {
@@ -19,4 +20,12 @@ object WebSettingsCompat {
     @JvmStatic fun setSafeBrowsingEnabled(s: WebSettings, b: Boolean) {}
     @JvmStatic fun setAlgorithmicDarkeningAllowed(s: WebSettings, b: Boolean) {}
     @JvmStatic fun setRequestedWithHeaderOriginAllowList(s: WebSettings, o: Set<String>) {}
+    @JvmStatic fun getUserAgentMetadata(s: WebSettings): UserAgentMetadata = UserAgentMetadata()
+    @JvmStatic fun setUserAgentMetadata(s: WebSettings, m: UserAgentMetadata) {}
+}
+class UserAgentMetadata {
+    class Builder(m: UserAgentMetadata? = null) {
+        fun setMobile(b: Boolean) = this; fun setPlatform(p: String) = this; fun setPlatformVersion(v: String) = this; fun setModel(m: String) = this
+        fun build() = UserAgentMetadata()
+    }
 }

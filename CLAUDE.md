@@ -6,17 +6,31 @@ Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapd
 ## Modules (Phase 1 of the "adapt to every phone" plan, 2026-12-01, branch claude/project-thread-58y7oc)
 - Gradle (android/): `:browser-core` = the app (folder `android/app`, APK name browser-core-*.apk), `:media-engine` (com.aib.media: FrameSource
   `SurfaceTextureSource`, Enhancer `NpuEnhancer`, Presenter `GlPresenter`, `SrPipeline` = old PlayerActivity.Renderer, pure `SrPolicy` + `SelfTestStats`,
-  `Npu` = the only place that builds QNN session options), `:shield` (HostLists / UrlCleaner / Stealth), `:data` (ActionLog, Resume), `:ui` (Ui.kt + ic_chevron),
+  `Npu` = the only place that builds QNN session options), `:shield` (HostLists / UrlCleaner / Stealth), `:data` (ActionLog, Resume, ExitReport, StartGuard, Watchdog), `:ui` (Ui.kt + ic_chevron),
   `:srbench` (SR Bench, moved from tools/srq/benchapp; opens models via `Npu`, ships the same HTP libs as the browser, QNN 2.52).
-- Self-test: Settings > عام > «اختبار الذكاء الاصطناعي» = PlayerActivity with extra `selftest` on `assets/selftest/clip360.mp4` (generated testsrc2, 640x360 24 fps 8 s).
+- Self-test: Settings > التشخيص > «اختبار الذكاء الاصطناعي» = PlayerActivity with extra `selftest` on `assets/selftest/clip360.mp4` (generated testsrc2, 640x360 24 fps 8 s).
   Report: `path:` GPU / NPU 8bit / NPU / NPU fp16, average / worst / p95 ms, 24 and 30 fps verdicts; logcat tag `AIBSelfTest`, `files/selftest.txt`.
   CI job `selftest-emulator` (x86_64 emulator, `-Pabi=x86_64`, no ORT libs => GPU path) starts it with `am start ... --ez aib_selftest true`.
-- Frame bridge (Phase 3 step A, measurement only, 2026-12-01): Settings > عام > «قياس جسر الإطارات (تجريبي)» or `--es aib_framebridge <url>`;
+- Frame bridge (Phase 3 step A, measurement only, 2026-12-01): Settings > التشخيص > «قياس جسر الإطارات (تجريبي)» or `--es aib_framebridge <url>`;
   `assets/framebridge.js` (injected only during the run) -> WebMessageListener `AIBFrameBridge` -> `FrameBridgeProbe.kt` (NpuEnhancer 640x360 + GL upload proxy),
   pure `FrameBridgeStats` (verdict); logcat `AIBFrameBridge`, `files/framebridge.txt`; doc + phone steps `tools/framebridge/README.md`. Not measured on a phone yet.
 - Release: R8 + shrink, not debuggable, signed only from secrets RELEASE_KEYSTORE_BASE64 / RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD
   (Basil chose a NEW key 2026-12-01: the old debug.keystore is public). `latest` stays the debug APK until Basil asks; switching to the release key needs one uninstall.
 - Local build in the Claude sandbox works: SDK from dl.google.com (cmdline-tools -> /home/user/sdk), Gradle 9.9.3, Maven Central via the googleapis mirror (init script).
+
+## App shell, crash detection, UX (2026-12-07, thread "تنظيف وتحديث المتصفح", branch claude/project-thread-3laymi; nothing tested on a phone yet)
+- Brand: logo `docs/logo.png` (Basil's image) -> `tools/brand/make_icons.py` makes the adaptive / round / monochrome launcher icons and
+  `assets/brand/logo.webp`; background navy `#0F1525` (`Ui.BG`, `colors.xml`, `Theme.AIB`, Android 12+ splash in `values-v31`). Accent blue `#3DA5F0`, AI violet `#A27BF5`, `Ui.BRAND` gradient.
+- `AibApp` (Application, full class name in the manifest): ActionLog + crash handler, `StartGuard` (2 crashes within 15 s of start => safe start:
+  the last page stays asleep in its tab, a new start-page tab opens), `ExitReport`, `Watchdog` (main thread silent 5 s => FREEZE entry with its stack).
+  Next start shows a snackbar for CRASH / FREEZE entries (`ActionLog.severeSince`, pref `crashSeen`).
+- Start page `https://appassets.min.local/start` (`StartPage.kt`, built per load, served by shouldInterceptRequest; thumbnails `/thumb/<md5>.jpg` only
+  for a Referer that is the start page; `aib:edit` opens the address bar). `History.kt` (history + thumbnails), `ErrorPage.kt`, `Saver.kt` (blob:/data: downloads via MediaStore).
+- ✨ button = page menu (`showMenu`, `Ui.actionGrid`); long press = settings. Address suggestions (`updateSuggestions`), find in page (`showFind`),
+  `Ui.snack` (snackbars, «تراجع» for closed tabs), welcome sheet once (pref `welcomed`), per-site desktop mode (`SitePolicy.desktop`, json "dt", desktop
+  Chrome UA + UserAgentMetadata mobile=false), navigator.share polyfill (`SHARE_JS`), target=_blank links -> new tab, blocked cross-site pop-up -> «فتح».
+- Lint is clean and runs in CI (37 errors fixed, e.g. getInsets(Type) crashed below Android 11 -> `Ui.bars` / `Ui.consumed`; pop-up WebViews had no onRenderProcessGone).
+- UI harness: `SEED=1 TAG=x gradle test` in tools/ui-harness; it skips AibApp (stub) and needs every new drawable id in `stubs/com/aib/browser/R.java`.
 
 ## Phase 2 (device profile, heat governor, NPU packs; 2026-12-01, none of it tested on a phone yet)
 - `media-engine`: `HtpMap` (SoC/board -> HTP 68/69/73/75/79, unknown 0), `DeviceProfile` (+ encode/decode) / `DeviceProfiles` (filesDir/device_profile.txt,
@@ -40,12 +54,12 @@ Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapd
   (`models.RepConv`, fused in `from_checkpoint`; `test_ladder.py` checks the merge), 150k steps, QAT 6000 @ 5e-5. CPU end-to-end tested (toy).
 - **Kaggle** (account `basil64`, token in ~/.kaggle/access_token of the session only; environment `Ai_brawser` allows www.kaggle.com, api.kaggle.com,
   storage.googleapis.com): `tools/srq/ladder/kaggle/push.sh` (KUSER=basil64, KAGGLE=<cli>). First smoke run 2026-12-02: NO GPU and NO internet =
-  the account's phone number is not verified; **Basil refuses phone verification (2026-12-03)** => Kaggle dropped.
+  the account's phone number is not verified; **Basil refuses phone verification (2026-12-03)** => Kaggle dropped (folder deleted 2026-12-07).
 - **Colab instead (Basil's choice 2026-12-03):** `tools/srq/ladder/colab/train.ipynb` (T4, PRESET=strong, checkpoints + pack in Drive
   `MyDrive/aib-ladder/out`, Run all again = resume; run_all.sh skips models with `$OUT/<m>/.done`). Basil runs it; Claude cannot drive Colab.
   Hugging Face Jobs (account Basil287282, not Pro) would be paid: offered, not chosen.
 - 2026-12-07: first Colab run got 0 films (Google gtv-videos-bucket now "Access denied") -> notebook downloads Blender films from
-  download.blender.org + test-videos.co.uk / samplelib clips and stops if none; BRANCH = ccr-7a282fa1-73rfr9. kaggle/train.py still has the old list.
+  download.blender.org + test-videos.co.uk / samplelib clips and stops if none; BRANCH = ccr-7a282fa1-73rfr9.
 
 ## Video super-resolution (native player) — how it really works (checked in code 2026-11-29)
 - Model: Real-ESRGAN `realesr-general-x4v3` (SRVGGNetCompact: 34 conv 3x3, 64 ch, PReLU, last conv 48 ch -> PixelShuffle(4) + nearest 4x of the input).
@@ -71,12 +85,11 @@ Rules from Basil: every accepted number is measured on the phone; no architectur
 - `metrics.py`: pattern amplitude (Basil's definition, BT.601 luma, 0..255) and PSNR.
 - `testset.py`: 64x64 grey 0.25/0.5/0.75, colour (0.1,0.2,0.4), ramp 0.2->0.8, noise sigma 2/255 (seed 0), plus flattest 64x64 crops of camera photos (after 4x box downscale).
 - `quantize.py`: A16W8 / W8A8 with MinMax / Percentile / Entropy; shared encodings between the 64x64 measurement model and the video models.
-- `bias_correct.py`: empirical bias correction of the last conv (mean error per 4x4 slot and colour, added to its float bias, then re-quantized).
 - `sim_eval.py`: desktop prediction only (ORT CPU running the QDQ graph).
 - `build_bench.sh` + `.github/workflows/sr-bench.yml`: builds the candidates and publishes release `sr-bench` (no APK).
-- `phone/termux.sh`: one paste in Termux on the phone: downloads ORT 1.29 + QNN 2.42 from Maven Central and `sr-bench`, compiles `phone/srrun.c`
-  (ORT C API, QNN HTP / CPU), runs `phone/bench.py`, writes report.txt and a zip in Downloads.
-  Phone one-liner: `curl -fsSLo srq.sh https://raw.githubusercontent.com/mohamedalanzy30-boop/Ai_brawser/claude/project-thread-vr6re8/tools/srq/phone/termux.sh && bash srq.sh`
+- **Deleted 2026-12-07 (rejected or replaced; history in git, commit caf3d93):** `bias_correct.py`, `bias_apply.py`, `htp_bias.py`, `adaround.py`,
+  `texture_eval.py`, `phone/` (Termux bench: the NPU is unreachable from Termux, SR Bench replaced it), `ladder/kaggle/`, workflows `sr-qat-sweep.yml` /
+  `sr-qat-report.yml`. The numbers below still name them.
 
 ### Numbers
 Desktop simulation (ORT CPU, QDQ; calibration on 24 crops of project images because BBB is blocked in the Claude sandbox). **Predictions, not results.**

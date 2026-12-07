@@ -120,6 +120,11 @@ jobs:
       - name: Unit tests (all modules)
         working-directory: android
         run: gradle --no-daemon testDebugUnitTest
+      # Android lint (errors only fail it): catches calls that crash on older Android (NewApi), pop-up pages without a crash
+      # guard and similar. 2026-12-07: 37 such errors were fixed; this keeps them from coming back.
+      - name: Lint
+        working-directory: android
+        run: gradle --no-daemon :browser-core:lintDebug :ui:lintDebug :data:lintDebug :shield:lintDebug :media-engine:lintDebug
       # release build: not debuggable, R8 shrinking. Signed only when the four RELEASE_* secrets exist, otherwise left unsigned.
       - name: Build release APK (R8)
         working-directory: android

@@ -38,7 +38,7 @@ class TabsTest {
         val tabs = field<TabManager>(a, "tabs")
         assertEquals(1, tabs.list.size)
         assertEquals("https://example.com/page", tabs.list.cur()!!.url)
-        assertSame(field<WebView>(a, "web"), tabs.viewOf(tabs.list.cur()!!.id))
+        assertEquals(tabs.list.cur()!!.id, tabs.tabOf(field<WebView>(a, "web"))?.id) // the page on screen is the current tab's
     }
 
     @Test fun newSwitchCloseAndMemoryLimit() {
@@ -62,13 +62,13 @@ class TabsTest {
         // pick the first tab again: it comes back (from its saved state or address)
         call(a, "switchTab", tabs.list.tabs[0].id)
         assertEquals(tabs.list.tabs[0].id, tabs.list.cur()!!.id)
-        assertSame(tabs.viewOf(tabs.list.tabs[0].id), field<WebView>(a, "web"))
+        assertEquals(tabs.list.tabs[0].id, tabs.tabOf(field<WebView>(a, "web"))?.id)
         assertTrue(tabs.liveViews().size <= 2)
         // close the tab on screen: its neighbour takes its place
         val closing = tabs.list.cur()!!.id
         call(a, "closeTab", closing)
         assertEquals(3, tabs.list.size); assertTrue(tabs.list.byId(closing) == null)
-        assertSame(tabs.viewOf(tabs.list.cur()!!.id), field<WebView>(a, "web"))
+        assertEquals(tabs.list.cur()!!.id, tabs.tabOf(field<WebView>(a, "web"))?.id)
         // closing everything leaves one start page
         call(a, "closeAllTabs")
         assertEquals(1, tabs.list.size)

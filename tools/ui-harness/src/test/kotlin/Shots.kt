@@ -160,6 +160,31 @@ class Shots {
         }
         call(a, "showProblems")
         ShadowDialog.getLatestDialog().let { d -> shot(a, "${lang}_10_showProblems", d); d.dismiss(); ShadowLooper.idleMainLooper() }
+        ux(a, lang, web)
+    }
+
+    /** 2026-12: ✨ menu, address suggestions, find in page, welcome, snackbar; the start / error pages go to HTML files for Chromium. */
+    private fun ux(a: Activity, lang: String, web: android.webkit.WebView) {
+        fun field(n: String) = a.javaClass.getDeclaredField(n).let { it.isAccessible = true; it.get(a) }
+        fun sheet(name: String, open: () -> Unit) { open(); val d = ShadowDialog.getLatestDialog(); shot(a, "${lang}_$name", d); d.dismiss(); ShadowLooper.idleMainLooper() }
+        sheet("20_menu_page") { call(a, "showMenu") }
+        call(a, "startEdit"); shot(a, "${lang}_21_edit_page_row")
+        (field("urlEdit") as android.widget.EditText).setText("wiki"); ShadowLooper.idleMainLooper()
+        shot(a, "${lang}_22_suggest"); call(a, "endEdit")
+        call(a, "showFind"); ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS); shot(a, "${lang}_23_find"); call(a, "hideFind")
+        sheet("24_welcome") { call(a, "showWelcome") }
+        val noop: () -> Unit = { }
+        call(a, "snack", "حُفظت الصفحة، تفتحها بدون إنترنت", "عرض", null, noop)
+        ShadowLooper.idleMainLooper(400, java.util.concurrent.TimeUnit.MILLISECONDS); shot(a, "${lang}_25_snack")
+        call(a, "load", com.aib.browser.StartPage.URL, web); call(a, "showAddress", com.aib.browser.StartPage.URL)
+        shot(a, "${lang}_26_start_bar")
+        sheet("27_menu_start") { call(a, "showMenu") }
+        if (lang == "ar") {
+            File(out, "start.html").writeText(com.aib.browser.StartPage.html(a, com.aib.browser.History(a.filesDir) { }, 18_432L, "DuckDuckGo"))
+            val (t, d) = com.aib.browser.ErrorPage.reason(android.webkit.WebViewClient.ERROR_HOST_LOOKUP, true)
+            File(out, "error.html").writeText(com.aib.browser.ErrorPage.html("https://example.invalid/page", t, d, "net::ERR_NAME_NOT_RESOLVED (-2)"))
+            File(out, "thumbs").mkdirs(); a.filesDir.resolve("thumbs").listFiles()?.forEach { it.copyTo(File(out, "thumbs/${it.name}"), overwrite = true) }
+        }
     }
     private fun findScroll(v: View): android.widget.ScrollView? {
         if (v is android.widget.ScrollView) return v

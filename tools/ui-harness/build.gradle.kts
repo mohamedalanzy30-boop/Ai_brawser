@@ -5,9 +5,10 @@ val rv = "4.13"
 val aa = "14-robolectric-10818077-i6"
 // the app's sources plus the library modules they use (not media-engine: it needs ONNX Runtime);
 // PlayerActivity, the NPU self test, MediaGlue and the frame bridge probe (use media-engine / ONNX Runtime) are left out
-// (stand-ins: stubs/com/aib/browser/PlayerStub.kt, MediaGlueStub.kt, FrameBridgeStub.kt)
+// (stand-ins: stubs/com/aib/browser/PlayerStub.kt, MediaGlueStub.kt, FrameBridgeStub.kt); AibApp too (AibAppStub.kt: no freeze watchdog,
+// whose real-time thread would report the paused test looper as a frozen screen)
 val srcs = listOf("app", "shield", "data", "ui").map { "$repo/android/$it/src/main/java" } + "stubs"
-val skip = listOf("**/PlayerActivity.kt", "**/SelfTest*.kt", "**/MediaGlue.kt", "**/FrameBridgeProbe.kt")
+val skip = listOf("**/PlayerActivity.kt", "**/SelfTest*.kt", "**/MediaGlue.kt", "**/FrameBridgeProbe.kt", "**/AibApp.kt")
 sourceSets {
   main { java.srcDirs(srcs); java.exclude(skip); kotlin.srcDirs(srcs); kotlin.exclude(skip) }
 }
