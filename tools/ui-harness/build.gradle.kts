@@ -1,4 +1,4 @@
-plugins { kotlin("jvm") version "2.4.21" }
+plugins { kotlin("jvm") version "2.5.0" }
 repositories { maven("https://maven-central.storage-download.googleapis.com/maven2") }
 val repo = System.getenv("REPO") ?: rootDir.parentFile.parentFile.absolutePath // repository root
 val rv = "4.13"

@@ -105,7 +105,8 @@ object Ui {
      */
     fun immersive(w: android.view.Window, on: Boolean, layoutBehind: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 30) {
-            if (layoutBehind) w.setDecorFitsSystemWindows(false)
+            @Suppress("DEPRECATION") // Android 15+ always draws edge to edge; 11-14 need it
+            if (layoutBehind && Build.VERSION.SDK_INT < 35) w.setDecorFitsSystemWindows(false)
             val c = w.insetsController ?: return
             if (on) { c.hide(android.view.WindowInsets.Type.systemBars()); c.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
             else c.show(android.view.WindowInsets.Type.systemBars())
