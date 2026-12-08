@@ -60,6 +60,8 @@ import java.io.FileNotFoundException
 private const val ASSET_HOST = StartPage.HOST
 private const val FILE_REQ = 41
 private const val PLAYER_REQ = 42
+/** storage permission for downloads on Android 8-9 (43 is PermissionGate.REQ) */
+private const val STORAGE_REQ = 44
 
 class MainActivity : Activity() {
     /** The WebView of the tab on screen (all tabs: [tabs]; every WebView is set up by [setupWebView]). */
@@ -860,7 +862,8 @@ class MainActivity : Activity() {
     }
     private fun showPermissionPrompt(host: String, what: String, decide: (Int) -> Unit) = BrowseSheets.permissionPrompt(this, host.removePrefix("www."), what, decide).show()
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (!gate.onResult(requestCode)) super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == STORAGE_REQ) onStorageResult(grantResults)
+        else if (!gate.onResult(requestCode)) super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     /** Settings > عام > «اختبار الذكاء الاصطناعي»: the built-in 360p clip through the native player, with a copyable report. */
@@ -1567,20 +1570,30 @@ class MainActivity : Activity() {
     private fun blockedPage(host: String?, w: WebView = web) =
         w.loadDataWithBaseURL(null, blockedHtml(host), "text/html", "utf-8", if (host != null) "https://$host/" else null)
 
-    /** Some Google font files are served without CORS headers, so pages cannot use them. Same download, plus the header. */
-    private fun proxyFont(req: WebResourceRequest): WebResourceResponse? = try {
-        val c = java.net.URL(req.url.toString()).openConnection() as java.net.HttpURLConnection
-        c.connectTimeout = 8000; c.readTimeout = 15000
-        req.requestHeaders["User-Agent"]?.let { c.setRequestProperty("User-Agent", it) }
-        val code = c.responseCode
-        val acao = c.getHeaderField("Access-Control-Allow-Origin")
-        if (acao != null) { c.disconnect(); null } // already fine: let WebView load it normally
-        else if (code != 200) { // font removed by Google (e.g. old /ea/ fonts): fail quietly, page falls back to the phone font
-            c.disconnect()
-            WebResourceResponse("text/plain", "utf-8", 404, "Not Found", mapOf("Access-Control-Allow-Origin" to "*"), "".byteInputStream())
-        } else WebResourceResponse(c.contentType?.substringBefore(';') ?: "font/woff2", null, 200, "OK",
-            mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "public, max-age=31536000"), c.inputStream)
-    } catch (e: Exception) { null }
+    /**
+     * Some Google font files (old /ea/ fonts) are served without CORS headers, so pages cannot use them: those are passed
+     * through with the header added. Every font used to be fetched here first and, when it already had the header (almost
+     * always), thrown away and downloaded a second time by WebView. Now the first file of each kind (/s/, /ea/, ...) is
+     * answered from that one download, and kinds known to have the header load normally (with WebView's cache).
+     */
+    private val fontCors = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private fun proxyFont(req: WebResourceRequest): WebResourceResponse? {
+        val kind = req.url.pathSegments.firstOrNull() ?: ""
+        if (fontCors[kind] == true) return null
+        return try {
+            val c = java.net.URL(req.url.toString()).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 8000; c.readTimeout = 15000
+            for (h in listOf("User-Agent", "Accept", "Referer", "Origin"))
+                req.requestHeaders.entries.firstOrNull { it.key.equals(h, true) }?.value?.let { c.setRequestProperty(h, it) }
+            val code = c.responseCode
+            if (code == 200) fontCors[kind] = c.getHeaderField("Access-Control-Allow-Origin") != null
+            if (code != 200) { // font removed by Google: fail quietly, the page falls back to the phone font
+                c.disconnect()
+                WebResourceResponse("text/plain", "utf-8", 404, "Not Found", mapOf("Access-Control-Allow-Origin" to "*"), "".byteInputStream())
+            } else WebResourceResponse(c.contentType?.substringBefore(';') ?: "font/woff2", null, 200, "OK",
+                mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "public, max-age=31536000"), c.inputStream)
+        } catch (e: Exception) { null }
+    }
 
     /** A page opened by a button that is still loading after 45 s: that button "did not respond". */
     private var loadBy = ""; private var loadHost: String? = null
@@ -1591,6 +1604,12 @@ class MainActivity : Activity() {
         if (url.startsWith("data:")) { saveDataUrl(url, disposition); return }
         if (url.startsWith("blob:")) { saveBlob(url, disposition, mime); return }
         if (!url.startsWith("http")) { ActionLog.problem(ActionLog.Kind.NOOP, "تحميل", "رابط لا يمكن تحميله: ${url.substringBefore(':')}:"); snack("لا يمكن تحميل هذا الملف"); return }
+        // Android 8-9: DownloadManager writes into the public Downloads folder only with the storage permission (every download
+        // failed there); it is asked once and the download goes on when it is granted
+        if (android.os.Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            pendingDownload = { download(url, ua, disposition, mime) }
+            requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), STORAGE_REQ); return
+        }
         try {
             val name = android.webkit.URLUtil.guessFileName(url, disposition, mime)
             val r = android.app.DownloadManager.Request(Uri.parse(url))
@@ -1603,6 +1622,14 @@ class MainActivity : Activity() {
             listenDownloads()
             snack("بدأ التحميل: $name", "التحميلات") { showDownloads() }
         } catch (e: Exception) { addLog("[AIB] download failed: $e"); ActionLog.problem(ActionLog.Kind.FAIL, "تحميل", ActionLog.describe(e)); snack("فشل التحميل", "السبب") { showProblems() } }
+    }
+    /** the download waiting for the storage permission (Android 8-9) */
+    private var pendingDownload: (() -> Unit)? = null
+    private fun onStorageResult(grantResults: IntArray) {
+        if (grantResults.isEmpty()) return // interrupted (another request while the dialog was open): its answer comes later
+        val d = pendingDownload ?: return; pendingDownload = null
+        if (grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) d()
+        else { ActionLog.problem(ActionLog.Kind.FAIL, "تحميل", "رُفض إذن التخزين (Android 9 وما قبله)"); snack("لا يمكن التحميل بدون إذن التخزين") }
     }
     /* ---- files the page made itself (blob: / data:), see Saver ---- */
     private fun saved(t: Saver.Target, uri: Uri?) {
