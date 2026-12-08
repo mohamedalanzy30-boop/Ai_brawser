@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phase 4 on a GPU machine: distil -> export (float + W8A8) -> QAT -> desktop check -> ladder-pack.zip for SR Bench.
 #   bash run_all.sh VIDEOS_OR_FOLDERS...        (Linux, macOS, or Git Bash on Windows)
-# env: PRESET (strong), DISTILL_ARGS (extra distill.py options), MODELS ("unshuf720 lite"), STEPS (60000), QAT_STEPS (2000), BATCH (16), MAX_GB (6, RAM for frames),
+# env: PRESET (strong | quick), DISTILL_ARGS (extra distill.py options), MODELS ("unshuf720 lite"), STEPS (60000), QAT_STEPS (2000), BATCH (16), MAX_GB (6, RAM for frames),
 #      IMAGES (side-by-side pictures, >= 2560x1440 best), PY (python), OUT (tools/srq/ladder/out)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -14,6 +14,13 @@ PY=${PY:-python}; OUT=${OUT:-$HERE/out}
 if [ "${PRESET:-}" = strong ]; then
   MODELS=${MODELS:-unshuf720 lite lite_s}; STEPS=${STEPS:-150000}; QAT_STEPS=${QAT_STEPS:-6000}; export QAT_LR=${QAT_LR:-5e-5}
   DISTILL_ARGS=${DISTILL_ARGS:---teacher-arch x4plus --jpeg 0.7 --jpeg-q 30,90 --fft 0.05 --rep}
+fi
+# PRESET=quick: the fast first pass (about a quarter of strong: ~40000 steps instead of 3 x 150000). Only the two light students that
+#   cover 480p / 540p / 660p (one training serves all three sizes), the same recipe as strong, teacher batches reused up to 8x (the
+#   teacher is the most expensive part of a step). Measure it on the phone first; run strong afterwards only for what passed.
+if [ "${PRESET:-}" = quick ]; then
+  MODELS=${MODELS:-lite_s lite}; STEPS=${STEPS:-40000}; QAT_STEPS=${QAT_STEPS:-6000}; export QAT_LR=${QAT_LR:-5e-5}
+  DISTILL_ARGS=${DISTILL_ARGS:---teacher-arch x4plus --jpeg 0.7 --jpeg-q 30,90 --fft 0.05 --rep --max-reuse 8}
 fi
 MODELS=${MODELS:-unshuf720 lite}; STEPS=${STEPS:-60000}; QAT_STEPS=${QAT_STEPS:-2000}; BATCH=${BATCH:-16}
 EVERY=${EVERY:-15} # every N-th video frame; long films: 60-120, so the frames come from the whole film, not its first minutes
