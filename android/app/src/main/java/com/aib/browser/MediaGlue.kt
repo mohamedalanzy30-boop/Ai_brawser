@@ -21,8 +21,16 @@ import com.aib.media.Packs
 object MediaGlue {
     /** Player mode (prefs "enhance"): 0 أفضل جودة (default), 1 متوازن, 2 توفير = com.aib.media.Governor.Mode. */
     const val PREF_MODE = "srMode"
-    /** Player output (prefs "enhance"): true (default) = 10-bit window surface + deband/dither shaders where the phone supports it, else the 8-bit output of before; read at every surfaceCreated. */
+    /**
+     * Player output (prefs "enhance"): true = 10-bit window surface + deband/dither shaders where the phone supports it, else the 8-bit output of before; read at every
+     * surfaceCreated. OFF by default until it has run on a phone (nobody has seen it work yet, and a driver crash is not something code can catch).
+     */
     const val PREF_OUT10 = "out10"
+    const val OUT10_DEFAULT = false
+    /** Set while a 10-bit attempt runs, cleared when it ended well: still set at the next start = the process died in it (OutputFormat.guard). */
+    const val PREF_OUT10_TRY = "out10Try"
+    /** The 10-bit output was switched off after such an attempt; the setting's switch turns it on again. */
+    const val PREF_OUT10_OFF = "out10Off"
     private val modeLabels = arrayOf("أفضل جودة", "متوازن", "توفير")
     @Volatile private var started = false
     private val ui = Handler(Looper.getMainLooper())
@@ -51,8 +59,8 @@ object MediaGlue {
             "أفضل جودة: العصبي دائماً، وينتقل لتحسين GPU فقط إذا سخن الجوال كثيراً. متوازن: ينتقل لتحسين GPU عند أول سخونة أو مع توفير الطاقة. توفير: تحسين GPU فقط.")
             .segmented(modeLabels, prefs.getInt(PREF_MODE, 0).coerceIn(0, 2)) { i -> prefs.edit().putInt(PREF_MODE, i).apply() }
         Ui.Group(a, col, "ألوان المشغّل",
-            "يُخرج الفيديو بدقة 10bit ويُنعّم التدرّجات اللونية (سماء مظلمة، تلاشي) بدل الأشرطة، في مسار GPU ومسار المعالج العصبي. لا يضيف تفاصيل ولا حدّة. يعود تلقائياً إلى 8bit إن لم يدعمه الجوال. يسري من الفيلم القادم.")
-            .toggle("ألوان 10bit بلا أشرطة", prefs.getBoolean(PREF_OUT10, true)) { prefs.edit().putBoolean(PREF_OUT10, it).apply() }
+            "تجريبي، مطفأ افتراضياً: يُخرج الفيديو بدقة 10bit ويُنعّم التدرّجات اللونية (سماء مظلمة، تلاشي) بدل الأشرطة، في مسار GPU ومسار المعالج العصبي. لا يضيف تفاصيل ولا حدّة. يعود تلقائياً إلى 8bit إن لم يدعمه الجوال، ويطفئ نفسه إن أغلق التطبيق أثناء تشغيله. يسري من الفيلم القادم.")
+            .toggle("ألوان 10bit بلا أشرطة", prefs.getBoolean(PREF_OUT10, OUT10_DEFAULT) && !prefs.getBoolean(PREF_OUT10_OFF, false)) { prefs.edit().putBoolean(PREF_OUT10, it).putBoolean(PREF_OUT10_OFF, false).putBoolean(PREF_OUT10_TRY, false).apply() }
         val prof = DeviceProfiles.current(a)
         Ui.Group(a, col, "المعالج العصبي").apply {
             link("قدرات الجهاز", if (prof.npu) "NPU V${prof.htp}" else "بدون NPU") { showProfile(a) }

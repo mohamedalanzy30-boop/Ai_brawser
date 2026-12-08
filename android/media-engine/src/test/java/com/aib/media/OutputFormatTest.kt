@@ -29,4 +29,17 @@ class OutputFormatTest {
         assertTrue(OutputFormat.note(true, "", "r", npuPass = false).endsWith(", NPU pass plain"))
         assertFalse(OutputFormat.note(false, "off in settings", "r", npuPass = false).contains("NPU"))
     }
+
+    @Test fun guardTriesOnlyWhenWantedAndNothingDied() {
+        assertEquals(OutputFormat.Guard.TRY, OutputFormat.guard(wanted = true, unfinished = false, disabled = false))
+        assertEquals(OutputFormat.Guard.OFF, OutputFormat.guard(wanted = false, unfinished = false, disabled = false))
+    }
+
+    @Test fun guardSwitchesOffAfterAnAttemptThatNeverEnded() {
+        assertEquals(OutputFormat.Guard.DISABLE_AFTER_CRASH, OutputFormat.guard(wanted = true, unfinished = true, disabled = false))
+        // once off it stays off (and a stale unfinished mark does not matter); turning the setting off is off as well
+        assertEquals(OutputFormat.Guard.OFF, OutputFormat.guard(wanted = true, unfinished = true, disabled = true))
+        assertEquals(OutputFormat.Guard.OFF, OutputFormat.guard(wanted = true, unfinished = false, disabled = true))
+        assertEquals(OutputFormat.Guard.OFF, OutputFormat.guard(wanted = false, unfinished = true, disabled = false))
+    }
 }

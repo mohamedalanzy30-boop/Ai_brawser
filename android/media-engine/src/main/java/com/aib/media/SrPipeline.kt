@@ -31,6 +31,10 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     val enhancer = NpuEnhancer(app, h, log)
     private val thermal = ThermalWatch(app, h)
     private var lastNeural: Boolean? = null
+    /** Called once on the render thread: a second of frames was shown, or the pipeline was stopped normally (the 10-bit crash guard clears its mark here). */
+    @Volatile var onSettled: (() -> Unit)? = null
+    private var settled = false
+    private fun settle() { if (settled) return; settled = true; try { onSettled?.invoke() } catch (e: Throwable) { log("[player] settle: ${e.message}") } }
     /** What the window surface turned out to be: 10-bit, or the 8-bit fallback and why (empty until [start] ran on the render thread). */
     val outputNote: String get() = presenter.outputNote
     @Volatile private var vidW = 0; @Volatile private var vidH = 0; @Volatile private var par = 1f
@@ -57,6 +61,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     fun stop() {
         h.post {
             try { thermal.stop(); enhancer.close(); source.release(); presenter.release() } catch (e: Throwable) { log("[player] render stop: ${e.message}") }
+            settle()
             thread.quitSafely()
         }
     }
@@ -119,5 +124,8 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
         if (frames % 15 == 0) onStatus(SrPolicy.statusText(vw, vh, aiWanted, b?.let { it.width to it.height }, b?.state, b?.label ?: "", enhancer.anySlow, gate.emaMs,
             note = gov?.takeIf { !it.neural }?.note ?: enhancer.unavailableNote))
         frames++
+        if (frames == SETTLED_FRAMES) settle()
     }
+
+    private companion object { const val SETTLED_FRAMES = 48 }
 }
