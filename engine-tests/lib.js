@@ -171,4 +171,97 @@ const px = {
   blue: p => !!p && p[2] > 150 && p[0] < 100 && p[1] < 100
 }
 
-module.exports = { chromium, fs, path, ENGINE, ENGINE_PATH, FRAMEBRIDGE, ORT_DIR, ortJs, OUT, GL_ARGS, fixture, check, run, serveMedia, newPage, routeAssets, engine, nnReady, nnShown, canvasVideo, chooseVideo, ortStub, noGuard, overlay, countGl, makePng, px }
+/* ---- WebRTC leak guard (assets/webrtc_guard.js): helpers of engine-tests/webrtc-*.js. No internet: STUN/TURN are sockets on 127.0.0.1 ---- */
+// WEBRTC_GUARD_JS=<file> runs the tests against another script (e.g. an empty one: every guarded check must then fail)
+const WEBRTC_GUARD_PATH = process.env.WEBRTC_GUARD_JS ? path.resolve(process.env.WEBRTC_GUARD_JS) : path.join(ASSETS, 'webrtc_guard.js')
+/** the guard as the app injects it: "const __AIB_RELAY_ONLY = <relayOnly>;" in front (relayOnly undefined: that line is left out) */
+const guardScript = (relayOnly) => (relayOnly === undefined ? '' : 'const __AIB_RELAY_ONLY = ' + relayOnly + ';\n') + fs.readFileSync(WEBRTC_GUARD_PATH, 'utf8')
+/** Chromium flags: host candidates carry the raw address (without them Chromium hides it as <uuid>.local: the guard has nothing to do) */
+const RTC_RAW = ['--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns']
+/** Chromium default: host candidates are "<uuid>.local" (mDNS) */
+const RTC_MDNS = ['--allow-loopback-in-peer-connection']
+/** UDP socket on 127.0.0.1 that counts what it receives; reflex = { ip, port } makes it a STUN server (binding success with that
+ *  XOR-MAPPED-ADDRESS, so a srflx candidate with a known address shows up). -> { port, seen: [{from, stun}], close() } */
+function udpSink (reflex) {
+  const dgram = require('dgram'); const s = dgram.createSocket('udp4'); const seen = []
+  s.on('message', (m, ri) => {
+    const stun = m.length >= 20 && m.readUInt32BE(4) === 0x2112a442
+    seen.push({ from: ri.address + ':' + ri.port, stun })
+    if (!reflex || !stun || m.readUInt16BE(0) !== 0x0001) return
+    const attr = Buffer.alloc(12); attr.writeUInt16BE(0x0020, 0); attr.writeUInt16BE(8, 2); attr[5] = 1; attr.writeUInt16BE(reflex.port ^ 0x2112, 6)
+    reflex.ip.split('.').forEach((b, i) => { attr[8 + i] = +b ^ [0x21, 0x12, 0xa4, 0x42][i] })
+    const h = Buffer.alloc(20); h.writeUInt16BE(0x0101, 0); h.writeUInt16BE(12, 2); h.writeUInt32BE(0x2112a442, 4); m.copy(h, 8, 8, 20)
+    s.send(Buffer.concat([h, attr]), ri.port, ri.address)
+  })
+  return new Promise(resolve => s.bind(0, '127.0.0.1', () => resolve({ port: s.address().port, seen, close: () => s.close() })))
+}
+/** TCP listener on 127.0.0.1 that counts connections and bytes (a TURN server over TCP that never answers) -> { port, conns, bytes, close() } */
+function tcpSink () {
+  const net = require('net'); const o = { conns: 0, bytes: 0 }; const socks = new Set()
+  const srv = net.createServer(c => { o.conns++; socks.add(c); c.on('data', d => { o.bytes += d.length }); c.on('error', () => {}); c.on('close', () => socks.delete(c)) })
+  return new Promise(resolve => srv.listen(0, '127.0.0.1', () => resolve(Object.assign(o, { port: srv.address().port, close: () => { socks.forEach(c => c.destroy()); srv.close() } }))))
+}
+/** a TURN server over TCP on 127.0.0.1 that really allocates (long-term credentials: 401 with realm + nonce, then success with
+ *  XOR-RELAYED-ADDRESS = relay { ip, port } and a valid MESSAGE-INTEGRITY), so Chromium produces a "typ relay" candidate. No data is relayed.
+ *  Credentials: user / pass. -> { port, allocations, close() } */
+function turnServer (relay) {
+  const net = require('net'); const crypto = require('crypto'); const o = { allocations: 0 }; const socks = new Set(); const realm = 'aib.test'; const nonce = 'n0nce1234567890'
+  const attr = (type, val) => { const h = Buffer.alloc(4); h.writeUInt16BE(type, 0); h.writeUInt16BE(val.length, 2); return Buffer.concat([h, val, Buffer.alloc((4 - val.length % 4) % 4)]) }
+  const xaddr = (ip, port) => { const b = Buffer.alloc(8); b[1] = 1; b.writeUInt16BE(port ^ 0x2112, 2); ip.split('.').forEach((x, i) => { b[4 + i] = +x ^ [0x21, 0x12, 0xa4, 0x42][i] }); return b }
+  const msg = (type, tid, attrs, key) => {
+    let body = Buffer.concat(attrs); const head = (len) => { const h = Buffer.alloc(20); h.writeUInt16BE(type, 0); h.writeUInt16BE(len, 2); h.writeUInt32BE(0x2112a442, 4); tid.copy(h, 8); return h }
+    if (key) { const mi = crypto.createHmac('sha1', key).update(Buffer.concat([head(body.length + 24), body])).digest(); body = Buffer.concat([body, attr(0x0008, mi)]) }
+    return Buffer.concat([head(body.length), body])
+  }
+  const handle = (s, m) => {
+    const type = m.readUInt16BE(0); const tid = m.subarray(8, 20)
+    if (type !== 0x0003) return // only Allocate is answered
+    let hasAuth = false; for (let p = 20; p + 4 <= m.length;) { const t = m.readUInt16BE(p); const l = m.readUInt16BE(p + 2); if (t === 0x0008) hasAuth = true; p += 4 + l + (4 - l % 4) % 4 }
+    if (!hasAuth) { const err = Buffer.concat([Buffer.from([0, 0, 4, 1]), Buffer.from('Unauthorized')]); return s.write(msg(0x0113, tid, [attr(0x0009, err), attr(0x0014, Buffer.from(realm)), attr(0x0015, Buffer.from(nonce))])) }
+    o.allocations++; const life = Buffer.alloc(4); life.writeUInt32BE(600, 0)
+    s.write(msg(0x0103, tid, [attr(0x0016, xaddr(relay.ip, relay.port)), attr(0x0020, xaddr('127.0.0.1', 50000)), attr(0x000d, life)], crypto.createHash('md5').update('user:' + realm + ':pass').digest()))
+  }
+  const srv = require('net').createServer(s => {
+    socks.add(s); let buf = Buffer.alloc(0); s.on('error', () => {}); s.on('close', () => socks.delete(s))
+    s.on('data', d => { buf = Buffer.concat([buf, d]); while (buf.length >= 20 && buf.length >= 20 + buf.readUInt16BE(2)) { const n = 20 + buf.readUInt16BE(2); handle(s, buf.subarray(0, n)); buf = buf.subarray(n) } })
+  })
+  return new Promise(resolve => srv.listen(0, '127.0.0.1', () => resolve(Object.assign(o, { port: srv.address().port, close: () => { socks.forEach(c => c.destroy()); srv.close() } }))))
+}
+/** raw (non-wildcard) IP literals that candidate lines / SDP text carry: address, raddr, c= and a=rtcp lines (the o= line is no
+ *  address of the user: Chromium always writes 127.0.0.1 there). Independent of the guard's own parser on purpose. */
+function ipsIn (text) {
+  const out = new Set(); const isIp = x => !!x && (/^\d{1,3}(\.\d{1,3}){3}$/.test(x) || (x.includes(':') && /^[0-9a-f:.]+$/i.test(x)))
+  const add = x => { if (isIp(x) && x !== '0.0.0.0' && !/^[0:]+$/.test(x)) out.add(x) }
+  for (const line of String(text).split(/\r?\n/)) {
+    let m
+    if ((m = /^(?:a=)?candidate:(.*)$/.exec(line))) { const t = m[1].split(' '); add(t[4]); const i = t.indexOf('raddr'); if (i >= 0) add(t[i + 1]) } else if ((m = /^c=IN IP[46] (\S+)/.exec(line))) add(m[1])
+    else if ((m = /^a=rtcp:\d+ IN IP[46] (\S+)/.exec(line))) add(m[1])
+  }
+  return [...out]
+}
+/** is this one value (stats address, ip, relatedAddress ...) a raw, non-wildcard IP literal? */
+const rawIp = (x) => typeof x === 'string' && ipsIn('c=IN IP4 ' + x).length > 0
+/** in-page (page.evaluate): one connection with a data channel, then everything a script can read about its candidates. o = { cfg
+ *  (RTCConfiguration), wait (ms, default 6000), keep (do not close) }. The listeners are of three kinds on purpose: onicecandidate,
+ *  addEventListener, and addEventListener with capture (registered after the constructor returned: it must still run after the guard's) */
+async function rtcProbe (o) {
+  const out = { prop: [], listener: [], capture: [], errors: [] }
+  const pc = new RTCPeerConnection(o.cfg); const str = e => e.candidate ? e.candidate.candidate : null
+  pc.onicecandidate = e => out.prop.push(str(e)); pc.addEventListener('icecandidate', e => out.listener.push(str(e))); pc.addEventListener('icecandidate', e => out.capture.push(str(e)), true)
+  pc.onicecandidateerror = e => out.errors.push({ address: e.address, port: e.port, hostCandidate: e.hostCandidate, url: e.url, errorCode: e.errorCode })
+  pc.addTransceiver('audio'); pc.createDataChannel('x')
+  const offer = await pc.createOffer(); out.offer = offer.sdp
+  await pc.setLocalDescription(offer)
+  await new Promise(r => { const t = setTimeout(r, o.wait || 6000); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); r() } }); if (pc.iceGatheringState === 'complete') { clearTimeout(t); r() } })
+  out.gathering = pc.iceGatheringState; out.local = pc.localDescription && pc.localDescription.sdp
+  out.current = pc.currentLocalDescription && pc.currentLocalDescription.sdp; out.pending = pc.pendingLocalDescription && pc.pendingLocalDescription.sdp
+  out.reoffer = (await pc.createOffer()).sdp
+  out.stats = []; (await pc.getStats()).forEach(v => { if (v.type === 'local-candidate') out.stats.push(Object.assign({}, v)) })
+  out.senderStats = []; (await pc.getSenders()[0].getStats()).forEach(v => { if (v.type === 'local-candidate') out.senderStats.push(Object.assign({}, v)) })
+  const it = pc.sctp && pc.sctp.transport.iceTransport; out.iceLocal = it ? it.getLocalCandidates().map(c => c.candidate) : null
+  out.config = pc.getConfiguration()
+  if (!o.keep) pc.close()
+  return out
+}
+
+module.exports = { chromium, fs, path, ENGINE, ENGINE_PATH, FRAMEBRIDGE, ORT_DIR, ortJs, OUT, GL_ARGS, fixture, check, run, serveMedia, newPage, routeAssets, engine, nnReady, nnShown, canvasVideo, chooseVideo, ortStub, noGuard, overlay, countGl, makePng, px, WEBRTC_GUARD_PATH, guardScript, RTC_RAW, RTC_MDNS, udpSink, tcpSink, turnServer, ipsIn, rawIp, rtcProbe }
