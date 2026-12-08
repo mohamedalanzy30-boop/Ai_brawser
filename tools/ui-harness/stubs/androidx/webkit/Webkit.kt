@@ -10,14 +10,16 @@ object WebViewFeature {
     const val ALGORITHMIC_DARKENING = "ALGORITHMIC_DARKENING"
     const val REQUESTED_WITH_HEADER_ALLOW_LIST = "REQUESTED_WITH_HEADER_ALLOW_LIST"
     const val USER_AGENT_METADATA = "USER_AGENT_METADATA"
-    @JvmStatic fun isFeatureSupported(f: String) = false
+    /** Safe Browsing only: what the app asked for is recorded (WebSettingsCompat.safeBrowsing) */
+    @JvmStatic fun isFeatureSupported(f: String) = f == SAFE_BROWSING_ENABLE
 }
 object WebViewCompat {
     @JvmStatic fun addDocumentStartJavaScript(w: WebView, s: String, o: Set<String>): ScriptHandler = object : ScriptHandler { override fun remove() {} }
     @JvmStatic fun getCurrentWebViewPackage(c: Context): PackageInfo? = null
 }
 object WebSettingsCompat {
-    @JvmStatic fun setSafeBrowsingEnabled(s: WebSettings, b: Boolean) {}
+    val safeBrowsing = java.util.WeakHashMap<WebSettings, Boolean>()
+    @JvmStatic fun setSafeBrowsingEnabled(s: WebSettings, b: Boolean) { safeBrowsing[s] = b }
     @JvmStatic fun setAlgorithmicDarkeningAllowed(s: WebSettings, b: Boolean) {}
     @JvmStatic fun setRequestedWithHeaderOriginAllowList(s: WebSettings, o: Set<String>) {}
     @JvmStatic fun getUserAgentMetadata(s: WebSettings): UserAgentMetadata = UserAgentMetadata()
