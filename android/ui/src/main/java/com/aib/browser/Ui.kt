@@ -114,6 +114,9 @@ object Ui {
         if (Build.VERSION.SDK_INT >= 30) {
             @Suppress("DEPRECATION") // Android 15+ always draws edge to edge; 11-14 need it
             if (layoutBehind && Build.VERSION.SDK_INT < 35) w.setDecorFitsSystemWindows(false)
+            // getInsetsController() dereferences the DecorView, which does not exist yet before setContentView
+            // (the native player calls this first thing in onCreate: NullPointerException, seen on the CI emulator); decorView creates it
+            w.decorView
             val c = w.insetsController ?: return
             if (on) { c.hide(android.view.WindowInsets.Type.systemBars()); c.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
             else c.show(android.view.WindowInsets.Type.systemBars())
