@@ -41,10 +41,11 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     /** Optional listener for every shown frame (self-test): path label ("GPU" or the NPU label), frame ms, model size or null. */
     @Volatile var onFrameTimed: ((path: String, ms: Double, slot: Enhancer.Slot?, settled: Boolean) -> Unit)? = null
 
-    fun start(onSurface: (Surface) -> Unit) = h.post {
+    /** [onFail]: the render pipeline could not start (no EGL on this surface): the caller plays without it instead of a black screen. */
+    fun start(onFail: () -> Unit = {}, onSurface: (Surface) -> Unit) = h.post {
         // the window surface can be gone before this runs (player closed right after it opened): EGL then throws here, on the render
         // thread, which would end the whole app; the next surface gets a new pipeline
-        try { presenter.start() } catch (e: Throwable) { log("[player] render start failed: ${e.message}"); return@post }
+        try { presenter.start() } catch (e: Throwable) { log("[player] render start failed: ${e.message}"); onFail(); return@post }
         try { thermal.start() } catch (e: Throwable) { log("[player] thermal watch failed: ${e.message}") }
         source.attach(h) { onFrameAvailable() }
         onSurface(source.surface!!)

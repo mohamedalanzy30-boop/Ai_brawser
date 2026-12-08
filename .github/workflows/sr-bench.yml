@@ -17,7 +17,7 @@ permissions:
   actions: read
 concurrency:
   group: sr-bench
-  cancel-in-progress: true
+  cancel-in-progress: false # a cancelled run between the delete and the upload would leave no release
 jobs:
   bench:
     runs-on: ubuntu-latest

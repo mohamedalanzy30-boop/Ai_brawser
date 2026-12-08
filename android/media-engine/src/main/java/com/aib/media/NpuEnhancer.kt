@@ -175,6 +175,8 @@ class NpuEnhancer(
                     return
                 }
                 if (closed) { drop(); return }
+                // the run itself threw (logged above): that is not "too slow", so the next model (A16W8, fp16) still gets its turn
+                if (testMs == Long.MAX_VALUE) { drop(); continue }
                 log("[player] SR ${b.width}x${b.height} test run on $t: ${testMs}ms per frame")
                 // remembered in the device profile (fastest time kept), unless the phone is already warm: a hot phone measures slow
                 if (testMs != Long.MAX_VALUE && ThermalWatch.now(ctx) < Governor.MODERATE)

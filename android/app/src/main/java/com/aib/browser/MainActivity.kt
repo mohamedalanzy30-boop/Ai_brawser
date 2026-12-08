@@ -275,7 +275,10 @@ class MainActivity : Activity() {
 
     /* ======================= error pages ======================= */
     /** The page on screen that failed (its error page is shown under its address), or null. */
-    internal var errorPageFor: String? = null
+    private val errorPages = java.util.WeakHashMap<WebView, String>() // per tab: coming back to a tab keeps its own «try again»
+    internal var errorPageFor: String?
+        get() = errorPages[web]
+        set(v) { if (v == null) errorPages.remove(web) else errorPages[web] = v }
     internal var errorLoading = false
     /** The address the tab on screen is going to (for telling a page's certificate error from a picture's). */
     @Volatile internal var mainTarget: String? = null
@@ -712,7 +715,8 @@ class MainActivity : Activity() {
 
     override fun onResume() { super.onResume(); resumed = true }
     override fun onPause() { resumed = false; ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
-    override fun onStop() { saveSession(); saveBlocked(); if (on("clearOnExit") && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
+    override fun onStop() { saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
+         if (on("clearOnExit") && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
     override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers(); pollBadge() }
     private companion object {
         /** Safe start is done once per process (recreate() after a page crash must not open another new tab). */

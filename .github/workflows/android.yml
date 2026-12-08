@@ -311,14 +311,17 @@ jobs:
           asset() { echo "$ASSETS" | awk -v n="$1" '$2 == n {print $1}'; }
           NEW=$(asset ai-browser-debug.new.apk); OLD=$(asset ai-browser-debug.apk); STALE=$(asset ai-browser-debug.old.apk)
           test -n "$NEW"
-          # left behind by a run that stopped half-way; it would block moving the old file aside
-          if [ -n "$STALE" ]; then gh api -X DELETE "repos/$REPO/releases/assets/$STALE"; fi
+          # left behind by a run that stopped half-way. With the real name present it is only a leftover (it would block moving
+          # the old file aside); without it, it IS the previous APK and stays until the new one has the real name
+          if [ -n "$STALE" ] && [ -n "$OLD" ]; then gh api -X DELETE "repos/$REPO/releases/assets/$STALE"; STALE=""; fi
           if [ -n "$OLD" ]; then gh api -X PATCH "repos/$REPO/releases/assets/$OLD" -f name=ai-browser-debug.old.apk > /dev/null; fi
           if ! gh api -X PATCH "repos/$REPO/releases/assets/$NEW" -f name=ai-browser-debug.apk > /dev/null; then
-            if [ -n "$OLD" ]; then gh api -X PATCH "repos/$REPO/releases/assets/$OLD" -f name=ai-browser-debug.apk > /dev/null; fi
+            if [ -n "$OLD" ]; then gh api -X PATCH "repos/$REPO/releases/assets/$OLD" -f name=ai-browser-debug.apk > /dev/null
+            elif [ -n "$STALE" ]; then gh api -X PATCH "repos/$REPO/releases/assets/$STALE" -f name=ai-browser-debug.apk > /dev/null; fi
             echo "::error::could not rename the new APK; the previous one is still the download"; exit 1
           fi
           if [ -n "$OLD" ]; then gh api -X DELETE "repos/$REPO/releases/assets/$OLD"; fi
+          if [ -n "$STALE" ]; then gh api -X DELETE "repos/$REPO/releases/assets/$STALE"; fi
           # the tag still pointed at the commit of the first release: move it to the commit this APK was built from
           # (a warning only: the new APK is already the download)
           if [ ${#TARGET[@]} -gt 0 ]; then

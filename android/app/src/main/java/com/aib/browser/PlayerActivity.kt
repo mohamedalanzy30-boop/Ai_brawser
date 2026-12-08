@@ -248,7 +248,7 @@ class PlayerActivity : Activity() {
                     ui.postDelayed({
                         if (isFinishing) return@postDelayed
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) player.seekToDefaultPosition()
-                        player.prepare(); player.playWhenReady = true
+                        player.prepare() // playWhenReady stays as the viewer left it: a pause (or onStop) during the wait is kept
                     }, wait)
                 } else if (!everPlayed) giveUp("${error.errorCodeName}")
                 else status.text = if (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || c == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) "انتهت صلاحية رابط الفيديو، ارجع للصفحة وشغّله من جديد" else "خطأ في التشغيل: ${error.errorCodeName}"
@@ -270,7 +270,7 @@ class PlayerActivity : Activity() {
                     r.aiWanted = aiWanted; r.pip = isInPictureInPictureMode && !selfTest
                     if (selfTest) startSelfTest(r)
                     // only while this pipeline is still the current one: a surface destroyed meanwhile released the decoder's surface
-                    r.start { videoSurface -> ui.post { if (renderer === r) player.setVideoSurface(videoSurface) } }
+                    r.start(onFail = { ui.post { if (renderer === r) useDirect("تعذّر التحسين، تشغيل مباشر", hdr = false) } }) { videoSurface -> ui.post { if (renderer === r) player.setVideoSurface(videoSurface) } }
                     val vs = player.videoSize; if (vs.width > 0) r.setVideoSize(vs.width, vs.height, vs.pixelWidthHeightRatio)
                 }
             }
@@ -357,13 +357,15 @@ class PlayerActivity : Activity() {
     /* ---------- HDR: the decoder draws straight to the screen, so HDR10/HLG/Dolby Vision stay real HDR ---------- */
     @Suppress("DEPRECATION")
     private fun displayHdr(): Boolean = try { windowManager.defaultDisplay.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true } catch (e: Exception) { false }
-    private fun useDirectHdr() {
+    private fun useDirectHdr() = useDirect("HDR ✓", hdr = true)
+    /** The picture goes straight to a plain surface, no AI: HDR sources (already high resolution) and a render pipeline that could not start. */
+    private fun useDirect(label: String, hdr: Boolean) {
         hdrDirect = true
-        aiBtn.visibility = View.GONE // HDR sources are already high resolution; the AI path does not apply
-        addLog("[player] HDR video: direct output (AI upscaling not needed for HDR sources)")
-        try { window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_HDR } catch (e: Exception) { }
+        aiBtn.visibility = View.GONE
+        addLog(if (hdr) "[player] HDR video: direct output (AI upscaling not needed for HDR sources)" else "[player] direct output: the render pipeline could not start")
+        if (hdr) try { window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_HDR } catch (e: Exception) { }
         directView.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(h: SurfaceHolder) { player.setVideoSurfaceHolder(h); renderer?.stop(); renderer = null; surfaceView.visibility = View.GONE; status.text = "HDR ✓" }
+            override fun surfaceCreated(h: SurfaceHolder) { player.setVideoSurfaceHolder(h); renderer?.stop(); renderer = null; surfaceView.visibility = View.GONE; status.text = label }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
             override fun surfaceDestroyed(h: SurfaceHolder) {}
         })

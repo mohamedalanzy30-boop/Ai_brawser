@@ -73,7 +73,9 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         if (req.isForMainFrame) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, it, "الصفحة لم تفتح: ${err.description} (${err.errorCode})\n${req.url.host}") }
         // the site has no working https: open its plain http page (old sites, some movie mirrors)
         val host = req.url.host
-        if (req.isForMainFrame && req.url.scheme == "https" && host != null && host in a.upgraded) {
+        // only when https itself cannot be reached or negotiated: a DNS failure, a timeout or a flaky network says nothing about https
+        val httpsMissing = err.errorCode == WebViewClient.ERROR_CONNECT || err.errorCode == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE
+        if (req.isForMainFrame && req.url.scheme == "https" && host != null && host in a.upgraded && httpsMissing) {
             a.upgraded.remove(host); a.noHttps.add(host)
             a.addLog("[AIB] $host has no https, using http")
             a.load(req.url.buildUpon().scheme("http").build().toString(), view)

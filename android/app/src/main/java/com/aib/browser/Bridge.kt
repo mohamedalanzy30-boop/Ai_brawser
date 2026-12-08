@@ -53,7 +53,7 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
         if (next != cur) am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, next, 0)
         return next.toFloat() / max
     }
-    @android.webkit.JavascriptInterface fun pip() { a.ui.post { if (front()) a.enterPip() } }
+    @android.webkit.JavascriptInterface fun pip() { if (!a.resumed || !front()) return; a.ui.post { if (front() && a.resumed) a.enterPip() } } // only while the browser is in front
     @android.webkit.JavascriptInterface fun pullOk(ok: Boolean) { a.pullOk = ok }
     /* blob: downloads (saveBlob): only with the one-time key the app gave the page for a download the person started */
     @android.webkit.JavascriptInterface fun blobStart(key: String, size: Double, type: String) {
