@@ -7,14 +7,21 @@ on:
   pull_request:
     paths: ['android/**', '.github/workflows/android.yml', '.github/scripts/**', 'tools/**']
   workflow_dispatch:
+# read-only by default: only the release job at the end (manual runs only) can write
 permissions:
-  contents: write
+  contents: read
+# one queue per ref and trigger: GitHub keeps only the newest waiting run of a group, so with one group per ref a push to main
+# cancelled a manual release that was still waiting for the running push build
 concurrency:
-  group: apk-build-${{ github.ref }}
+  group: apk-build-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
+    # the release job publishes when the debug APK was built, verified and uploaded (that upload's outcome), even if a later
+    # check of this job (unit tests, lint, release build, packs) fails
+    outputs:
+      apk: ${{ steps.apk-upload.outcome }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -115,22 +122,15 @@ jobs:
           AS=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           echo "using $AS"
           "$AS" verify --verbose --print-certs --min-sdk-version 26 "$RUNNER_TEMP/apk/ai-browser-debug.apk"
+      # the release job below downloads this artifact
       - uses: actions/upload-artifact@v7
+        id: apk-upload
         continue-on-error: true
         with:
           name: ai-browser-debug-apk
           path: ${{ runner.temp }}/apk/ai-browser-debug.apk
-      # pushes only check that the app builds; the phone download is updated only when Basil asks
-      # (Actions -> Build Android APK -> Run workflow)
-      - name: Publish APK as a release (direct download from the phone)
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete latest --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
-          gh release create latest "$RUNNER_TEMP/apk/ai-browser-debug.apk" --repo "$GITHUB_REPOSITORY" \
-            --title "AI Browser (debug APK)" --notes "Debug build for Android. Install and allow unknown sources." --prerelease
-      # JVM unit tests of every module (after publishing, so a failing test never holds back the phone download Basil asked for)
+      # JVM unit tests of every module (their result does not gate the release job: a failing test never holds back the phone
+      # download Basil asked for)
       - name: Unit tests (all modules)
         working-directory: android
         run: gradle --no-daemon testDebugUnitTest
@@ -263,3 +263,59 @@ jobs:
           name: selftest-emulator
           path: ${{ runner.temp }}/selftest/
           if-no-files-found: ignore
+
+  # page engine tests (engine-tests.yml, which also runs on its own for changes to the page scripts); here before a manual release
+  engine-tests:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/engine-tests.yml
+
+  # the phone download: only when Basil runs the workflow by hand (Actions -> Build Android APK -> Run workflow); pushes and pull
+  # requests only check that the app builds. Published only after the engine tests passed and once the debug APK was built,
+  # verified (apksigner) and uploaded. The only job with write access, and it runs no code from the repository.
+  release:
+    needs: [build, engine-tests]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.engine-tests.result == 'success' && needs.build.outputs.apk == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ai-browser-debug-apk
+          path: ${{ runner.temp }}/apk
+      - name: Publish APK as a release (direct download from the phone)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          APK="$RUNNER_TEMP/apk/ai-browser-debug.apk"
+          TITLE="AI Browser (debug APK)"
+          # the release keeps its date now that it is no longer re-created, so the notes say which build is the download
+          NOTES="Debug build for Android. Install and allow unknown sources. Run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA."
+          if ! gh release view latest --repo "$REPO" > /dev/null 2>&1; then
+            gh release create latest "$APK" --repo "$REPO" --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" --prerelease
+            echo "APK: https://github.com/$REPO/releases/download/latest/ai-browser-debug.apk"; exit 0
+          fi
+          # swap the APK without a moment when the phone's download link is dead (deleting and re-creating the release left no
+          # link for a while, and none at all when creating failed): upload under a temporary name, move the old file aside,
+          # give the new one the real name (the old one goes back if that fails), only then delete the old one
+          cp "$APK" "$RUNNER_TEMP/apk/ai-browser-debug.new.apk"
+          gh release upload latest "$RUNNER_TEMP/apk/ai-browser-debug.new.apk" --clobber --repo "$REPO"
+          ASSETS=$(gh api "repos/$REPO/releases/tags/latest" --jq '.assets[] | "\(.id) \(.name)"')
+          asset() { echo "$ASSETS" | awk -v n="$1" '$2 == n {print $1}'; }
+          NEW=$(asset ai-browser-debug.new.apk); OLD=$(asset ai-browser-debug.apk); STALE=$(asset ai-browser-debug.old.apk)
+          test -n "$NEW"
+          # left behind by a run that stopped half-way; it would block moving the old file aside
+          if [ -n "$STALE" ]; then gh api -X DELETE "repos/$REPO/releases/assets/$STALE"; fi
+          if [ -n "$OLD" ]; then gh api -X PATCH "repos/$REPO/releases/assets/$OLD" -f name=ai-browser-debug.old.apk > /dev/null; fi
+          if ! gh api -X PATCH "repos/$REPO/releases/assets/$NEW" -f name=ai-browser-debug.apk > /dev/null; then
+            if [ -n "$OLD" ]; then gh api -X PATCH "repos/$REPO/releases/assets/$OLD" -f name=ai-browser-debug.apk > /dev/null; fi
+            echo "::error::could not rename the new APK; the previous one is still the download"; exit 1
+          fi
+          if [ -n "$OLD" ]; then gh api -X DELETE "repos/$REPO/releases/assets/$OLD"; fi
+          # the tag still pointed at the commit of the first release: move it to the commit this APK was built from
+          # (a warning only: the new APK is already the download)
+          gh api -X PATCH "repos/$REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
+            || echo "::warning::could not move tag latest to $GITHUB_SHA"
+          gh release edit latest --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease
+          echo "APK: https://github.com/$REPO/releases/download/latest/ai-browser-debug.apk"

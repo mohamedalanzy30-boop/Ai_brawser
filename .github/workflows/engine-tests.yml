@@ -1,0 +1,38 @@
+name: Engine tests
+# The page scripts (android/app/src/main/assets/engine.js, framebridge.js) in headless Chromium (Playwright), see engine-tests/.
+# Runs on its own for changes to those files, and is called by android.yml before a manual release (the publish job waits for it).
+on:
+  push:
+    branches: [main]
+    paths: ['android/app/src/main/assets/**', 'engine-tests/**', '.github/workflows/engine-tests.yml']
+  pull_request:
+    paths: ['android/app/src/main/assets/**', 'engine-tests/**', '.github/workflows/engine-tests.yml']
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  engine-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: engine-tests
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '22' }
+      # everything the tests need is in engine-tests/ (npm packages from its lock file, committed fixtures)
+      - name: Install test dependencies
+        run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run engine tests
+        run: npm test
+      # screenshots and other outputs of a failed run (engine-tests/out, not tracked)
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        continue-on-error: true
+        with:
+          name: engine-tests-out
+          path: engine-tests/out/
+          if-no-files-found: ignore
