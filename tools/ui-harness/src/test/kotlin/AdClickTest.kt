@@ -26,6 +26,7 @@ class AdClickTest {
 
     private fun start(host: String = "www.news.example"): MainActivity {
         val a = App.start().get(); App.listsLoaded(a)
+        a.getSharedPreferences("enhance", android.content.Context.MODE_PRIVATE).edit().putBoolean("blockNotice", true).commit() // (the notice is off by default: these tests are about what it says)
         for (h in listOf("www.news.example", "www.films.example")) App.call(a, "setPolicy", h, SitePolicy()) // (site rules are kept in a static cache: a test must not inherit another's)
         App.set(a, "adHosts", setOf("known-ads.example"))
         App.get<TabManager>(a, "tabs").setHost(App.web(a), host)
@@ -50,6 +51,14 @@ class AdClickTest {
         assertTrue("a tap that is not a link must not take the page to another site", nav(a, AD))
         assertTrue(texts(a).any { it == "حُظر انتقال إلى rotating-ads-4821.example" })
         assertTrue("reversible: «فتح»", texts(a).contains("فتح"))
+        assertEquals(1, App.get<Int>(a, "popupsBlocked"))
+    }
+
+    @Test fun byDefaultTheBlockIsSilentButStillCounted() {
+        val a = start(); a.getSharedPreferences("enhance", android.content.Context.MODE_PRIVATE).edit().putBoolean("blockNotice", false).commit()
+        hit(a, none)
+        assertTrue(nav(a, AD))
+        assertFalse("no notice unless the person turned it on", texts(a).any { it.startsWith("حُظر") } || texts(a).contains("فتح"))
         assertEquals(1, App.get<Int>(a, "popupsBlocked"))
     }
 

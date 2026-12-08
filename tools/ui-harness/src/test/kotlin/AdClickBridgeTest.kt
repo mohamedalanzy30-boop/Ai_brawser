@@ -37,6 +37,7 @@ class AdClickBridgeTest {
 
     private fun start(): MainActivity {
         val a = App.start().get(); App.listsLoaded(a)
+        a.getSharedPreferences("enhance", android.content.Context.MODE_PRIVATE).edit().putBoolean("blockNotice", true).commit() // (the notice is off by default: these tests are about what it says)
         App.call(a, "setPolicy", HOST, SitePolicy()) // (the site rules are in a static cache: a test must not inherit another's)
         App.set(a, "adHosts", setOf("known-ads.example"))
         App.get<TabManager>(a, "tabs").setHost(App.web(a), HOST)

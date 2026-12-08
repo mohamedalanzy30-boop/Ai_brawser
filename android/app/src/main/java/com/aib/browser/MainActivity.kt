@@ -106,7 +106,7 @@ class MainActivity : Activity() {
     private val defaults = mapOf(
         "enabled" to true, "neural" to true, "tone" to true, "images" to true,
         "autoNative" to true, "gestures" to false, "brightness" to false,
-        "adblock" to true, "popups" to true, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
+        "adblock" to true, "popups" to true, "blockNotice" to false, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
         "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false
     )
     /** search engines: Google keeps the old behaviour; DuckDuckGo and Startpage do not build a profile of your searches */

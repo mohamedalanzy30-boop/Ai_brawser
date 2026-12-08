@@ -86,14 +86,18 @@ internal fun MainActivity.tapStops(view: WebView, req: WebResourceRequest): Bool
 /** What «السماح لهذا الموقع» does after it turns the site's guard off. */
 internal enum class AllowThen { SAME_TAB, NEW_TAB, NOTHING }
 
-/** «حُظر انتقال إلى host» with «فتح» (a new tab, or the app for an app address) and «السماح لهذا الموقع»; only the tab on screen shows it. */
+/**
+ * A blocked navigation / pop-up / invisible layer: logged and counted always; «حُظر انتقال إلى host» with «فتح» (a new tab, or the app for an app address) and
+ * «السماح لهذا الموقع» is shown only when the person asked for it (Settings > «إشعار عند حجب انتقال»: off by default, a tap on a video that an ad cover
+ * catches would show it on every film), and only for the tab on screen.
+ */
 internal fun MainActivity.blockedNav(view: WebView, url: String, why: String, then: AllowThen = AllowThen.SAME_TAB) {
     popupsBlocked++
     val isWeb = url.startsWith("http://") || url.startsWith("https://")
     val isBlob = url.startsWith("blob:")
     val label = if (isWeb) (Uri.parse(url).host?.removePrefix("www.") ?: url) else if (isBlob) (TapGuard.hostOf(url) ?: "صفحة مولَّدة") else "تطبيق آخر"
     addLog("[AIB] blocked navigation ($why) -> ${if (isWeb) label else url.substringBefore(':') + ":"}")
-    if (view !== web) return
+    if (view !== web || !on("blockNotice")) return
     if (isBlob) { snack("حُظر انتقال إلى $label"); return } // (nothing to open: a page made of the page's own data)
     val site = tabHost(view)
     snackTwo("حُظر انتقال إلى $label", "فتح", { if (isWeb) newTab(url) else openInApp(url, view, gesture = true) },

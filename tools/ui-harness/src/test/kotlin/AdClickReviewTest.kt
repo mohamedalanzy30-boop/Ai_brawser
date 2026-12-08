@@ -34,6 +34,7 @@ class AdClickReviewTest {
 
     private fun start(host: String = "www.news.example"): MainActivity {
         val a = App.start().get(); App.listsLoaded(a)
+        a.getSharedPreferences("enhance", android.content.Context.MODE_PRIVATE).edit().putBoolean("blockNotice", true).commit() // (the notice is off by default: these tests are about what it says)
         App.set(a, "bundle\$delegate", lazyOf("/* engine */")); App.set(a, "cookieJs\$delegate", lazyOf("/* cookies */")) // (the harness serves no page scripts: onPageStarted injects them)
         for (h in listOf("www.news.example", "www.films.example", "msn.example")) App.call(a, "setPolicy", h, SitePolicy())
         App.set(a, "adHosts", setOf("known-ads.example"))
