@@ -21,11 +21,7 @@ class Shots {
     private val out = File(System.getProperty("shots")).apply { mkdirs() }
     private val tag = System.getenv("TAG") ?: "after"
 
-    private fun call(a: Activity, name: String, vararg args: Any?) {
-        val m = a.javaClass.declaredMethods.first { it.name == name && it.parameterCount == args.size }
-        m.isAccessible = true; m.invoke(a, *args)
-        ShadowLooper.idleMainLooper()
-    }
+    private fun call(a: Activity, name: String, vararg args: Any?) { App.call(a, name, *args) }
 
     private fun render(v: View, w: Int, h: Int): Bitmap {
         v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
@@ -121,7 +117,7 @@ class Shots {
         call(a, "startEdit")
         shot(a, "${lang}_02_edit")
         call(a, "endEdit")
-        if (a.javaClass.declaredMethods.any { it.name == "setBarCollapsed" }) {
+        if (App.has(a, "setBarCollapsed", 1)) {
             call(a, "setBarCollapsed", true); org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
             shot(a, "${lang}_02b_collapsed")
             call(a, "setBarCollapsed", false); org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)

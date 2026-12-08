@@ -17,17 +17,13 @@ import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLooper
 import java.io.File
 
 /** Tabs (one live page per tab up to the limit, the old single page becomes tab 1), and the permission gate. */
 @RunWith(org.robolectric.RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = "../../android/app/src/main/AndroidManifest.xml")
 class TabsTest {
-    private fun call(a: Activity, name: String, vararg args: Any?): Any? {
-        val m = a.javaClass.declaredMethods.first { it.name == name && it.parameterCount == args.size }
-        m.isAccessible = true; val r = m.invoke(a, *args); ShadowLooper.idleMainLooper(); return r
-    }
+    private fun call(a: Activity, name: String, vararg args: Any?): Any? = App.call(a, name, *args)
     private fun <T> field(a: Activity, n: String): T = a.javaClass.getDeclaredField(n).let { it.isAccessible = true; @Suppress("UNCHECKED_CAST") (it.get(a) as T) }
 
     @Test fun oldSinglePageSessionBecomesTabOne() {
