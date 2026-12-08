@@ -301,9 +301,10 @@ jobs:
             gh release create latest "$APK" --repo "$REPO" "${TARGET[@]}" --title "$TITLE" --notes "$NOTES" --prerelease
             echo "APK: https://github.com/$REPO/releases/download/latest/ai-browser-debug.apk"; exit 0
           fi
-          # swap the APK without a moment when the phone's download link is dead (deleting and re-creating the release left no
-          # link for a while, and none at all when creating failed): upload under a temporary name, move the old file aside,
-          # give the new one the real name (the old one goes back if that fails), only then delete the old one
+          # swap the APK in place (deleting and re-creating the release left no download link for the whole upload, and none at
+          # all when creating failed): upload under a temporary name, move the old file aside, give the new one the real name
+          # (the old one goes back if that fails), only then delete the old one. The link is missing only between the two renames
+          # (asset names are unique, so they cannot be swapped in one call)
           cp "$APK" "$RUNNER_TEMP/apk/ai-browser-debug.new.apk"
           gh release upload latest "$RUNNER_TEMP/apk/ai-browser-debug.new.apk" --clobber --repo "$REPO"
           ASSETS=$(gh api "repos/$REPO/releases/tags/latest" --jq '.assets[] | "\(.id) \(.name)"')

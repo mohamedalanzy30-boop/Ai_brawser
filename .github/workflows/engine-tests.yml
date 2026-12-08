@@ -19,7 +19,9 @@ jobs:
         working-directory: engine-tests
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      # v6 = newest major that could be confirmed (actionlint 1.7.12 knows it); an unresolvable tag would fail this job and with it
+      # every manual release. Node 22 = what the tests were run with (Playwright 1.63 needs >= 20)
+      - uses: actions/setup-node@v6
         with: { node-version: '22' }
       # everything the tests need is in engine-tests/ (npm packages from its lock file, committed fixtures)
       - name: Install test dependencies

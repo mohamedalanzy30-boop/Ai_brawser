@@ -35,9 +35,9 @@
 
 ### مفتاح نسخة release
 نسخة release (‏R8، artifact فقط) تُوقَّع بمفتاحك من أسرار GitHub، وبدونها تبقى غير موقّعة. نسخة التحميل `latest` ما زالت نسخة debug بالمفتاح `android/app/debug.keystore` المكشوف في المستودع؛ الانتقال إلى مفتاحك يحتاج حذف التطبيق من الهاتف مرة واحدة (يضيع السجل والإعدادات).
-1. على حاسوبك (يحتاج Java): `keytool -genkeypair -v -keystore ai-browser.jks -alias aib -keyalg RSA -keysize 4096 -validity 10000`، واحفظ الملف وكلمتي السر خارج المستودع: إن ضاع المفتاح فلن تُثبَّت التحديثات فوق التطبيق.
+1. على حاسوبك (يحتاج Java): `keytool -genkeypair -v -keystore ai-browser.jks -alias aib -keyalg RSA -keysize 4096 -validity 10000`، واحفظ الملف وكلمة السر خارج المستودع: إن ضاع المفتاح فلن تُثبَّت التحديثات فوق التطبيق.
 2. `base64 -w0 ai-browser.jks > ai-browser.b64`
-3. Settings ← Secrets and variables ← Actions، أضف: `RELEASE_KEYSTORE_BASE64` (محتوى ai-browser.b64)، `RELEASE_KEYSTORE_PASSWORD`، `RELEASE_KEY_ALIAS` (‏`aib` في المثال)، `RELEASE_KEY_PASSWORD`.
+3. Settings ← Secrets and variables ← Actions، أضف: `RELEASE_KEYSTORE_BASE64` (محتوى ai-browser.b64)، `RELEASE_KEYSTORE_PASSWORD`، `RELEASE_KEY_ALIAS` (‏`aib` في المثال)، `RELEASE_KEY_PASSWORD` (هي نفسها كلمة سر الملف: keytool يصنع ملف PKCS12 بكلمة سر واحدة).
 
 ## الترخيص
 الكود المصدري: كل الحقوق محفوظة. التطبيق (APK) مجاني للتثبيت والاستعمال الشخصي. التفاصيل في `LICENSE`.
