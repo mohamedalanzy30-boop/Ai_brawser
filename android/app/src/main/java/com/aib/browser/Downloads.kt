@@ -14,6 +14,9 @@ internal fun MainActivity.download(url: String, ua: String, disposition: String?
     if (url.startsWith("data:")) { saveDataUrl(url, disposition); return }
     if (url.startsWith("blob:")) { saveBlob(url, disposition, mime); return }
     if (!url.startsWith("http")) { ActionLog.problem(ActionLog.Kind.NOOP, "تحميل", "رابط لا يمكن تحميله: ${url.substringBefore(':')}:"); snack("لا يمكن تحميل هذا الملف"); return }
+    // Android's DownloadManager fetches in a system process that cannot use the person's proxy: it would show the real address,
+    // so with a proxy wanted it is not used (the page's own blob: / data: files above are written locally and still work)
+    if (proxy.wanted) { addLog("[AIB] download not started: a proxy is wanted"); snack("التحميل متوقف أثناء تشغيل الوسيط: مدير التنزيلات في أندرويد لا يمرّ عبره", "الوسيط") { showProxy() }; return }
     // Android 8-9: DownloadManager writes into the public Downloads folder only with the storage permission (every download
     // failed there); it is asked once and the download goes on when it is granted
     if (android.os.Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {

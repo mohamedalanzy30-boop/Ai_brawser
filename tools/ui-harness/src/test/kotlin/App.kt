@@ -16,8 +16,15 @@ import java.util.concurrent.TimeUnit
 
 /** The real MainActivity under Robolectric, and reflection on its private state (shared by NavTests, ResumeTest, SafetyTest). */
 object App {
-    fun start(intent: Intent? = null): ActivityController<MainActivity> = Robolectric.buildActivity(MainActivity::class.java, intent).also {
-        it.get().setTheme(android.R.style.Theme_DeviceDefault_NoActionBar); it.setup()
+    /**
+     * [scripts]: the WebView supports document-start scripts (a proxy needs that for its WebRTC guard). The app then reads its page
+     * scripts from assets, which Robolectric does not serve here (the ONNX Runtime file is not even in the repository), so
+     * their lazy holders get stand-in text before onCreate.
+     */
+    fun start(intent: Intent? = null, scripts: Boolean = false): ActivityController<MainActivity> = Robolectric.buildActivity(MainActivity::class.java, intent).also {
+        val a = it.get(); a.setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
+        if (scripts) { set(a, "cookieJs\$delegate", lazyOf("/* cookies */")); set(a, "bundle\$delegate", lazyOf("/* engine */")) }
+        it.setup()
         ShadowLooper.idleMainLooper(2000, TimeUnit.MILLISECONDS) // a real phone has been up for a while (2 s limits on bridge calls)
     }
     private fun fieldOf(a: Any, n: String) = a.javaClass.getDeclaredField(n).apply { isAccessible = true }
@@ -25,7 +32,7 @@ object App {
     fun set(a: Any, n: String, v: Any?) = fieldOf(a, n).set(a, v)
     /** the files MainActivity is split into: their functions are extension functions on it (static methods of FileKt) */
     private val parts = listOf("AddressBar", "Blocking", "Diagnostics", "Downloads", "HistorySheet", "NativeHandoff", "PageChrome",
-        "PageClient", "Sheets", "TabActions").map { Class.forName("com.aib.browser.${it}Kt") }
+        "PageClient", "ProxySheet", "Sheets", "TabActions").map { Class.forName("com.aib.browser.${it}Kt") }
     /** internal members carry the module in their JVM name (name$module), and so do the accessors of internal
      *  properties: setBarCollapsed$module is the setter of `barCollapsed`, not the function setBarCollapsed. So an exact
      *  name wins first (private members, then the extension functions, which are top level and never mangled) */

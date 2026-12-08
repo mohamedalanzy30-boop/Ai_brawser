@@ -14,10 +14,9 @@ import android.widget.LinearLayout
 
 /* Browsing history and page thumbnails (on the phone only, see History) and their sheet. */
 
-/** Pages that are not visits: the start page, error pages, ad hosts. */
-// the start page, the error page and the adult-blocked page are not visits: they would show up in history, top sites and suggestions
+/** Pages that are not visits: the start page, error pages, ad hosts, the adult-blocked page and pages that only got the "proxy not ready" explanation. */
 internal fun MainActivity.recordHistory(url: String, title: String?) {
-    if (!StartPage.isStart(url) && url != errorPageFor && !isAdult(Uri.parse(url).host)) hist.record(url, title, ::isAd)
+    if (!StartPage.isStart(url) && url != errorPageFor && !ProxyNet.gate.blocksWeb && !isAdult(Uri.parse(url).host)) hist.record(url, title, ::isAd)
 }
 
 /**

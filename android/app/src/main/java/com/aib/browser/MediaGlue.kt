@@ -99,7 +99,9 @@ object MediaGlue {
                     .setView(wrap)
                     .setNegativeButton("لاحقاً", null)
                     .setPositiveButton("تحميل") { _, _ ->
-                        if (metered(a) && !box.isChecked) Toast.makeText(a, "اتصل بشبكة Wi-Fi أو فعّل «السماح ببيانات الجوال»", Toast.LENGTH_LONG).show()
+                        val stop = ProxyNet.appNote() // the download goes through the person's proxy (HTTP only), or not at all
+                        if (stop != null) Toast.makeText(a, "التحميل متوقف: $stop", Toast.LENGTH_LONG).show()
+                        else if (metered(a) && !box.isChecked) Toast.makeText(a, "اتصل بشبكة Wi-Fi أو فعّل «السماح ببيانات الجوال»", Toast.LENGTH_LONG).show()
                         else start(a.applicationContext, p, box.isChecked)
                     }.show()
             }

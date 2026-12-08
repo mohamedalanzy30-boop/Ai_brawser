@@ -12,10 +12,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -86,8 +88,12 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
         val pw = WebView(a)
         pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = a.web.settings.userAgentString; setSupportMultipleWindows(false) }
         CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
+        a.proxy.registerGuard(pw) // the WebRTC guard runs in a pop-up's pages too
         var decided = false
         pw.webViewClient = object : WebViewClient() {
+            // same fail-closed answer and proxy password rules as the tabs (PageClient)
+            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = a.proxy.block(r)
+            override fun onReceivedHttpAuthRequest(v: WebView, h: HttpAuthHandler, host: String?, realm: String?) { if (!a.proxy.answerAuth(h, host)) super.onReceivedHttpAuthRequest(v, h, host, realm) }
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 if (decided) return false
                 decided = true
@@ -173,6 +179,8 @@ internal fun MainActivity.showPopup(pw: WebView) {
     // services and the site that opened it: anything else (a phishing page dressed as a login) is closed and offered as a normal tab
     val opener = site(tabHost(web)); val allowed = authHosts.map { site(it) }.toSet() + setOfNotNull(opener)
     pw.webViewClient = object : WebViewClient() {
+        override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = proxy.block(r)
+        override fun onReceivedHttpAuthRequest(v: WebView, h: HttpAuthHandler, host: String?, realm: String?) { if (!proxy.answerAuth(h, host)) super.onReceivedHttpAuthRequest(v, h, host, realm) }
         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
             if (!r.isForMainFrame) return false
             val host = r.url.host; val ok = (r.url.scheme == "https" || r.url.scheme == "http") && host != null && site(host) in allowed && !isAd(host) && !isAdult(host)

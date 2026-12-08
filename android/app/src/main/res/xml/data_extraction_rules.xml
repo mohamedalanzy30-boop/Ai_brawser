@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The person's proxy (address, user, encrypted password: ProxyStore, file "proxy") never leaves the phone: not in a cloud backup,
+     not in a device-to-device transfer (allowBackup is off as well; this keeps it that way if that ever changes). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="proxy.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="proxy.xml" />
+    </device-transfer>
+</data-extraction-rules>

@@ -106,6 +106,7 @@ internal fun MainActivity.showMenu() {
             Resume.list(this@showMenu).size.let { n -> if (n > 0) link("أكمل المشاهدة", "$n") { dlg.dismiss(); showContinue() } }
             (savedDir.listFiles()?.size ?: 0).let { n -> if (n > 0) link("الصفحات المحفوظة", "$n") { dlg.dismiss(); showSaved() } }
             ActionLog.count().let { n -> if (n > 0) link("سجل المشاكل", "$n", Ui.RED) { dlg.dismiss(); showProblems() } }
+            link("الوسيط (Proxy)", proxy.statusLabel()) { dlg.dismiss(); showProxy() } // also the indicator while it is on
             link("الإعدادات") { dlg.dismiss(); showSettings() }
         }
     }.show()
@@ -144,7 +145,9 @@ internal fun MainActivity.showSettings() {
             (if (MediaGlue.realtime360(this)) " (جوالك يستطيع)." else ". لم يثبت ذلك بعد على هذا الجوال، فيبقى المشغّل على الجودة التلقائية.")).apply {
             toggle("توفير الباقة", on("dataSaver")) { set("dataSaver", it) }
         }
-        Ui.Group(this, col, "الخصوصية والحماية").apply {
+        Ui.Group(this, col, "الخصوصية والحماية", if (proxy.wanted) "الوسيط يعمل: التصفح الآمن من Google متوقف لأنه لا يمرّ عبر الوسيط، ومدير التنزيلات في أندرويد متوقف للسبب نفسه." +
+            (proxy.appNote()?.let { " وكذلك قوائم الحظر والمشغّل الأصلي وحزم المعالج العصبي: $it." } ?: "") else null).apply {
+            link("الوسيط (Proxy)", proxy.statusLabel()) { dlg.dismiss(); showProxy() }
             toggle("حظر الإعلانات والمتتبعات", on("adblock")) { set("adblock", it); adblockOn = it; registerScript() }
             toggle("منع النوافذ المنبثقة والتحويلات", on("popups")) { set("popups", it) }
             toggle("حماية متقدمة: تصفح آمن، HTTPS، إزالة روابط التتبع", on("protect")) { set("protect", it); for (w in liveViews()) applySafeBrowsing(w) }
@@ -200,9 +203,10 @@ internal fun MainActivity.showSettings() {
 internal fun MainActivity.applyDark() { for (w in liveViews()) applySite(w, tabHost(w)) } // a site's own dark switch still wins
 
 /** Google Safe Browsing (a warning page before known phishing / malware sites) is part of "advanced protection": it was
- *  switched on for every page whatever that switch said. */
+ *  switched on for every page whatever that switch said. With a proxy wanted it is off: its lookups go out from Google Play
+ *  services, outside the proxy (the settings sheet says so). */
 internal fun MainActivity.applySafeBrowsing(w: WebView) {
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) WebSettingsCompat.setSafeBrowsingEnabled(w.settings, on("protect"))
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) WebSettingsCompat.setSafeBrowsingEnabled(w.settings, on("protect") && !proxy.wanted)
 }
 
 internal fun MainActivity.savePage() {

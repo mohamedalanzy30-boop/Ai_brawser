@@ -81,6 +81,9 @@ class MainActivity : Activity() {
     private val scriptHandlers = HashMap<WebView, ScriptHandler>()
     internal var fileCallback: ValueCallback<Array<Uri>>? = null
     internal val ui = Handler(Looper.getMainLooper())
+    /** the person's own proxy (Settings > الوسيط): state, the WebRTC guard, fail-closed page answers; [proxyTag] is its pill in the address bar */
+    internal val proxy = ProxyRuntime(this)
+    internal var proxyTag: TextView? = null
     internal val prefs by lazy { getSharedPreferences("enhance", Context.MODE_PRIVATE) }
     internal fun dp(v: Int) = Ui.dp(this, v)
     internal fun on(k: String) = prefs.getBoolean(k, defaults[k] == true)
@@ -376,6 +379,8 @@ class MainActivity : Activity() {
         content = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         policies = SitePolicyStore.load(this)
+        // a wanted proxy goes into WebView before the first WebView loads anything (the first page below also waits for its confirmation)
+        proxy.begin()
         // tabs: the one on screen gets its WebView now, the others sleep until picked (first start after the update: the old page is tab 1)
         tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), ::newWebView, ::disposeWebView, ::addLog)
         tabs.limit = liveTabLimit()
@@ -394,6 +399,7 @@ class MainActivity : Activity() {
         content.addView(column, FrameLayout.LayoutParams(-1, -1))
         bottomBar = buildBottomBar()
         attachBar()
+        proxy.updateIndicator()
         setContentView(content)
 
         // Android 15 draws edge-to-edge: keep content clear of the system bars; the bar colour runs under the nav bar
@@ -424,11 +430,14 @@ class MainActivity : Activity() {
                 !restoreSession() -> go(StartPage.URL)
             }
         }
+        // the first page (and the restored tabs) wait while a wanted proxy is being put into WebView; whatever is loaded earlier by
+        // accident is answered by the explanation page (ProxyRuntime.block), never sent out directly
+        val first = { proxy.whenSettled { start() } }
         // "clear on exit": the app was left (Home, swiped from recents, or killed) without a clean exit, so clear now, before any page loads
         if (prefs.getBoolean("clearPending", false) && on("clearOnExit")) {
             prefs.edit().putBoolean("clearPending", false).apply()
-            try { clearSiteData { ui.post { start() } } } catch (e: Exception) { start() }
-        } else { prefs.edit().putBoolean("clearPending", false).apply(); start() }
+            try { clearSiteData { ui.post { first() } } } catch (e: Exception) { first() }
+        } else { prefs.edit().putBoolean("clearPending", false).apply(); first() }
         // CI / adb: am start -n com.aib.browser/.MainActivity --ez aib_selftest true
         val selfTest = intent?.getBooleanExtra("aib_selftest", false) == true
         if (selfTest) openSelfTest()
@@ -449,8 +458,9 @@ class MainActivity : Activity() {
     /* ======================= tabs ======================= */
     internal lateinit var pages: FrameLayout
     internal var tabsSheet: Ui.Sheet? = null
-    private fun newWebView(): WebView = WebView(this).apply { setBackgroundColor(Ui.BG) }.also { setupWebView(it); registerScript(it) }
+    private fun newWebView(): WebView = WebView(this).apply { setBackgroundColor(Ui.BG) }.also { setupWebView(it); proxy.registerGuard(it); registerScript(it) }
     private fun disposeWebView(w: WebView) {
+        proxy.dropGuard(w)
         scriptHandlers.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
         mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w)
         (w.parent as? ViewGroup)?.removeView(w)
@@ -734,5 +744,5 @@ class MainActivity : Activity() {
     /** This copy finished in onCreate (launcher icon over a task a link started): nothing was set up, so nothing to clear or close. */
     private var steppedAside = false
 
-    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
+    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
 }

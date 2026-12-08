@@ -27,6 +27,7 @@ internal fun docKey(url: String?, query: Boolean = true): String {
 
 internal class PageClient(private val a: MainActivity) : WebViewClient() {
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        a.proxy.block(request)?.let { return it } // fail closed: a wanted proxy that is not in force means no page goes out (explanation page instead)
         val u = request.url
         // the adult filter for pages that never ask shouldOverrideUrlLoading (typed, history, links from other apps, restored
         // pages); right after a cold start it waits for the list (this is WebView's network thread, at most 3 s)
@@ -105,7 +106,13 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         if (view === a.web && error.url.trimEnd('/') == a.mainTarget?.trimEnd('/'))
             a.showErrorPage(view, error.url, ErrorPage.html(error.url, "اتصال غير آمن", "شهادة أمان هذا الموقع غير موثوقة (منتهية أو مزوّرة أو لموقع آخر)، فأوقف المتصفح الاتصال ليحمي بياناتك.", "SSL error ${error.primaryError}", retry = false))
     }
+    /** The proxy's password challenge (the host asking is the proxy): answered only for the person's own proxy, twice at most. */
+    override fun onReceivedHttpAuthRequest(view: WebView, handler: android.webkit.HttpAuthHandler, host: String?, realm: String?) {
+        if (a.proxy.answerAuth(handler, host)) return
+        super.onReceivedHttpAuthRequest(view, handler, host, realm)
+    }
     override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, resp: WebResourceResponse) {
+        if (resp.responseHeaders?.containsKey(ProxyRuntime.BLOCK_HEADER) == true) return // our own "proxy not ready" page, not a site's error
         if (req.url.host == ASSET_HOST || req.isForMainFrame) a.addLog("[HTTP ${resp.statusCode}] ${req.url}")
         if (req.isForMainFrame && resp.statusCode >= 400) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, it, "الموقع ردّ بخطأ ${resp.statusCode}\n${req.url.host}") }
     }
@@ -124,6 +131,8 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
         val scheme = req.url.scheme ?: ""
         if (req.url.toString() == StartPage.EDIT) { if (view === a.web && StartPage.isStart(view.url)) a.startEdit(); return true } // the start page's search capsule
+        // the explanation page's «إيقاف الوسيط»: a site can contain that link too, so it only asks (a dialog; nothing changes without the tap on it)
+        if (req.url.toString() == ProxyNet.OFF_URL) { a.proxy.confirmOff(); return true } // (asks only while a proxy is wanted)
         if (scheme !in webSchemes) {
             // intent://, market:// ... : ads use these to throw you into Chrome or the Play Store
             if (a.popupsFor(a.tabHost(view)) && (!req.hasGesture() || req.url.toString().contains("package=com.android.chrome"))) {
