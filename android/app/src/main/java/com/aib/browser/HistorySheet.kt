@@ -14,8 +14,8 @@ import android.widget.LinearLayout
 
 /* Browsing history and page thumbnails (on the phone only, see History) and their sheet. */
 
-/** Pages that are not visits: the start page, error pages, ad hosts. */
-internal fun MainActivity.recordHistory(url: String, title: String?) { if (!StartPage.isStart(url) && url != errorPageFor) hist.record(url, title, ::isAd) }
+/** Pages that are not visits: the start page, error pages, ad hosts, and pages that only got the "proxy not ready" explanation. */
+internal fun MainActivity.recordHistory(url: String, title: String?) { if (!StartPage.isStart(url) && url != errorPageFor && !ProxyNet.gate.blocksWeb) hist.record(url, title, ::isAd) }
 
 /**
  * Copies the top of the page as it is on screen (PixelCopy: the GPU scales it, nothing is re-drawn, so it costs about

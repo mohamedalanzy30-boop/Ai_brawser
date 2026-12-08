@@ -38,6 +38,15 @@ internal fun MainActivity.buildBottomBar(): LinearLayout {
     lock = Ui.icon(this, R.drawable.ic_lock, Ui.SECONDARY, "اتصال آمن")
     addressText = Ui.text(this, "", 16f).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         hint = "ابحث أو اكتب عنواناً"; setHintTextColor(Ui.SECONDARY) }
+    // «وسيط N» while the person's proxy is wanted (violet = in force, red = not working and pages are stopped); hidden otherwise.
+    // Start/end margins only, so the order follows the screen direction; a tap opens the proxy sheet.
+    val tag = Ui.text(this, "", 11f, Ui.AI, bold = true).apply {
+        visibility = View.GONE; setSingleLine(); setPaddingRelative(dp(8), dp(2), dp(8), dp(2)); isClickable = true
+        background = Ui.round(this@buildBottomBar, Ui.CARD, 10, 0x33FFFFFF)
+        setOnClickListener { ActionLog.run("الوسيط") { showProxy() } }
+    }
+    proxyTag = tag
+    shown.addView(tag, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
     shown.addView(lock, LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) })
     shown.addView(addressText)
     urlEdit = EditText(this).apply {

@@ -11,10 +11,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -85,8 +87,12 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
         val pw = WebView(a)
         pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = a.web.settings.userAgentString; setSupportMultipleWindows(false) }
         CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
+        a.proxy.registerGuard(pw) // the WebRTC guard runs in a pop-up's pages too
         var decided = false
         pw.webViewClient = object : WebViewClient() {
+            // same fail-closed answer and proxy password rules as the tabs (PageClient)
+            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = a.proxy.block(r)
+            override fun onReceivedHttpAuthRequest(v: WebView, h: HttpAuthHandler, host: String?, realm: String?) { if (!a.proxy.answerAuth(h, host)) super.onReceivedHttpAuthRequest(v, h, host, realm) }
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 if (decided) return false
                 decided = true
@@ -166,6 +172,8 @@ internal fun MainActivity.showPopup(pw: WebView) {
     col.addView(pw, LinearLayout.LayoutParams(-1, 0, 1f))
     pw.webChromeClient = object : WebChromeClient() { override fun onCloseWindow(w: WebView) { dlg.dismiss() } }
     pw.webViewClient = object : WebViewClient() { // sign-in pages load as usual; a crash of their page engine closes only this window
+        override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = proxy.block(r)
+        override fun onReceivedHttpAuthRequest(v: WebView, h: HttpAuthHandler, host: String?, realm: String?) { if (!proxy.answerAuth(h, host)) super.onReceivedHttpAuthRequest(v, h, host, realm) }
         override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
             ActionLog.problem(ActionLog.Kind.CRASH, "تسجيل الدخول", "محرك صفحة تسجيل الدخول توقف، أُغلقت النافذة"); ui.post { if (dlg.isShowing) dlg.dismiss() }; return true
         }

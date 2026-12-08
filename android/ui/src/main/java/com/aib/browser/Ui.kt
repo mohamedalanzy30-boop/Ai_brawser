@@ -12,6 +12,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -249,6 +251,29 @@ object Ui {
             r.addView(text(a, title, 16f, color).apply { gravity = Gravity.CENTER })
             pressable(r, title, onClick)
             return r
+        }
+        /**
+         * A typed value: title at the start, the field after it. Addresses and names run left-to-right whatever the screen
+         * direction. [secret] hides the characters; every field keeps the keyboard from suggesting, learning or autofilling it
+         * (used for the proxy's address and password). Returns the field; its text is read when the sheet's button is pressed.
+         */
+        fun field(title: String, value: String = "", hint: String = "", secret: Boolean = false, number: Boolean = false): EditText {
+            val r = row()
+            r.addView(text(a, title, 16f).apply { maxLines = 2; textAlignment = View.TEXT_ALIGNMENT_VIEW_START }, LinearLayout.LayoutParams(0, -2, 0.8f).apply { marginEnd = dp(a, 12) })
+            val e = EditText(a).apply {
+                setText(value); this.hint = hint; setHintTextColor(SECONDARY); setTextColor(LABEL); textSize = 16f; setSingleLine()
+                background = null; minHeight = dp(a, 44); contentDescription = title
+                textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_END
+                inputType = when {
+                    number -> android.text.InputType.TYPE_CLASS_NUMBER
+                    secret -> android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    else -> android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                }
+                imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NEXT
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
+            r.addView(e, LinearLayout.LayoutParams(0, -2, 1.2f))
+            return e
         }
         private val header = header // names the choice in the problems log
         fun segmented(labels: Array<String>, selected: Int, onPick: (Int) -> Unit) {

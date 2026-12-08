@@ -71,7 +71,7 @@ internal fun MainActivity.describe(c: Media, ua: String, page: String): StreamPi
     return StreamPick.Candidate(c.url, true, if (v == null || v.master || v.live) -1.0 else v.durationSec)
 }
 
-internal fun MainActivity.fetchPlaylist(url: String, referer: String, ua: String): String? = try {
+internal fun MainActivity.fetchPlaylist(url: String, referer: String, ua: String): String? = if (proxy.appBlocked) null else try {
     val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
     c.connectTimeout = 3000; c.readTimeout = 3000
     c.setRequestProperty("User-Agent", ua); c.setRequestProperty("Referer", referer)
@@ -87,6 +87,8 @@ internal fun MainActivity.fetchPlaylist(url: String, referer: String, ua: String
 } catch (e: Exception) { null }
 
 internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
+    // the player's connections follow the proxy (the process-wide selector, HTTP proxies only); otherwise nothing may connect
+    proxy.appNote()?.let { snack("المشغّل متوقف: $it", "الوسيط") { showProxy() }; return }
     if (m == null) {
         addLog("[AIB] native player: no video address found (src=${src.take(40)}, seen=${media.size})")
         snack("لم أجد رابط الفيديو الحقيقي (قد يكون محمياً)"); return

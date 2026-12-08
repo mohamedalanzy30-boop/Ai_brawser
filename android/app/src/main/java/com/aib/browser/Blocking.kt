@@ -33,6 +33,8 @@ internal fun MainActivity.metered() = try { (getSystemService(Context.CONNECTIVI
 
 internal fun MainActivity.updateLists(manual: Boolean) {
     if (updating) return
+    // the list sources are fetched through the proxy like everything the app sends (the process-wide selector, HTTP proxies only)
+    proxy.appNote()?.let { if (manual) snack("القوائم لم تُحدَّث: $it"); return }
     updating = true
     Thread {
         val set = HashSet<String>(400_000); var ok = 0
@@ -89,7 +91,7 @@ internal fun MainActivity.blockedPage(host: String?, w: WebView = web) =
 
 internal fun MainActivity.proxyFont(req: WebResourceRequest): WebResourceResponse? {
     val kind = req.url.pathSegments.firstOrNull() ?: ""
-    if (fontCors[kind] == true) return null
+    if (fontCors[kind] == true || proxy.appBlocked) return null // (blocked: WebView fetches the font itself, through the proxy)
     return try {
         val c = java.net.URL(req.url.toString()).openConnection() as java.net.HttpURLConnection
         c.connectTimeout = 8000; c.readTimeout = 15000

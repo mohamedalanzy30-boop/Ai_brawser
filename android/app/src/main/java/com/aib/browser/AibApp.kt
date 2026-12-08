@@ -13,6 +13,7 @@ import android.os.Looper
 class AibApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        ProxyNet.install(this) // first: the proxy selector / authenticator of everything the app sends exist before anything connects
         ActionLog.init(this)
         StartGuard.onProcessStart(this)
         ExitReport.init(this); ExitReport.check(this)
