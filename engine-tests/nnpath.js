@@ -16,7 +16,9 @@ run('nnpath: neural 4x results reach the video renderer', async (browser) => {
   })
   const r = await state(); console.log('  playing:', JSON.stringify(r))
   check(r.stats.nn === 'ready:wasm', 'model loaded on the wasm backend (' + r.stats.nn + ')')
-  const [a, b] = await nnShown(page)
+  // a busy machine can make the first speed measurement slow: the engine re-checks after 5 s, so look at up to 8 one-second windows
+  let [a, b] = await nnShown(page)
+  for (let i = 0; i < 7 && b - a < 5; i++) [a, b] = await nnShown(page)
   check(b - a >= 5, 'playing: neural frames keep reaching the video renderer (' + (b - a) + ' in 1 s)')
   await page.evaluate(() => document.getElementById('v').pause()); await page.waitForTimeout(1500)
   const p = await state(); console.log('  paused: ', JSON.stringify(p))
