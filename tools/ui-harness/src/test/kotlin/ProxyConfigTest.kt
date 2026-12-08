@@ -42,6 +42,12 @@ class ProxyConfigTest {
         assertEquals("host", bad((1..60).joinToString(".") { "abcd" }).field) // longer than 253
     }
 
+    @Test fun rejectsNamesChromiumReadsAsIpv4() { // a last label of digits or 0x + hex digits turns the whole name into an IPv4 literal there
+        for (h in listOf("1.0x7f", "0x7f000001", "a.0x1f", "proxy.0XA", "example.0x", "proxy.123", "10.1.1.0x1"))
+            assertEquals("host: '$h'", "host", bad(h).field)
+        for (h in listOf("proxy.0xyz", "proxy.0x1g", "0x7f.example.com", "proxy.example.com")) ok(h)
+    }
+
     @Test fun rejectsBadIpLiterals() {
         for (h in listOf("1.2.3", "1.2.3.4.5", "256.1.1.1", "1.2.3.256", "01.2.3.4", "1.2.3.04", "999.999.999.999", "1..2.3", "12345678",
             ":::", "1:2:3", "1:2:3:4:5:6:7:8:9", "12345::1", "g::1", "1::2::3", "fe80::1%eth0", "[::1", "::1]"))

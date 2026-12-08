@@ -81,17 +81,15 @@ class ProxyStore(ctx: Context, private val box: SecretBox = KeystoreBox()) {
         return Slot(c, sealed != null && pw == null)
     }
 
-    /** Stores the slot. The password is stored only encrypted; if that is impossible it is dropped and [Saved.PASSWORD_NOT_SAVED] says so. */
+    /** Stores the slot. The password is stored only encrypted. If that is impossible NOTHING is written ([Saved.PASSWORD_NOT_SAVED]):
+     *  the slot keeps what it had, so no half-saved proxy (right address, no password) can be switched on later. */
     fun save(c: ProxyConfig): Saved {
+        val sealed = if (c.password.isEmpty()) null else box.seal(c.slot, c.password)
+        if (c.password.isNotEmpty() && sealed == null) return Saved.PASSWORD_NOT_SAVED
         val e = p.edit().putString("s${c.slot}", c.encodePublic())
-        var result = Saved.OK
-        if (c.password.isEmpty()) e.remove("pw${c.slot}")
-        else {
-            val sealed = box.seal(c.slot, c.password)
-            if (sealed == null) { e.remove("pw${c.slot}"); result = Saved.PASSWORD_NOT_SAVED } else e.putString("pw${c.slot}", sealed)
-        }
+        if (sealed == null) e.remove("pw${c.slot}") else e.putString("pw${c.slot}", sealed)
         e.commit()
-        return result
+        return Saved.OK
     }
 
     fun clear(n: Int) { p.edit().remove("s$n").remove("pw$n").commit(); if (active == n) active = 0 }

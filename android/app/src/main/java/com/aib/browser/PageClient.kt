@@ -27,7 +27,7 @@ internal fun docKey(url: String?, query: Boolean = true): String {
 
 internal class PageClient(private val a: MainActivity) : WebViewClient() {
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-        a.proxy.block(request)?.let { return it } // fail closed: a wanted proxy that is not in force means no page goes out (explanation page instead)
+        a.proxy.block(request, view)?.let { return it } // fail closed: a wanted proxy that is not in force means no page goes out (explanation page instead)
         val u = request.url
         // the adult filter for pages that never ask shouldOverrideUrlLoading (typed, history, links from other apps, restored
         // pages); right after a cold start it waits for the list (this is WebView's network thread, at most 3 s)
@@ -132,7 +132,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         val scheme = req.url.scheme ?: ""
         if (req.url.toString() == StartPage.EDIT) { if (view === a.web && StartPage.isStart(view.url)) a.startEdit(); return true } // the start page's search capsule
         // the explanation page's «إيقاف الوسيط»: a site can contain that link too, so it only asks (a dialog; nothing changes without the tap on it)
-        if (req.url.toString() == ProxyNet.OFF_URL) { a.proxy.confirmOff(); return true } // (asks only while a proxy is wanted)
+        if (req.url.toString() == ProxyNet.OFF_URL) { a.proxy.offLink(view, req); return true } // (a tap on our own explanation page asks; anything else is ignored)
         if (scheme !in webSchemes) {
             // intent://, market:// ... : ads use these to throw you into Chrome or the Play Store
             if (a.popupsFor(a.tabHost(view)) && (!req.hasGesture() || req.url.toString().contains("package=com.android.chrome"))) {

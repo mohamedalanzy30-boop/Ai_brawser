@@ -173,7 +173,9 @@ object ProxyHost {
             if (l.isEmpty() || l.length > 63 || l.first() == '-' || l.last() == '-' || !l.all { it in 'a'..'z' || it in '0'..'9' || it == '-' })
                 return bad("اسم الوسيط غير صالح: أحرف لاتينية وأرقام وشرطة ونقاط فقط")
         }
-        if (labels.last().all { it in '0'..'9' }) return bad("اسم الوسيط غير صالح")
+        // a last label that is all digits or 0x + hex digits makes Chromium read the whole name as an IPv4 literal (1.0x7f = 1.0.0.127): never a DNS name
+        val last = labels.last()
+        if (last.all { it in '0'..'9' } || (last.startsWith("0x") && last.drop(2).all { it in '0'..'9' || it in 'a'..'f' })) return bad("اسم الوسيط غير صالح")
         if (h != "localhost" && labels.last() == "localhost") return bad("للوسيط المحلي استعمل localhost أو 127.0.0.1")
         return Parsed(h, null)
     }

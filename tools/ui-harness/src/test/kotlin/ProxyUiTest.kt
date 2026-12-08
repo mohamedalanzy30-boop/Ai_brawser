@@ -23,6 +23,7 @@ import com.aib.browser.shield.ProxyType
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -66,7 +67,7 @@ class ProxyUiTest {
     @After fun after() { clean(); ProxySelector.setDefault(selector0); Authenticator.setDefault(auth0) }
     /** the proxy is process-wide state: every test starts and leaves the process as a fresh one (other test classes share it) */
     private fun clean() {
-        ProxyNet.reset(); ProxyNet.box = null; ProxyNet.guardLoader = loader0; ProxyStub.reset(); WebViewCompat.scripts.clear()
+        ProxyNet.reset(); ProxyNet.box = null; ProxyNet.guardLoader = loader0; ProxyStub.reset(); WebViewCompat.scripts.clear(); WebViewCompat.failing = false
         WebViewFeature.supported.clear(); WebViewFeature.supported += WebViewFeature.SAFE_BROWSING_ENABLE
     }
 
@@ -351,7 +352,7 @@ class ProxyUiTest {
         field(s, "العنوان").setText("proxy.example"); field(s, "المنفذ").setText("8080"); field(s, "اسم المستخدم").setText("alice"); field(s, "كلمة المرور").setText("pw-1")
         tap(s, "حفظ")
         assertTrue(shown(s).any { it.startsWith("تعذّر حفظ كلمة المرور بأمان على هذا الهاتف") })
-        assertFalse(a.getSharedPreferences("proxy", 0).contains("pw1")); assertTrue(a.getSharedPreferences("proxy", 0).contains("s1"))
+        assertFalse(a.getSharedPreferences("proxy", 0).contains("pw1")); assertFalse("nothing is written: no slot with the right address and no password", a.getSharedPreferences("proxy", 0).contains("s1"))
         tap(s, "تشغيل")
         assertEquals("not turned on with a password that could not be kept", ProxyGate.Phase.OFF, gate.phase); assertEquals(0, ProxyNet.store(app()).active)
         assertTrue(ProxyStub.calls.isEmpty())
@@ -464,6 +465,7 @@ class ProxyUiTest {
     @Test fun theExplanationPageButtonOnlyAsksAndOnlyWhileAProxyIsWanted() {
         WebViewFeature.supported.remove(WebViewFeature.PROXY_OVERRIDE); stored(active = 1)
         val a = App.start(scripts = true).get(); val c = client(a); val w = App.web(a)
+        w.loadUrl("https://example.com/"); assertEquals("the explanation page is what this view shows", 503, intercept(a, "https://example.com/")!!.statusCode)
         assertTrue(c.shouldOverrideUrlLoading(w, App.req("aib:proxyoff")))
         val d: AlertDialog = ShadowAlertDialog.getLatestAlertDialog()
         assertTrue(d.isShowing); assertEquals("asking changes nothing", ProxyGate.Phase.FAILED, gate.phase)
@@ -475,6 +477,59 @@ class ProxyUiTest {
         val shown = ShadowDialog.getShownDialogs().size
         assertTrue("nothing wanted: the link does nothing", c.shouldOverrideUrlLoading(w, App.req("aib:proxyoff")))
         assertEquals(shown, ShadowDialog.getShownDialogs().size)
+    }
+
+    @Test fun aSitesOwnProxyOffLinkNeverPutsTheQuestion() {
+        WebViewFeature.supported.remove(WebViewFeature.PROXY_OVERRIDE); stored(active = 1)
+        val a = App.start(scripts = true).get(); val c = client(a); val w = App.web(a)
+        val before = ShadowDialog.getShownDialogs().size
+        w.loadUrl("https://evil.example/")
+        assertTrue("a page this view never got from the explanation page: ignored", c.shouldOverrideUrlLoading(w, App.req("aib:proxyoff")))
+        assertEquals(before, ShadowDialog.getShownDialogs().size)
+        assertEquals(503, intercept(a, "https://evil.example/")!!.statusCode)
+        assertTrue("a frame of the page (not the main frame): ignored", c.shouldOverrideUrlLoading(w, App.req("aib:proxyoff", main = false)))
+        assertEquals(before, ShadowDialog.getShownDialogs().size)
+        w.loadUrl("https://other.example/")
+        assertTrue("another address than the one the explanation page was shown for: ignored", c.shouldOverrideUrlLoading(w, App.req("aib:proxyoff")))
+        assertEquals(before, ShadowDialog.getShownDialogs().size)
+        w.loadUrl("https://evil.example/"); assertTrue(c.shouldOverrideUrlLoading(w, App.req("aib:proxyoff")))
+        assertEquals("the page's own address again: the explanation page's button", before + 1, ShadowDialog.getShownDialogs().size)
+    }
+
+    @Test fun aViewWhoseGuardCouldNotBeRegisteredLoadsNothingWhileAProxyIsWanted() {
+        stored(active = 1)
+        val a = App.start(scripts = true).get(); ShadowLooper.idleMainLooper(); App.listsLoaded(a)
+        assertEquals(ProxyGate.Phase.READY, gate.phase); assertNull("guarded and in force: pages load", intercept(a, "https://example.com/"))
+        WebViewCompat.failing = true; a.proxy.refresh()
+        val r = intercept(a, "https://example.com/")!!
+        assertEquals(503, r.statusCode); assertTrue("it says why", body(r).contains("حماية WebRTC لم تعمل في هذه النافذة"))
+        WebViewCompat.failing = false; a.proxy.refresh()
+        assertNull("registered again: pages load", intercept(a, "https://example.com/"))
+        a.proxy.deactivate(); ShadowLooper.idleMainLooper(); WebViewCompat.failing = true; a.proxy.refresh()
+        assertNull("no proxy wanted: the guard is not what protects the person", intercept(a, "https://example.com/"))
+    }
+
+    @Test fun aSavedPageIsNotOpenedWhileAProxyIsWanted() {
+        stored(active = 1)
+        val a = App.start(scripts = true).get(); ShadowLooper.idleMainLooper(); App.listsLoaded(a)
+        assertEquals(503, intercept(a, "file:///sdcard/Download/page.mht")!!.statusCode)
+        assertNull("its pieces are not what is blocked (the document is)", intercept(a, "file:///sdcard/Download/a.png", main = false))
+        a.proxy.deactivate(); ShadowLooper.idleMainLooper()
+        assertNull(intercept(a, "file:///sdcard/Download/page.mht"))
+    }
+
+    @Test fun whileAProxyIsWantedAPageCannotStartAnotherApp() {
+        stored(active = 1)
+        val a = App.start(scripts = true).get(); ShadowLooper.idleMainLooper(); App.listsLoaded(a); val c = client(a); val w = App.web(a)
+        val app = "intent://x.example/p#Intent;scheme=https;package=com.example.app;end"
+        shadowOf(a).clearNextStartedActivities()
+        assertTrue(c.shouldOverrideUrlLoading(w, App.req(app))); assertNull("no app is started: it would fetch the page from the real address", shadowOf(a).nextStartedActivity)
+        assertTrue(c.shouldOverrideUrlLoading(w, App.req("market://details?id=com.example.app"))); assertNull(shadowOf(a).nextStartedActivity)
+        assertTrue(c.shouldOverrideUrlLoading(w, App.req("whatsapp://send?text=hi"))); assertNull(shadowOf(a).nextStartedActivity)
+        assertTrue("mail and phone never reach the network", c.shouldOverrideUrlLoading(w, App.req("mailto:x@example.com"))); assertNotNull(shadowOf(a).nextStartedActivity)
+        assertTrue(c.shouldOverrideUrlLoading(w, App.req("tel:123"))); assertNotNull(shadowOf(a).nextStartedActivity)
+        a.proxy.deactivate(); ShadowLooper.idleMainLooper()
+        assertTrue(c.shouldOverrideUrlLoading(w, App.req(app))); assertNotNull("no proxy wanted: as before", shadowOf(a).nextStartedActivity)
     }
 
     @Test fun theProxyFileIsOutOfEveryBackup() {

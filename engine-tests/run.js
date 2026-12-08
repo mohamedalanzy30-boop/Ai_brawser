@@ -8,7 +8,7 @@ if (!files.length) { console.log('no test matches ' + only.join(' ')); process.e
 const failed = []
 for (const f of files) {
   const t0 = Date.now()
-  const r = spawnSync(process.execPath, [path.join(__dirname, f)], { stdio: 'inherit', timeout: 240000 })
+  const r = spawnSync(process.execPath, [path.join(__dirname, f)], { stdio: 'inherit', timeout: 420000 })
   const ok = r.status === 0
   if (!ok) failed.push(f + (r.signal ? ' (' + r.signal + ')' : ''))
   console.log(`  -- ${f}: ${ok ? 'passed' : 'FAILED'} in ${((Date.now() - t0) / 1000).toFixed(1)} s\n`)

@@ -26,6 +26,8 @@ class ProxyGate {
         BAD_CONFIG,
         /** the proxy needs a password that is no longer available (the Keystore key was lost) */
         NO_PASSWORD,
+        /** the WebRTC guard could not be registered in ONE web view (a tab or a pop-up): that view loads nothing while a proxy is wanted */
+        GUARD,
     }
 
     @Volatile var phase = Phase.OFF; private set

@@ -21,7 +21,10 @@ object WebViewCompat {
     val scripts = java.util.WeakHashMap<WebView, MutableList<String>>()
     /** the origin rules of the last addDocumentStartJavaScript call */
     var lastOrigins: Set<String> = emptySet()
+    /** tests: the call throws (a destroyed pop-up, a dead renderer) */
+    @JvmField var failing = false
     @JvmStatic fun addDocumentStartJavaScript(w: WebView, s: String, o: Set<String>): ScriptHandler {
+        if (failing) throw IllegalStateException("renderer is gone")
         scripts.getOrPut(w) { ArrayList() }.add(s); lastOrigins = o
         return object : ScriptHandler { override fun remove() { scripts[w]?.remove(s) } }
     }

@@ -34,7 +34,7 @@ internal fun MainActivity.metered() = try { (getSystemService(Context.CONNECTIVI
 internal fun MainActivity.updateLists(manual: Boolean) {
     if (updating) return
     // the list sources are fetched through the proxy like everything the app sends (the process-wide selector, HTTP proxies only)
-    proxy.appNote()?.let { if (manual) snack("القوائم لم تُحدَّث: $it"); return }
+    proxy.appNote()?.let { note -> if (manual) runOnUiThread { snack("القوائم لم تُحدَّث: $note") }; return } // updateLists also runs on the loader thread
     updating = true
     Thread {
         val set = HashSet<String>(400_000); var ok = 0

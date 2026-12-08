@@ -21,6 +21,10 @@ internal class ProxyRuntime(private val a: MainActivity) {
     private val gate get() = ProxyNet.gate
     private val waiting = ArrayList<() -> Unit>()
     private val guards = java.util.WeakHashMap<WebView, ScriptHandler>() // tabs and pop-ups; weak so a closed pop-up is not kept alive
+    // web views whose guard could not be registered while a proxy is wanted: they load nothing (block). Read on WebView's network thread.
+    private val unguarded: MutableSet<WebView> = java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(java.util.WeakHashMap<WebView, Boolean>()))
+    // the explanation page each web view shows now (its address): only the button of that page may ask to stop the proxy
+    private val shown: MutableMap<WebView, String> = java.util.Collections.synchronizedMap(java.util.WeakHashMap<WebView, String>())
     private var reloadOnSettle = false
     private var guardMissingLogged = false
     private val onSettle: () -> Unit = { settled() }
@@ -61,7 +65,15 @@ internal class ProxyRuntime(private val a: MainActivity) {
         flush()
     }
 
-    /** the explanation page's «إيقاف الوسيط»: a page can contain that link too, so it only asks (a native dialog) */
+    /** a navigation to [ProxyNet.OFF_URL]: only the button of our own explanation page (main frame, a tap, the page we served in this view) asks;
+     *  a site can contain that link too, and one that is ignored here cannot even put the question to the person */
+    fun offLink(view: WebView, req: WebResourceRequest) {
+        val page = shown[view]?.substringBefore('#')
+        val ours = page != null && req.isForMainFrame && req.hasGesture() && page == view.url?.substringBefore('#')
+        if (ours) confirmOff() else a.addLog("[AIB] «aib:proxyoff» ignored (not the tap on the explanation page)")
+    }
+
+    /** «إيقاف الوسيط» of the explanation page: asks first (a native dialog) */
     fun confirmOff() {
         if (!gate.wanted) return
         android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -93,8 +105,10 @@ internal class ProxyRuntime(private val a: MainActivity) {
 
     /** everything that follows the state: the WebRTC guard of every tab, Safe Browsing, the indicator */
     fun refresh() {
-        for (w in a.liveViews()) a.applySafeBrowsing(w)
-        for (w in (a.liveViews() + guards.keys).distinct()) registerGuard(w) // an open pop-up window too
+        shown.clear() // an address that showed the explanation page may be a real page now
+        val all = (a.liveViews() + guards.keys + unguarded).distinct() // an open pop-up window too
+        for (w in all) a.applySafeBrowsing(w) // (Safe Browsing's lookups leave from Play services, outside the proxy)
+        for (w in all) registerGuard(w)
         updateIndicator()
     }
 
@@ -110,21 +124,29 @@ internal class ProxyRuntime(private val a: MainActivity) {
     /* ---------------- the WebRTC guard: runs first in every frame, learns from the constant whether a proxy is wanted ---------------- */
     fun registerGuard(w: WebView) {
         guards.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return // with a proxy on this fails closed (ProxyNet.apply)
+        unguarded.remove(w)
+        // a view without the guard must not load pages while a proxy is wanted: its WebRTC would show the real address (block(), per view)
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) { unguarded.add(w); return } // (the whole proxy already fails closed: ProxyNet.apply)
         val js = ProxyNet.guardLoader(a)
-        if (js == null) { if (!guardMissingLogged) { guardMissingLogged = true; a.addLog("[AIB] ${ProxyNet.GUARD_ASSET} not found") }; return }
+        if (js == null) { unguarded.add(w); if (!guardMissingLogged) { guardMissingLogged = true; a.addLog("[AIB] ${ProxyNet.GUARD_ASSET} not found") }; return }
         try { guards[w] = WebViewCompat.addDocumentStartJavaScript(w, guardScript(js, gate.relayOnly), setOf("*")) }
-        catch (e: Exception) { a.addLog("[AIB] WebRTC guard not registered: ${e.javaClass.simpleName}") } // a destroyed pop-up
+        catch (e: Exception) { unguarded.add(w); a.addLog("[AIB] WebRTC guard not registered: ${e.javaClass.simpleName}") } // a destroyed pop-up, a dead renderer
     }
-    fun dropGuard(w: WebView) { guards.remove(w)?.let { try { it.remove() } catch (e: Exception) { } } }
+    fun dropGuard(w: WebView) { guards.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }; unguarded.remove(w); shown.remove(w) }
 
     /* ---------------- fail closed: what a page request gets while a proxy is wanted but not in force ---------------- */
     /** null = let it through. WebView's network thread: [gate] is thread-safe, nothing else is touched. */
-    fun block(req: WebResourceRequest): WebResourceResponse? {
-        if (!gate.blocksWeb) return null
+    fun block(req: WebResourceRequest, view: WebView? = null): WebResourceResponse? {
         val s = req.url.scheme
-        if ((s != "http" && s != "https" && s != "ftp") || req.url.host == ASSET_HOST) return null // the start page and app files never reach the network
-        val body = if (req.isForMainFrame) ErrorPage.proxy(req.url.toString(), gate.phase, gate.reason, gate.config?.slot ?: 0) else ""
+        // a saved page (file:) carries its own scripts and may use WebRTC; that the guard reaches file: documents is not verified: not opened while a proxy is wanted
+        val fileDoc = gate.wanted && s == "file" && req.isForMainFrame
+        val bare = fileDoc || (view != null && gate.wanted && unguarded.contains(view)) // or this view has no WebRTC guard
+        if (!bare && !gate.blocksWeb) return null
+        if (!fileDoc && ((s != "http" && s != "https" && s != "ftp") || req.url.host == ASSET_HOST)) return null // the start page and app files never reach the network
+        val body = if (req.isForMainFrame) {
+            if (view != null) shown[view] = req.url.toString()
+            ErrorPage.proxy(req.url.toString(), gate.phase, if (bare && !gate.blocksWeb) ProxyGate.Reason.GUARD else gate.reason, gate.config?.slot ?: 0) // (the gate's own reason first)
+        } else ""
         return WebResourceResponse("text/html", "utf-8", 503, "Proxy not ready", mapOf("Cache-Control" to "no-store", BLOCK_HEADER to "1"), body.byteInputStream())
     }
 

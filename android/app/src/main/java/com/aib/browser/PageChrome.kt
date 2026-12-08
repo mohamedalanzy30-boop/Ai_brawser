@@ -88,11 +88,12 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
         val pw = WebView(a)
         pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = a.web.settings.userAgentString; setSupportMultipleWindows(false) }
         CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
-        a.proxy.registerGuard(pw) // the WebRTC guard runs in a pop-up's pages too
+        a.applySafeBrowsing(pw) // (a pop-up starts with Safe Browsing on: its lookups would leave outside a wanted proxy)
+        a.proxy.registerGuard(pw) // the WebRTC guard runs in a pop-up's pages too; without it the pop-up loads nothing (block)
         var decided = false
         pw.webViewClient = object : WebViewClient() {
             // same fail-closed answer and proxy password rules as the tabs (PageClient)
-            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = a.proxy.block(r)
+            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = a.proxy.block(r, v)
             override fun onReceivedHttpAuthRequest(v: WebView, h: HttpAuthHandler, host: String?, realm: String?) { if (!a.proxy.answerAuth(h, host)) super.onReceivedHttpAuthRequest(v, h, host, realm) }
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 if (decided) return false
@@ -146,15 +147,26 @@ internal fun MainActivity.hasVideo(w: WebView) = (w === web && videoPlaying) || 
 /** Addresses a page handles itself; every other scheme (intent:, market:, mailto:, tel:, whatsapp: ...) belongs to an app. */
 internal val webSchemes = setOf("http", "https", "about", "data", "blob", "javascript")
 
+/** Schemes whose apps never reach the network for the page (they only compose a message or dial): the only hand-offs a wanted proxy lets through at once. */
+private val offlineSchemes = setOf("mailto", "tel", "sms", "smsto")
+
 /** Opens [url] in its app. An intent: link whose app is not installed carries the site's own web address for it
- *  (intent:...;S.browser_fallback_url=...;end), as Chrome does: that opens in [w] unless it is an ad host. */
+ *  (intent:...;S.browser_fallback_url=...;end), as Chrome does: that opens in [w] unless it is an ad host.
+ *  While a proxy is wanted the other app would fetch the page from the phone's own address (a browser, a store, a video app: none of them uses
+ *  the proxy), so a page cannot start one: the site's web address (if it gave one) opens here, through the proxy, and a tap may still open the app. */
 internal fun MainActivity.openInApp(url: String, w: WebView, gesture: Boolean) {
     try {
         val it = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
         it.addCategory(Intent.CATEGORY_BROWSABLE); it.component = null; it.selector = null
+        val fb = it.getStringExtra("browser_fallback_url")?.takeIf { f -> f.startsWith("https://") || f.startsWith("http://") }?.takeIf { f -> !isAd(Uri.parse(f).host) }
+        if (proxy.wanted && it.scheme?.lowercase() !in offlineSchemes) {
+            addLog("[AIB] app hand-off held: a proxy is wanted (${it.scheme})")
+            if (fb != null) load(fb, w)
+            else if (gesture && w === web) snack("الوسيط يعمل: التطبيق الآخر لا يمر عبره وسيرى عنوانك الحقيقي", "فتح على أي حال") { try { startActivity(it) } catch (e: Exception) { } }
+            return
+        }
         try { startActivity(it) } catch (e: android.content.ActivityNotFoundException) {
-            val fb = it.getStringExtra("browser_fallback_url")?.takeIf { f -> f.startsWith("https://") || f.startsWith("http://") }
-            if (fb != null && !isAd(Uri.parse(fb).host)) load(fb, w) else if (gesture && w === web) snack("لا يوجد تطبيق على جوالك يفتح هذا الرابط")
+            if (fb != null) load(fb, w) else if (gesture && w === web) snack("لا يوجد تطبيق على جوالك يفتح هذا الرابط")
         }
     } catch (e: Exception) { }
 }
@@ -179,7 +191,7 @@ internal fun MainActivity.showPopup(pw: WebView) {
     // services and the site that opened it: anything else (a phishing page dressed as a login) is closed and offered as a normal tab
     val opener = site(tabHost(web)); val allowed = authHosts.map { site(it) }.toSet() + setOfNotNull(opener)
     pw.webViewClient = object : WebViewClient() {
-        override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = proxy.block(r)
+        override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = proxy.block(r, v)
         override fun onReceivedHttpAuthRequest(v: WebView, h: HttpAuthHandler, host: String?, realm: String?) { if (!proxy.answerAuth(h, host)) super.onReceivedHttpAuthRequest(v, h, host, realm) }
         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
             if (!r.isForMainFrame) return false

@@ -26,6 +26,12 @@ Reply to Basil in Arabic. **لا تبنِ ولا تنشر التطبيق (releas
 - المشغّل: النموذج المترجَم يُعاد استعماله (`ep.context_embed_mode=1`، اسم النسخة بـSHA-256 في `NpuCache`)؛ ترجمة NPU واحدة في وقت واحد؛ خطأ NPU أثناء الفيلم ← GPU (`Enhancer.dropFailed`)؛ PiP ← GPU؛ إعادة المحاولة لأخطاء 5xx فقط. ميزانية الإطار تبقى 1000/fps (قرار باسل).
 - CI: `engine-tests.yml` (وتُستدعى قبل النشر اليدوي)؛ وظيفة `release` وحدها تكتب وتبدّل ملف `latest` في مكانه؛ SHA-256 مثبّت لنموذج SR؛ `RELEASE_TOKEN`/`DOWNLOAD_REPO` اختياريان (بدونهما السلوك كما كان)؛ `LICENSE` نصّ قانوني يؤكده باسل.
 
+## الوسيط وحماية WebRTC (2026-12-08؛ لم يُجرَّب على هاتف)
+- وسيطان يُدخلهما المستخدم فقط (HTTP/HTTPS/SOCKS5)، مطفآن افتراضياً، بلا خادم لنا وبلا ترويسات مزيّفة (X-Forwarded-For مرفوض، قرار باسل). كلمة المرور مشفّرة بـKeystore (AES-GCM) ولا تُسجَّل. الكود: shield (`ProxyConfig/ProxyGate/ProxyStore`) وapp (`ProxyNet/ProxyRuntime/ProxySheet/ProxyProbe`).
+- الصفحات: `ProxyController.setProxyOverride` (androidx.webkit 1.18) و**مغلق عند الفشل**: أي حالة غير READY ← 503 وصفحة شرح (`ErrorPage.proxy`)، ونافذة بلا حارس WebRTC لا تحمّل شيئاً. حركة التطبيق نفسه (قوائم، مشغّل، حزم) عبر ProxySelector/Authenticator عامَّين (HTTP فقط؛ مع SOCKS5 تتوقف). التنزيلات وروابط التطبيقات الأخرى (intent:/market:) وSafe Browsing متوقفة أثناء الوسيط؛ `aib:proxyoff` من زر صفحة الشرح فقط.
+- `assets/webrtc_guard.js` (document-start في كل إطار؛ relay-only وTURN على TCP/TLS فقط): يلتقط كل دالة مدمجة عند البدء ويقرأ إعداد الصفحة مرة واحدة (صفحة تغيّر Array/String/Object أو تُرجع toString مختلفاً في القراءة الثانية لا تؤثر)؛ اختباراته `engine-tests/webrtc-*.js` (والتلاعب في `webrtc-tamper.js`). **لا تقل إنه يخفي الـIP قبل تجربته على الهاتف**: حقن الإطارات about:blank/srcdoc/blob والنوافذ المنبثقة ونسخة WebView غير مُتحقَّق منها محلياً.
+- Keystore وcommit() على الخيط الرئيسي (مقصود: وسيط شُغِّل يبقى بعد القتل)؛ قارن أي تغيير بـWatchdog (5 ث).
+
 ## سلّم النماذج (Phase 4)
 - **`PRESET=strong` (2026-12-02):** معلّم Real-ESRGAN x4plus (`net.RRDBNet`، على GPU الثاني عبر `distill.TeacherFeed`، إعادة استعمال ≤8 مع dihedral)، 70% مدخلات JPEG q30-90 (والمعلّم يرى نفسها)، FFT L1 ‏0.05، فروع RepConv (`models.RepConv`، تُدمج في `from_checkpoint`؛ `test_ladder.py` يتحقق)، 150k خطوة، QAT ‏6000 @ 5e-5. مُختبر على CPU (لعبة) فقط.
 - **Kaggle متروك:** لا GPU ولا إنترنت دون توثيق رقم الهاتف، وباسل يرفض التوثيق (2026-12-03)؛ `ladder/kaggle/` حُذف 2026-12-07.
