@@ -82,6 +82,9 @@ class MainActivity : Activity() {
     /** hosts whose http address we switched to https: if https fails, they get the http page instead */
     private val upgraded = HashSet<String>()
     private val noHttps = HashSet<String>()
+    /** the exact https address each page was last upgraded to: only a certificate error on that very page (not on a picture or
+     *  script of some page) means the site has no working https */
+    private val upgradedUrl = HashMap<WebView, String>()
     private lateinit var urlEdit: EditText
     private lateinit var progress: ProgressBar
     private lateinit var backBtn: ImageView
@@ -164,13 +167,17 @@ class MainActivity : Activity() {
     @Volatile private var adblockOn = true
     @Volatile private var adultOn = false
     private fun loadList(name: String): Set<String> = try { assets.open(name).bufferedReader().useLines(HostLists::hostSet) } catch (e: Exception) { emptySet() }
+    /** Open once the adult list is in memory: the first page after a cold start (restored page, link from another app) is
+     *  already loading by then and must not slip through an empty list (shouldInterceptRequest waits for it). */
+    private val adultReady = java.util.concurrent.CountDownLatch(1)
     private fun loadLists() = Thread {
+        // the small adult list first, so that first page waits as little as possible
+        try { if (adultOn) { adultHosts = loadList("adulthosts.txt"); addLog("[AIB] adult filter: ${adultHosts.size} hosts") } } finally { adultReady.countDown() }
         // the list updated on the phone (if any) is newer than the one bundled at build time
         adHosts = updatedList.takeIf { it.length() > 0 }?.let { f -> try { f.bufferedReader().useLines(HostLists::hostSet) } catch (e: Exception) { null } }
             ?.takeIf { it.size > 10000 } ?: loadList("adhosts.txt")
         addLog("[AIB] ad blocker: ${adHosts.size} hosts")
         if (System.currentTimeMillis() - prefs.getLong("listsAt", 0) > 7 * 86_400_000L && !metered()) updateLists(false)
-        if (adultOn) { adultHosts = loadList("adulthosts.txt"); addLog("[AIB] adult filter: ${adultHosts.size} hosts") }
     }.start()
     /* ---- list updates: the same public lists the build uses, fetched weekly on Wi-Fi (plain downloads, nothing about you is sent) ---- */
     private val updatedList by lazy { java.io.File(filesDir, "adhosts.txt") }
@@ -462,7 +469,23 @@ class MainActivity : Activity() {
     /* ======================= privacy: sites and trackers cannot collect and sell your data ======================= */
     /** "Do not sell or share my data" (Global Privacy Control, legally binding in several US states) + Do Not Track, on pages the app opens */
     private fun privacyHeaders(): Map<String, String> = if (on("gpc")) mapOf("Sec-GPC" to "1", "DNT" to "1") else emptyMap()
-    private fun load(url: String, w: WebView = web) { applySite(w, Uri.parse(url).host); if (w === web) mainTarget = url; w.loadUrl(url, privacyHeaders()) }
+    /**
+     * Every page the app opens itself (address bar, history, bookmarks, continue watching, session, links from other apps,
+     * pop-up links). loadUrl() never passes through shouldOverrideUrlLoading, so the protection a tapped link gets is applied
+     * here: tracking parameters removed, http upgraded to https (http fallback: onReceivedError / onReceivedSslError).
+     * [upgrade] false: a redirect the site itself sent to http (upgrading it again would loop).
+     */
+    private fun load(url: String, w: WebView = web, upgrade: Boolean = true) {
+        var u = url
+        upgradedUrl.remove(w)
+        if (on("protect") && (u.startsWith("http://") || u.startsWith("https://"))) {
+            val p = Uri.parse(u); var c = UrlCleaner.cleanUrl(p) ?: p
+            val host = c.host
+            if (upgrade && c.scheme == "http" && host != null && host !in noHttps) { upgraded.add(host); c = c.buildUpon().scheme("https").build(); upgradedUrl[w] = c.toString() }
+            if (c !== p) u = c.toString() // unchanged addresses load exactly as given
+        }
+        applySite(w, Uri.parse(u).host); if (w === web) mainTarget = u; w.loadUrl(u, privacyHeaders())
+    }
 
     /* ======================= error pages ======================= */
     /** The page on screen that failed (its error page is shown under its address), or null. */
@@ -688,7 +711,7 @@ class MainActivity : Activity() {
     private fun newWebView(): WebView = WebView(this).apply { setBackgroundColor(Ui.BG) }.also { setupWebView(it); registerScript(it) }
     private fun disposeWebView(w: WebView) {
         scriptHandlers.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
-        mediaByView.remove(w); subsByView.remove(w)
+        mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w)
         (w.parent as? ViewGroup)?.removeView(w)
         try { w.stopLoading(); w.destroy() } catch (e: Exception) { }
     }
@@ -1190,8 +1213,8 @@ class MainActivity : Activity() {
             userAgentString = (mobileUa ?: userAgentString.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "").also { mobileUa = it })
             // location: the site asks, the person answers (site rule: ask / allow / block); before, it was always off
             allowFileAccess = false; allowContentAccess = false; setGeolocationEnabled(true)
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) WebSettingsCompat.setSafeBrowsingEnabled(this, true)
         }
+        applySafeBrowsing(w)
         // dark mode + third-party cookies (allowed unless a site blocks them: embedded movie players and sign-in need them;
         // trackers are cut by the host list); set again for every page by applySite
         CookieManager.getInstance().setAcceptCookie(true)
@@ -1297,6 +1320,13 @@ class MainActivity : Activity() {
     }
 
     private fun sameLink(a: String, b: String) = a.substringBefore('#').trimEnd('/') == b.substringBefore('#').trimEnd('/')
+    /** An address the way both we and WebView write it: host case, a trailing "/" (WebView adds one to "https://a.com") and the
+     *  #fragment do not count; the ?query only when asked. */
+    private fun docKey(url: String?, query: Boolean = true): String {
+        val u = Uri.parse((url ?: "").substringBefore('#'))
+        return (u.host ?: "").lowercase() + (if (u.port >= 0) ":${u.port}" else "") + (u.encodedPath ?: "").trimEnd('/') +
+            (if (query && u.encodedQuery != null) "?${u.encodedQuery}" else "")
+    }
 
     /** A real pop-up window (sign-in with Google/Apple/...): shown as a sheet, closes itself when the page calls window.close(). */
     private fun showPopup(pw: WebView) {
@@ -1327,6 +1357,12 @@ class MainActivity : Activity() {
     private inner class Client : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val u = request.url
+            // the adult filter for pages that never ask shouldOverrideUrlLoading (typed, history, links from other apps, restored
+            // pages); right after a cold start it waits for the list (this is WebView's network thread, at most 3 s)
+            if (request.isForMainFrame && adultOn) {
+                if (adultReady.count > 0) try { adultReady.await(3, java.util.concurrent.TimeUnit.SECONDS) } catch (e: InterruptedException) { }
+                if (isAdult(u.host)) { blocked++; return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), blockedHtml(u.host).byteInputStream()) }
+            }
             val ph = tabHost(view); val ab = adblockFor(ph) // the rule of the page's site (site settings / «الموقع لا يعمل؟»)
             if (!(ab && isAd(u.host))) noteMedia(view, request)
             // anti-adblock libraries are often served from the site itself: answer them with a stand-in that says "no blocker"
@@ -1378,9 +1414,20 @@ class MainActivity : Activity() {
                 showErrorPage(view, req.url.toString(), ErrorPage.html(req.url.toString(), title, detail, "${err.description} (${err.errorCode})"))
             }
         }
-        /** A certificate the phone does not trust: never "continue anyway"; the page says why (sub-resources are just refused). */
+        /**
+         * A certificate the phone does not trust: never "continue anyway"; the page says why (sub-resources are just refused).
+         * But when WE turned the address into https (it was typed or linked as http), a certificate error on that very page means
+         * the site simply has no working https: the http page it asked for opens, as it would have without the upgrade.
+         */
         override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
             handler.cancel()
+            val up = upgradedUrl[view]; val host = Uri.parse(error.url).host
+            if (up != null && host != null && docKey(error.url) == docKey(up)) {
+                upgradedUrl.remove(view); upgraded.remove(host); noHttps.add(host)
+                addLog("[AIB] $host has no valid https certificate, using http")
+                load(Uri.parse(error.url).buildUpon().scheme("http").build().toString(), view)
+                return
+            }
             addLog("[AIB] certificate refused (${error.primaryError}): ${error.url}")
             if (view === web && error.url.trimEnd('/') == mainTarget?.trimEnd('/'))
                 showErrorPage(view, error.url, ErrorPage.html(error.url, "اتصال غير آمن", "شهادة أمان هذا الموقع غير موثوقة (منتهية أو مزوّرة أو لموقع آخر)، فأوقف المتصفح الاتصال ليحمي بياناتك.", "SSL error ${error.primaryError}", retry = false))
@@ -1421,10 +1468,9 @@ class MainActivity : Activity() {
                 } catch (e: Exception) { true }
             }
             if (req.isForMainFrame && isAdult(req.url.host)) { blockedPage(req.url.host, view); return true }
-            if (req.isForMainFrame && on("protect")) {
-                val clean = UrlCleaner.cleanUrl(req.url)
-                if (scheme == "http" && !req.isRedirect && req.url.host !in noHttps) { req.url.host?.let { upgraded.add(it) }; load((clean ?: req.url).buildUpon().scheme("https").build().toString(), view); return true }
-                if (clean != null) { load(clean.toString(), view); return true }
+            if (req.isForMainFrame && on("protect")) { // tracking parameters off, http -> https: load() does both
+                val upgrade = scheme == "http" && !req.isRedirect && req.url.host !in noHttps
+                if (upgrade || UrlCleaner.cleanUrl(req.url) != null) { load(req.url.toString(), view, upgrade = !req.isRedirect); return true }
             }
             val ph = tabHost(view)
             // pop-under / redirect ads: a frame or the page jumping to an ad host is dropped
@@ -1491,14 +1537,15 @@ class MainActivity : Activity() {
         return Stealth.stubFor(path, accept).let { ok(it.mime, it.body) }
     }
 
-    private fun blockedPage(host: String?, w: WebView = web) {
+    /** viewport meta: without it the page is laid out 980px wide and zoomed out (tiny text); the address bar shows the blocked host */
+    private fun blockedHtml(host: String?): String {
         val h = android.text.TextUtils.htmlEncode(host ?: "")
-        // viewport meta: without it the page is laid out 980px wide and zoomed out (tiny text); the address bar shows the blocked host
-        w.loadDataWithBaseURL(null, "<!doctype html><html dir='rtl' lang='ar'><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>" +
+        return "<!doctype html><html dir='rtl' lang='ar'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head>" +
             "<body style='margin:0;background:#0F1525;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:90vh;text-align:center'>" +
-            "<div><div style='font-size:48px'>🛡️</div><p style='font-size:18px;margin:16px 0 8px'>هذا الموقع محجوب</p><p dir='ltr' style='color:#98989d;margin:0'>$h</p></div></body></html>",
-            "text/html", "utf-8", if (host != null) "https://$host/" else null)
+            "<div><div style='font-size:48px'>🛡️</div><p style='font-size:18px;margin:16px 0 8px'>هذا الموقع محجوب</p><p dir='ltr' style='color:#98989d;margin:0'>$h</p></div></body></html>"
     }
+    private fun blockedPage(host: String?, w: WebView = web) =
+        w.loadDataWithBaseURL(null, blockedHtml(host), "text/html", "utf-8", if (host != null) "https://$host/" else null)
 
     /** Some Google font files are served without CORS headers, so pages cannot use them. Same download, plus the header. */
     private fun proxyFont(req: WebResourceRequest): WebResourceResponse? = try {
@@ -1637,7 +1684,9 @@ class MainActivity : Activity() {
         if (t.isEmpty()) return
         val url = when {
             t.startsWith("http://") || t.startsWith("https://") -> t
-            t.contains(".") && !t.contains(" ") -> "https://$t"
+            // typed without a scheme ("neverssl.com", "192.168.1.1"): with protection on it is upgraded in load() like any http
+            // address, so a site without working https still opens (http fallback); without it, https as before
+            t.contains(".") && !t.contains(" ") -> if (on("protect")) "http://$t" else "https://$t"
             else -> engineSearch[engine()] + java.net.URLEncoder.encode(t, "UTF-8")
         }
         load(url)
@@ -1737,7 +1786,7 @@ class MainActivity : Activity() {
             Ui.Group(this, col, "الخصوصية والحماية").apply {
                 toggle("حظر الإعلانات والمتتبعات", on("adblock")) { set("adblock", it); adblockOn = it; registerScript() }
                 toggle("منع النوافذ المنبثقة والتحويلات", on("popups")) { set("popups", it) }
-                toggle("حماية متقدمة: تصفح آمن، HTTPS، إزالة روابط التتبع", on("protect")) { set("protect", it) }
+                toggle("حماية متقدمة: تصفح آمن، HTTPS، إزالة روابط التتبع", on("protect")) { set("protect", it); for (w in liveViews()) applySafeBrowsing(w) }
                 toggle("حجب المحتوى غير اللائق", on("adult")) { set("adult", it); adultOn = it; if (it && adultHosts.isEmpty()) Thread { adultHosts = loadList("adulthosts.txt") }.start() }
                 web.url?.takeIf { isWebPage(it) }?.let { Uri.parse(it).host }?.let { h ->
                     link("إعدادات هذا الموقع", h.removePrefix("www.")) { dlg.dismiss(); showSiteSettings() }
@@ -1788,6 +1837,11 @@ class MainActivity : Activity() {
 
     /** Dark mode for every site: sites with their own dark style use it, white sites are darkened by WebView. */
     private fun applyDark() { for (w in liveViews()) applySite(w, tabHost(w)) } // a site's own dark switch still wins
+    /** Google Safe Browsing (a warning page before known phishing / malware sites) is part of "advanced protection": it was
+     *  switched on for every page whatever that switch said. */
+    private fun applySafeBrowsing(w: WebView) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) WebSettingsCompat.setSafeBrowsingEnabled(w.settings, on("protect"))
+    }
 
     /* ======================= downloads list ======================= */
     private fun showDownloads() {
