@@ -2,6 +2,7 @@ package com.aib.browser
 
 import android.app.Dialog
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -159,13 +160,31 @@ internal fun MainActivity.showPopup(pw: WebView) {
     // full-screen window on Android 15 is edge-to-edge: keep the header below the status bar
     col.setOnApplyWindowInsetsListener { v, i -> val b = Ui.bars(i); v.setPadding(b.left, b.top, b.right, b.bottom); Ui.consumed(i) }
     val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPaddingRelative(dp(16), 0, dp(4), 0) }
-    head.addView(Ui.text(this, "تسجيل الدخول", 17f, bold = true).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START }, LinearLayout.LayoutParams(0, -2, 1f))
+    // the header names the page's REAL host and lock (a sign-in window has no address bar: it must not be a blank frame for a fake page)
+    val title = Ui.text(this, "تسجيل الدخول", 17f, bold = true).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+    head.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
     head.addView(Ui.text(this, "إغلاق", 17f, Ui.BLUE).apply { gravity = Gravity.CENTER; setPadding(dp(12), 0, dp(12), 0); setOnClickListener { dlg.dismiss() } }, LinearLayout.LayoutParams(-2, dp(48)))
     col.addView(head, LinearLayout.LayoutParams(-1, dp(52)))
     (pw.parent as? ViewGroup)?.removeView(pw)
     col.addView(pw, LinearLayout.LayoutParams(-1, 0, 1f))
     pw.webChromeClient = object : WebChromeClient() { override fun onCloseWindow(w: WebView) { dlg.dismiss() } }
-    pw.webViewClient = object : WebViewClient() { // sign-in pages load as usual; a crash of their page engine closes only this window
+    applySafeBrowsing(pw)
+    // sign-in pages load as usual; a crash of their page engine closes only this window. The window may only go to the sign-in
+    // services and the site that opened it: anything else (a phishing page dressed as a login) is closed and offered as a normal tab
+    val opener = site(tabHost(web)); val allowed = authHosts.map { site(it) }.toSet() + setOfNotNull(opener)
+    pw.webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+            if (!r.isForMainFrame) return false
+            val host = r.url.host; val ok = (r.url.scheme == "https" || r.url.scheme == "http") && host != null && site(host) in allowed && !isAd(host) && !isAdult(host)
+            if (ok) return false
+            addLog("[AIB] sign-in window refused ${r.url.scheme}://$host")
+            val u = r.url.toString(); ui.post { if (dlg.isShowing) dlg.dismiss(); if (u.startsWith("http")) snack("نافذة الدخول حاولت فتح موقع آخر: ${host?.removePrefix("www.") ?: ""}", "فتح") { newTab(u) } }
+            return true
+        }
+        override fun onPageStarted(v: WebView, url: String, f: Bitmap?) {
+            val h = Uri.parse(url).host?.removePrefix("www.")
+            title.text = if (h == null) "تسجيل الدخول" else (if (url.startsWith("https://")) "🔒 " else "") + h
+        }
         override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
             ActionLog.problem(ActionLog.Kind.CRASH, "تسجيل الدخول", "محرك صفحة تسجيل الدخول توقف، أُغلقت النافذة"); ui.post { if (dlg.isShowing) dlg.dismiss() }; return true
         }

@@ -177,12 +177,15 @@ internal fun MainActivity.endEdit() {
     showAddress(web.url) // a redirect may have landed while the field was open
 }
 
+private val googleHost = Regex("^(www\\.)?google\\.com$") // other country domains show their host: not every google.xx is Google's
+
 internal fun MainActivity.showAddress(url: String?) {
     val u = Uri.parse(url ?: "")
     addressText.text = when {
         StartPage.isStart(url) -> "" // the hint shows instead: «ابحث أو اكتب عنواناً»
         u.host == null -> url ?: ""
-        u.host!!.contains("google.") && u.path == "/search" -> u.getQueryParameter("q") ?: u.host
+        // Google's own results show the search words; any other host (evilgoogle.example) always shows its real name
+        googleHost.matches(u.host!!) && u.path == "/search" -> (u.getQueryParameter("q") ?: u.host!!).take(80)
         else -> u.host!!.removePrefix("www.")
     }
     lock.visibility = if (u.scheme == "https" && !StartPage.isStart(url)) View.VISIBLE else View.GONE

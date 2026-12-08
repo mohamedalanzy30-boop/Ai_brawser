@@ -1,12 +1,24 @@
 package com.aib.browser
 
 import android.content.Intent
-import android.webkit.CookieManager
+import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 
 /* Handing the page's video to the native AI player (PlayerActivity): the streams and subtitles a page loads, which
  * playlist is the film (StreamPick), and when the page may open the player at all. */
+
+/** scheme://host[:port]/ of an http(s) address: what a request names as its Referer (the page's path and query stay private). */
+internal fun originOf(url: String?): String? = url?.let { android.net.Uri.parse(it) }?.takeIf { it.scheme == "http" || it.scheme == "https" }?.let { u -> u.authority?.let { "${u.scheme}://$it/" } }
+
+/** Loopback, private-range, link-local and .local hosts (and anything that is not a plain name): a page's script must not aim the player at the phone's own network. */
+internal fun isLocalHost(host: String?): Boolean {
+    val h = host?.lowercase()?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: return true
+    if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h.contains(':')) return true // ':' = IPv6 literal
+    val p = h.split('.').mapNotNull { it.toIntOrNull() }
+    if (p.size != 4 || h.any { !it.isDigit() && it != '.' }) return false
+    return p[0] == 10 || p[0] == 127 || p[0] == 0 || (p[0] == 169 && p[1] == 254) || (p[0] == 172 && p[1] in 16..31) || (p[0] == 192 && p[1] == 168) || (p[0] == 100 && p[1] in 64..127)
+}
 
 internal data class Media(val url: String, val referer: String?, val hls: Boolean)
 private val mediaExt = Regex("\\.(mp4|m4v|webm|mkv|mov)$", RegexOption.IGNORE_CASE)
@@ -41,11 +53,11 @@ internal fun MainActivity.nativeAllowed(): Boolean {
  */
 internal fun MainActivity.openNative(src: String, posSec: Double, durSec: Double = 0.0) {
     if (picking) return
-    val direct = if (src.startsWith("http")) Media(src, web.url, src.contains(".m3u8", true)) else null
+    val direct = if (src.startsWith("http")) Media(src, originOf(web.url), src.contains(".m3u8", true)) else null
     val hls = media.filter { it.hls }
     if (direct != null || hls.size <= 1) { launchNative(direct ?: hls.firstOrNull() ?: media.lastOrNull(), src, posSec); return }
     picking = true
-    val ua = web.settings.userAgentString; val page = web.url ?: ""
+    val ua = web.settings.userAgentString; val page = originOf(web.url) ?: ""
     val cands = hls.takeLast(8)
     Thread {
         val m = try {
@@ -75,7 +87,7 @@ internal fun MainActivity.fetchPlaylist(url: String, referer: String, ua: String
     val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
     c.connectTimeout = 3000; c.readTimeout = 3000
     c.setRequestProperty("User-Agent", ua); c.setRequestProperty("Referer", referer)
-    CookieManager.getInstance().getCookie(url)?.let { c.setRequestProperty("Cookie", it) }
+    // cookies: java.net asks WebViewCookies for this host (and every redirect hop) by itself
     try {
         if (c.responseCode !in 200..299) null
         else c.inputStream.use { inp -> // playlists are text; 4 MB cap (readNBytes needs API 33)
@@ -92,14 +104,17 @@ internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
         snack("لم أجد رابط الفيديو الحقيقي (قد يكون محمياً)"); return
     }
     val page = pageUrl ?: web.url ?: "" // the address the page player saves «أكمل المشاهدة» under (Bridge.position)
+    if (isLocalHost(Uri.parse(m.url).host) && !isLocalHost(Uri.parse(page).host)) { // a page of the internet cannot reach into the phone's own network
+        addLog("[AIB] native player: refused a local address from ${pageHost ?: "?"}"); snack("هذا الفيديو على شبكة محلية، لن يُفتح من صفحة على الإنترنت"); return
+    }
     val saved = Resume.position(this, page)
     val pos = if (posSec < 5 && saved > 0) saved else (posSec * 1000).toLong()
     addLog("[AIB] native player: ${if (m.hls) "HLS" else "file"} ${m.url.take(120)} from ${pos / 1000}s")
     nativeHost = pageHost; nativeOpen = true
     startActivityForResult(Intent(this, PlayerActivity::class.java)
         .putStringArrayListExtra("subs", ArrayList(subs))
-        .putExtra("url", m.url).putExtra("hls", m.hls).putExtra("referer", m.referer ?: page)
-        .putExtra("ua", web.settings.userAgentString).putExtra("cookie", CookieManager.getInstance().getCookie(m.url) ?: "")
+        .putExtra("url", m.url).putExtra("hls", m.hls).putExtra("referer", m.referer ?: originOf(page) ?: "")
+        .putExtra("ua", web.settings.userAgentString)
         .putExtra("pos", pos).putExtra("title", web.title ?: "").putExtra("page", page)
         .putExtra(PlayerActivity.EXTRA_DATA_SAVER, on("dataSaver") && MediaGlue.realtime360(this)), PLAYER_REQ)
 }

@@ -213,6 +213,13 @@ class MainActivity : Activity() {
     /** on screen and in front (onResume .. onPause): bridge calls that act on the phone are ignored otherwise */
     @Volatile internal var resumed = false
     @Volatile internal var lastNativeAt = 0L
+    /** When a finger last touched the screen: a page's script cannot fake it, so the bridge asks it before it opens the player. */
+    @Volatile private var lastTouchAt = -1_000_000L
+    internal fun touchedWithin(ms: Long) = android.os.SystemClock.uptimeMillis() - lastTouchAt <= ms
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN || ev.actionMasked == android.view.MotionEvent.ACTION_UP) lastTouchAt = android.os.SystemClock.uptimeMillis()
+        return super.dispatchTouchEvent(ev)
+    }
     /** fetches candidate playlists (StreamPick) off the UI thread */
     internal val pickIo = java.util.concurrent.Executors.newFixedThreadPool(4)
     @Volatile internal var picking = false

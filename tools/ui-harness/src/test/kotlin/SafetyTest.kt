@@ -76,25 +76,68 @@ class SafetyTest {
         assertEquals(next, a.window.attributes.screenBrightness, 1e-4f)
     }
 
+    /** a finger on the screen: the bridge opens the player only after one (a frame's script cannot fake it) */
+    private fun tap(a: MainActivity) {
+        val e = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 1f, 1f, 0)
+        a.dispatchTouchEvent(e); e.recycle()
+    }
+
     @Test fun openNativeOnlyInFrontOnceAndNotTooOften() {
         val ctl = App.start(); val a = ctl.get(); val b = App.bridge(a)
-        ctl.pause()
+        ctl.pause(); tap(a)
         b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
         assertFalse(b.autoNative("https://example.com/film.mp4", 0.0, 0.0))
         assertNull("not from the background", shadowOf(a).nextStartedActivityForResult)
-        ctl.resume()
+        ctl.resume(); tap(a)
         b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
         assertNotNull(shadowOf(a).nextStartedActivityForResult)
-        ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+        ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS); tap(a)
         b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
         assertFalse(b.autoNative("https://example.com/film.mp4", 0.0, 0.0))
         assertNull("not on top of itself", shadowOf(a).nextStartedActivityForResult)
         App.call(a, "onActivityResult", 42, Activity.RESULT_OK, null) // the player closed
+        tap(a)
         b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
         assertNotNull(shadowOf(a).nextStartedActivityForResult)
         App.call(a, "onActivityResult", 42, Activity.RESULT_OK, null)
+        tap(a)
         b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
         assertNull("at most once every 2 s", shadowOf(a).nextStartedActivityForResult)
+    }
+
+    @Test fun nativePlayerNeedsATapAndNeverCrossesIntoThePhonesNetwork() {
+        val ctl = App.start(); val a = ctl.get(); val b = App.bridge(a)
+        ShadowLooper.idleMainLooper(10, TimeUnit.SECONDS) // no finger yet, or a long time ago
+        b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
+        assertFalse("a frame's script alone cannot open the player", b.autoNative("https://example.com/film.mp4", 0.0, 0.0))
+        assertNull(shadowOf(a).nextStartedActivityForResult)
+        ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS); tap(a); ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
+        b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper() // 5 s after the tap: too late for the button
+        assertNull(shadowOf(a).nextStartedActivityForResult)
+        // a tap, then a page of the internet names an address inside the phone's network: refused (and no cookie goes along)
+        tap(a); App.set(a, "pageUrl", "https://example.com/watch")
+        b.openNative("http://192.168.1.1/admin/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
+        assertNull("local address from an internet page", shadowOf(a).nextStartedActivityForResult)
+    }
+
+    @Test fun localHostsAndOrigins() {
+        for (h in listOf("localhost", "192.168.0.7", "10.1.2.3", "172.16.0.1", "172.31.255.1", "127.0.0.1", "169.254.1.1", "100.64.0.1", "nas.local", "[::1]", "0.0.0.0"))
+            assertTrue(h, com.aib.browser.isLocalHost(h))
+        for (h in listOf("example.com", "172.32.0.1", "8.8.8.8", "cdn.example.org", "192.169.0.1")) assertFalse(h, com.aib.browser.isLocalHost(h))
+        assertEquals("https://example.com/", com.aib.browser.originOf("https://example.com/a/b?c=1#d"))
+        assertEquals("http://example.com:8080/", com.aib.browser.originOf("http://example.com:8080/x"))
+        assertNull(com.aib.browser.originOf("javascript:alert(1)"))
+    }
+
+    @Test fun addressBarNeverShowsAPagesTextAsItsHost() {
+        val a = App.start().get()
+        val text = App.get<android.widget.TextView>(a, "addressText")
+        App.call(a, "showAddress", "https://www.google.com/search?q=hello")
+        assertEquals("hello", text.text.toString())
+        App.call(a, "showAddress", "https://evilgoogle.example/search?q=accounts.google.com")
+        assertEquals("evilgoogle.example", text.text.toString())
+        App.call(a, "showAddress", "https://google.evil.example/search?q=google.com")
+        assertEquals("google.evil.example", text.text.toString())
     }
 
     @Test fun signInPopupRendererCrashClosesOnlyItsSheet() {
@@ -110,6 +153,22 @@ class SafetyTest {
         assertTrue("handled: the app keeps running", shadowOf(pw).webViewClient.onRenderProcessGone(pw, detail))
         ShadowLooper.idleMainLooper()
         assertFalse(dlg.isShowing); assertFalse(a.isFinishing)
+    }
+
+    @Test fun signInPopupGoesOnlyToSignInHostsAndTheOpener() {
+        val a = App.start().get(); val web = App.web(a)
+        val t = web.WebViewTransport()
+        val msg = Message.obtain(Handler(Looper.getMainLooper())).apply { obj = t }
+        assertTrue(shadowOf(web).webChromeClient.onCreateWindow(web, false, true, msg))
+        val pw: WebView = t.webView
+        App.call(a, "showPopup", pw)
+        val dlg = ShadowDialog.getLatestDialog(); val client = shadowOf(pw).webViewClient
+        assertFalse("a sign-in host loads", client.shouldOverrideUrlLoading(pw, App.req("https://accounts.google.com/o/oauth2/auth")))
+        assertTrue(dlg.isShowing)
+        assertFalse("pieces of the page are not navigations", client.shouldOverrideUrlLoading(pw, App.req("https://phish.example/x.js", main = false)))
+        assertTrue("any other site is refused", client.shouldOverrideUrlLoading(pw, App.req("https://accounts-google.phish.example/login")))
+        ShadowLooper.idleMainLooper()
+        assertFalse("and the window closes", dlg.isShowing)
     }
 
     private fun askedDownload(): Pair<MainActivity, org.robolectric.shadows.ShadowActivity.PermissionsRequest> {

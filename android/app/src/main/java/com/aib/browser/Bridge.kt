@@ -11,11 +11,12 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
     /** pages in background tabs cannot open the player, keep the screen on or enter PiP */
     private fun front() = owner === a.web
     @android.webkit.JavascriptInterface fun openNative(src: String, pos: Double, dur: Double) {
-        if (front() && a.nativeAllowed()) a.ui.post { if (front()) a.openNative(src, pos, dur) }
+        // a tap in the last 4 s: the engine's button was pressed; a frame's script alone (an ad) cannot open the player
+        if (front() && a.touchedWithin(4_000) && a.nativeAllowed()) a.ui.post { if (front()) a.openNative(src, pos, dur) }
     }
     /** auto mode: only switches when a real video address is known; otherwise the page keeps playing */
     @android.webkit.JavascriptInterface fun autoNative(src: String, pos: Double, dur: Double): Boolean {
-        if (!front() || !a.on("autoNative") || a.pageHost in a.noNative) return false
+        if (!front() || !a.touchedWithin(30_000) || !a.on("autoNative") || a.pageHost in a.noNative) return false // the tap that started the film
         if (!src.startsWith("http") && a.media.isEmpty()) return false
         if (!a.nativeAllowed()) return false
         a.ui.post { a.openNative(src, pos, dur) }

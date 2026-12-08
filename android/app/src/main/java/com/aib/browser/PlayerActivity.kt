@@ -120,8 +120,9 @@ class PlayerActivity : Activity() {
         val url = (if (selfTest) SELFTEST_CLIP else intent.getStringExtra("url")) ?: run { finish(); return }
         val ua = intent.getStringExtra("ua") ?: ""
         val headers = HashMap<String, String>()
-        intent.getStringExtra("referer")?.takeIf { it.isNotEmpty() }?.let { headers["Referer"] = it; headers["Origin"] = Uri.parse(it).let { u -> "${u.scheme}://${u.host}" } }
-        intent.getStringExtra("cookie")?.takeIf { it.isNotEmpty() }?.let { headers["Cookie"] = it }
+        // the page's ORIGIN only (as a browser sends to another site), and no cookie here: every request, redirect hop and
+        // subtitle host gets its own cookies from java.net's cookie jar (WebViewCookies), not the stream host's for all
+        originOf(intent.getStringExtra("referer"))?.let { headers["Referer"] = it; headers["Origin"] = it.trimEnd('/') }
 
         page = intent.getStringExtra("page") ?: ""
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }

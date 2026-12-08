@@ -13,6 +13,7 @@ import android.os.Looper
 class AibApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        java.net.CookieHandler.setDefault(WebViewCookies)
         ActionLog.init(this)
         StartGuard.onProcessStart(this)
         ExitReport.init(this); ExitReport.check(this)
