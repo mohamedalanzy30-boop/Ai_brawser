@@ -16,10 +16,16 @@ run('nnpath: neural 4x results reach the video renderer', async (browser) => {
   })
   const r = await state(); console.log('  playing:', JSON.stringify(r))
   check(r.stats.nn === 'ready:wasm', 'model loaded on the wasm backend (' + r.stats.nn + ')')
-  // a busy machine can make the first speed measurement slow: the engine re-checks after 5 s, so look at up to 8 one-second windows
-  let [a, b] = await nnShown(page)
-  for (let i = 0; i < 7 && b - a < 5; i++) [a, b] = await nnShown(page)
-  check(b - a >= 5, 'playing: neural frames keep reaching the video renderer (' + (b - a) + ' in 1 s)')
+  // Live neural frames are shown only while the model keeps up with the video (the engine's rule: model ms < 0.6 of a frame).
+  // A slow CI runner (wasm: the stand-in model took 55-63 ms there) can never meet it, so the live check runs only where the
+  // measured speed allows it; the paused-frame checks below have no speed gate and always run.
+  const live = r.ms > 0 && r.ms < 0.6 * 1000 / Math.max(r.stats.fps, 1)
+  if (!live) console.log('  skipped: live neural frames (this machine: model ' + r.ms + ' ms at ' + r.stats.fps + ' fps is too slow for a live rate)')
+  else {
+    let [a, b] = await nnShown(page)
+    for (let i = 0; i < 7 && b - a < 5; i++) [a, b] = await nnShown(page)
+    check(b - a >= 5, 'playing: neural frames keep reaching the video renderer (' + (b - a) + ' in 1 s)')
+  }
   await page.evaluate(() => document.getElementById('v').pause()); await page.waitForTimeout(1500)
   const p = await state(); console.log('  paused: ', JSON.stringify(p))
   check(p.w === 640 && p.h === 360, 'the neural result is 4x the 160x90 source')
