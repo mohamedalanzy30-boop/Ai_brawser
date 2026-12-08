@@ -28,6 +28,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.aib.media.SelfTestStats
@@ -54,6 +55,8 @@ class PlayerActivity : Activity() {
             val k = ActionLog.Kind.FALLBACK; val sr = "رفع الدقة بالمعالج العصبي"
             when {
                 s.contains("SR init error") -> ActionLog.problem(k, sr, "تعذّر تشغيل المعالج العصبي، يعمل التحسين على كرت الشاشة\n$s")
+                s.contains("NPU error while playing") -> ActionLog.problem(k, sr, "تعطّل المعالج العصبي أثناء الفيلم، أكمل التحسين على كرت الشاشة\n$s")
+                s.contains(" did not finish in ") -> ActionLog.problem(k, sr, "المعالج العصبي لم يُنهِ اختبار السرعة، يعمل التحسين على كرت الشاشة\n$s")
                 s.contains("too slow") -> ActionLog.problem(k, sr, "المعالج العصبي أبطأ من الفيلم، انتقل لحجم أصغر أو كرت الشاشة\n$s")
                 s.startsWith("[player] SR ") && s.contains(" failed: ") -> ActionLog.problem(k, sr, "النموذج رُفض على هذا المسار، جُرّب البديل\n$s")
                 s.contains("render error") -> ActionLog.problem(ActionLog.Kind.ERROR, "عرض الفيديو", s)
@@ -233,9 +236,12 @@ class PlayerActivity : Activity() {
                 // network dropped or the server hiccuped: try again from the same second, waiting a bit longer each time
                 // only errors that a retry can fix: a dead link (404/403, file missing) is reported at once
                 val c = error.errorCode
+                // an expired link answers 403 / 404 / 410 and was retried twice too (6 s before the message): only a 5xx is a server hiccup
+                val http5xx = generateSequence<Throwable>(error.cause) { it.cause }.take(8)
+                    .any { it is HttpDataSource.InvalidResponseCodeException && it.responseCode in 500..599 }
                 val transient = c == PlaybackException.ERROR_CODE_IO_UNSPECIFIED || c == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     c == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT || c == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
-                    (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && retries < 2) // 5xx server hiccup: try twice
+                    (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && http5xx && retries < 2) // 5xx server hiccup: try twice
                 if (transient && retries < 8) {
                     val wait = 2000L * (1 shl Math.min(retries, 4)); retries++
                     status.text = "انقطع الاتصال، إعادة المحاولة خلال ${wait / 1000} ث…"
@@ -260,11 +266,12 @@ class PlayerActivity : Activity() {
             override fun surfaceCreated(h: SurfaceHolder) {
                 if (hdrDirect) return
                 val mode = com.aib.media.Governor.Mode.of(getSharedPreferences("enhance", Context.MODE_PRIVATE).getInt(MediaGlue.PREF_MODE, 0))
-                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode) { s -> ui.post { status.text = s } }.also {
-                    it.aiWanted = aiWanted
-                    if (selfTest) startSelfTest(it)
-                    it.start { videoSurface -> ui.post { player.setVideoSurface(videoSurface) } }
-                    val vs = player.videoSize; if (vs.width > 0) it.setVideoSize(vs.width, vs.height, vs.pixelWidthHeightRatio)
+                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode) { s -> ui.post { status.text = s } }.also { r ->
+                    r.aiWanted = aiWanted; r.pip = isInPictureInPictureMode && !selfTest
+                    if (selfTest) startSelfTest(r)
+                    // only while this pipeline is still the current one: a surface destroyed meanwhile released the decoder's surface
+                    r.start { videoSurface -> ui.post { if (renderer === r) player.setVideoSurface(videoSurface) } }
+                    val vs = player.videoSize; if (vs.width > 0) r.setVideoSize(vs.width, vs.height, vs.pixelWidthHeightRatio)
                 }
             }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) { renderer?.setViewSize(w, hh) }
@@ -342,6 +349,9 @@ class PlayerActivity : Activity() {
     }
 
     override fun onPause() { super.onPause(); saveResume(); if (!isInPictureInPictureMode) player.pause() }
+    // closing the picture-in-picture window only stops the activity, which onPause left playing for that window: the sound
+    // went on with nothing on screen. Not visible = paused
+    override fun onStop() { super.onStop(); if (::player.isInitialized) player.pause() }
     private fun saveResume() { if (!selfTest && ::player.isInitialized && player.duration > 0) Resume.save(this, page, title.text.toString(), player.currentPosition, player.duration) }
 
     /* ---------- HDR: the decoder draws straight to the screen, so HDR10/HLG/Dolby Vision stay real HDR ---------- */
@@ -455,7 +465,10 @@ class PlayerActivity : Activity() {
             enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational((r * 1000).toInt(), 1000)).build())
         } catch (e: Exception) { }
     }
-    override fun onPictureInPictureModeChanged(inPip: Boolean, c: android.content.res.Configuration) { super.onPictureInPictureModeChanged(inPip, c); controls.visibility = if (inPip) View.GONE else View.VISIBLE }
+    override fun onPictureInPictureModeChanged(inPip: Boolean, c: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(inPip, c); controls.visibility = if (inPip) View.GONE else View.VISIBLE
+        renderer?.pip = inPip && !selfTest // GPU path in the small window; the self-test keeps measuring the paths as they are
+    }
     /* ---------- AI self-test (Settings > عام > «اختبار الذكاء الاصطناعي»): the built-in 360p clip through this same player ---------- */
     private var selfTest = false
     private var selfTestDone = false

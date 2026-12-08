@@ -13,6 +13,8 @@ import android.view.Surface
  */
 class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, mode: Governor.Mode = Governor.Mode.BEST, private val onStatus: (String) -> Unit) {
     @Volatile var aiWanted = true
+    /** Picture-in-picture: a small window gains nothing from 2560x1440 NPU frames, the GPU path draws it (a loaded model stays ready). */
+    @Volatile var pip = false
     /** Heat / battery governor (Settings: أفضل جودة / متوازن / توفير). The self-test turns it off to measure the paths as they are. */
     val governor = Governor(mode)
     @Volatile var governorOn = true
@@ -22,8 +24,11 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     private val h = Handler(thread.looper)
     private val source = SurfaceTextureSource()
     private val presenter = GlPresenter(out, log)
-    val enhancer = NpuEnhancer(ctx, h, log)
-    private val thermal = ThermalWatch(ctx, h)
+    // the application, not the activity: a model can compile for minutes after the player closed, and the heat receiver is
+    // unregistered on the render thread after the activity may be gone
+    private val app = ctx.applicationContext
+    val enhancer = NpuEnhancer(app, h, log)
+    private val thermal = ThermalWatch(app, h)
     private var lastNeural: Boolean? = null
     @Volatile private var vidW = 0; @Volatile private var vidH = 0; @Volatile private var par = 1f
     private val stMatrix = FloatArray(16)
@@ -37,13 +42,20 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     @Volatile var onFrameTimed: ((path: String, ms: Double, slot: Enhancer.Slot?, settled: Boolean) -> Unit)? = null
 
     fun start(onSurface: (Surface) -> Unit) = h.post {
-        presenter.start()
+        // the window surface can be gone before this runs (player closed right after it opened): EGL then throws here, on the render
+        // thread, which would end the whole app; the next surface gets a new pipeline
+        try { presenter.start() } catch (e: Throwable) { log("[player] render start failed: ${e.message}"); return@post }
         try { thermal.start() } catch (e: Throwable) { log("[player] thermal watch failed: ${e.message}") }
         source.attach(h) { onFrameAvailable() }
         onSurface(source.surface!!)
         enhancer.prepare()
     }
-    fun stop() { h.post { thermal.stop(); enhancer.close(); source.release(); presenter.release(); thread.quitSafely() } }
+    fun stop() {
+        h.post {
+            try { thermal.stop(); enhancer.close(); source.release(); presenter.release() } catch (e: Throwable) { log("[player] render stop: ${e.message}") }
+            thread.quitSafely()
+        }
+    }
     fun setViewSize(w: Int, hh: Int) = h.post { presenter.setViewSize(w, hh) }
     fun setVideoSize(w: Int, hh: Int, p: Float) { vidW = w; vidH = hh; par = if (p > 0) p else 1f; h.post { gate.reset() } }
 
@@ -60,7 +72,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
         val dispAspect = vw * par / vh
         // heat / battery: hand over to the GPU shader before the phone throttles and frames start to stutter
         val gov = if (aiWanted && governorOn) governor.update(thermal.status, thermal.powerSave, thermal.headroom, now / 1_000_000) else null
-        val neural = aiWanted && gov?.neural != false
+        val neural = aiWanted && !pip && gov?.neural != false
         if (gov != null && gov.neural != lastNeural) {
             if (lastNeural != null || !gov.neural) log("[player] governor ${governor.mode}: ${if (gov.neural) "neural allowed again" else "GPU (${gov.note})"} thermal=${thermal.status} saver=${thermal.powerSave} headroom=${thermal.headroom}")
             lastNeural = gov.neural
@@ -70,7 +82,9 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
         if (b !== cur) { cur = b; gate.reset() }
         val t0 = System.nanoTime()
         var ms: Double
-        if (b != null && b.ready) {
+        // an NPU error mid-film (driver reset, out of memory...) used to throw here on every frame before the buffer swap: frozen
+        // picture, sound going on. Now that model is dropped and the GPU path draws this frame and the next ones
+        val enhanced = b != null && b.ready && try {
             val input = presenter.readInput(source, b.width, b.height, dispAspect, stMatrix)
             val t1 = System.nanoTime()
             enhancer.run(b, input, outPix)
@@ -81,6 +95,9 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
             val st = enhancer.lastStages
             stage[0] += (t1 - t0) / 1e6 + st[0]; stage[1] += st[1]; stage[2] += st[2]; stage[3] += st[3] + (t4 - t3) / 1e6
             if (++stageN == 120) { log("[player] SR ${b.width}x${b.height} per frame: read ${"%.1f".format(stage[0] / 120)}ms, in ${"%.1f".format(stage[1] / 120)}ms, NPU ${"%.1f".format(stage[2] / 120)}ms, out ${"%.1f".format(stage[3] / 120)}ms"); stage.fill(0.0); stageN = 0 }
+            true
+        } catch (x: Throwable) { enhancer.dropFailed(b, x); stage.fill(0.0); stageN = 0; false }
+        if (b != null && enhanced) {
             ms = (System.nanoTime() - t0) / 1e6
             // too slow for this video's frame rate for 1 s -> this size is marked slow: a smaller model (if the picture
             // fits it) or the GPU shader takes over, so playback never stutters

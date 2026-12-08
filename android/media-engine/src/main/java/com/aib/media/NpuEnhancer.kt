@@ -15,8 +15,9 @@ import java.nio.FloatBuffer
 /**
  * Real-ESRGAN general x4v3 on the Snapdragon NPU (ONNX Runtime QNN EP), one fixed-size model per source class.
  * Each model takes the video at its own size and hands back the same 2560x1440 picture.
- * Moved unchanged from PlayerActivity.Renderer: model order W8A8 QAT -> A16W8 -> fp16, compiled copy per chip,
+ * Moved from PlayerActivity.Renderer: model order W8A8 QAT -> A16W8 -> fp16, compiled copy per chip and model content ([NpuCache]),
  * blank-frame speed test (> 55 ms = not used), at most two models kept in memory.
+ * Threads: [load] runs on its own loader thread; sessions are handed over, used and closed on the render thread only.
  *
  * @param render the render thread: the speed test runs there because it owns the shared output buffer
  * @param modelBytes loads a model by file name (app assets today; downloaded packs later), null if absent
@@ -30,6 +31,10 @@ class NpuEnhancer(
     companion object {
         const val NOTE_NO_NPU = "لا يوجد معالج عصبي مدعوم → تحسين GPU"
         const val NOTE_NO_PACK = "حزمة المعالج العصبي غير محمّلة → تحسين GPU"
+        /** One NPU compile at a time in the whole app (every player and the frame bridge probe), see [load]. */
+        private val compileLock = Any()
+        /** A speed test still running after this is treated as a stuck NPU. */
+        private const val TEST_TIMEOUT_S = 20L
     }
     /** Self-test: ignore what the device profile says (measure every size again). Set before [prepare]. */
     @Volatile var useProfile = true
@@ -44,13 +49,18 @@ class NpuEnhancer(
         var backend = ""; var testMs = 0L; var lastUsed = 0L
         override val ready get() = state == State.READY && session != null
         override val label get() = Npu.Backend.ofTag(backend)?.label ?: ""
-        fun close() { try { session?.close(); inTensor?.close() } catch (e: Exception) { }; session = null; inTensor = null; inBuf = null }
+        fun close() {
+            try { session?.close() } catch (e: Exception) { }; try { inTensor?.close() } catch (e: Exception) { }
+            session = null; inTensor = null; inBuf = null
+        }
     }
 
     val buckets = SrPolicy.SIZES.map { (w, h) -> Bucket(w, h) }
     private val loader = java.util.concurrent.Executors.newSingleThreadExecutor()
     @Volatile private var env: OrtEnvironment? = null
-    private var outBuf: FloatBuffer? = null; private var outTensor: OnnxTensor? = null
+    /** Set first thing in [close] (render thread): a model the loader finishes afterwards is closed instead of handed over. */
+    @Volatile private var closed = false
+    private var outBuf: FloatBuffer? = null; @Volatile private var outTensor: OnnxTensor? = null
     private var cur: Bucket? = null
     private val maxIn = buckets.maxOf { it.width * it.height }
     private val rgba = IntArray(maxIn)
@@ -91,16 +101,17 @@ class NpuEnhancer(
             val ob = ByteBuffer.allocateDirect(3 * OUT_W * OUT_H * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
             outTensor = OnnxTensor.createTensor(e, ob, longArrayOf(1, 3, OUT_H.toLong(), OUT_W.toLong())); outBuf = ob
             env = e
-            // compiled copies from older app versions (one name per model before the size classes)
-            ctx.filesDir.listFiles { f -> Regex("sr_ctx_(npu|npu-a16w8)(_\\d+)?\\.onnx").matches(f.name) }?.forEach { it.delete() }
-            // compiled copies made for another chip (restored from a backup of the other phone) or before the chip was in the name
-            ctx.filesDir.listFiles { f -> f.name.startsWith("sr_ctx_") && !f.name.contains("_${Npu.SOC}_") }?.forEach { it.delete() }
+            // the player closed while ONNX Runtime started: close() may have run before the buffer existed (closing twice only logs)
+            if (closed) { outTensor?.close(); return }
+            // compiled copies made for another chip (restored from a backup of the other phone), before the chip was in the name,
+            // and the separate .bin files of copies made before the graph was embedded (Npu.sessionOptions)
+            ctx.filesDir.listFiles { f -> NpuCache.foreign(f.name, Npu.SOC) }?.forEach { it.delete() }
         } catch (x: Throwable) { log("[player] SR init error: ${x.message?.take(200)}") }
     }
 
     /** Render thread. Picks the model for this picture and starts loading it if needed. */
     override fun select(dw: Float, dh: Float): Bucket? {
-        val b = if (env != null) SrPolicy.pick(SrPolicy.SIZES, buckets.map { it.state }, dw, dh).let { if (it < 0) null else buckets[it] } else null
+        val b = if (env != null && !closed) SrPolicy.pick(SrPolicy.SIZES, buckets.map { it.state }, dw, dh).let { if (it < 0) null else buckets[it] } else null
         if (b != null && b.state == State.IDLE) { b.state = State.LOADING; loader.execute { load(b) } }
         cur = b
         return b
@@ -118,38 +129,69 @@ class NpuEnhancer(
         for ((be, file) in tries) {
             val t = be.tag
             val bytes = modelBytes(file) ?: continue
-            val tag = "sr_ctx_${t}_${b.width}x${b.height}_${Npu.SOC}_" // compiled for this chip only (Snapdragon 888 and 8 Elite differ)
-            val ctxFile = java.io.File(ctx.filesDir, "$tag${bytes.size}.onnx") // new model in an update = new compiled copy
-            ctx.filesDir.listFiles { f -> f.name.startsWith(tag) && f.name != ctxFile.name }?.forEach { it.delete() }
+            val tag = NpuCache.tag(t, b.width, b.height, Npu.SOC) // compiled for this chip only (Snapdragon 888 and 8 Elite differ)
+            val ctxFile = java.io.File(ctx.filesDir, NpuCache.fileName(tag, bytes)) // named after the model's content: an update gets a new compiled copy
             try {
                 // the few layers the NPU cannot run (seen on the phone: the float model) run on the CPU instead of failing the whole model
                 // first run compiles the graph for the NPU (slow) and saves it; later runs load the saved one
                 fun opts(dump: Boolean) = Npu.sessionOptions(be, contextFile = if (dump) ctxFile else null)
-                val t0 = System.currentTimeMillis()
-                val s = if (ctxFile.exists() && ctxFile.length() > 0)
-                    try { e.createSession(ctxFile.absolutePath, opts(false)) } catch (x: Exception) { ctxFile.delete(); e.createSession(bytes, opts(true)) }
-                else e.createSession(bytes, opts(true))
-                log("[player] SR ${b.width}x${b.height} session on $t in ${System.currentTimeMillis() - t0}ms")
+                // one compile at a time in the app: a second player (surface recreated mid-compile: back to the app, PiP) or the frame
+                // bridge probe would compile the same model next to this one, delete its fresh file and fail to write the same one;
+                // after waiting it loads the saved copy
+                val s = synchronized(compileLock) {
+                    if (closed) return // this player closed while another one was compiling
+                    // older compiled copies of this model, and the separate .bin files older app versions wrote
+                    ctx.filesDir.listFiles { f -> NpuCache.stale(f.name, tag, ctxFile.name) }?.forEach { it.delete() }
+                    val t0 = System.currentTimeMillis()
+                    val made = if (ctxFile.exists() && ctxFile.length() > 0)
+                        try { e.createSession(ctxFile.absolutePath, opts(false)) } catch (x: Exception) { ctxFile.delete(); e.createSession(bytes, opts(true)) }
+                    else e.createSession(bytes, opts(true))
+                    log("[player] SR ${b.width}x${b.height} session on $t in ${System.currentTimeMillis() - t0}ms")
+                    made
+                }
                 val ib = ByteBuffer.allocateDirect(3 * b.width * b.height * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-                val tin = OnnxTensor.createTensor(e, ib, longArrayOf(1, 3, b.height.toLong(), b.width.toLong()))
-                // speed test on the render thread (it owns the shared output buffer): two runs, the first warms the NPU up
+                val tin = try { OnnxTensor.createTensor(e, ib, longArrayOf(1, 3, b.height.toLong(), b.width.toLong())) } catch (x: Throwable) { s.close(); throw x }
+                fun drop() { try { s.close() } catch (x: Exception) { }; try { tin.close() } catch (x: Exception) { } }
+                if (closed) { drop(); return } // the player closed while the model was compiling (it used to stay open: NPU memory held until the app died)
+                // speed test on the render thread (it owns the shared output buffer): two runs, the first warms the NPU up.
+                // close() runs on that thread too and sets `closed` first, so a test that still sees it false still has the output buffer
                 val done = java.util.concurrent.CountDownLatch(1); var testMs = Long.MAX_VALUE
-                render.post {
-                    try { for (k in 0 until 2) { val w0 = System.currentTimeMillis(); s.run(mapOf(s.inputNames.first() to tin), mapOf(s.outputNames.first() to outTensor!!)).close(); testMs = System.currentTimeMillis() - w0 } }
+                val test = Runnable {
+                    try { if (!closed) for (k in 0 until 2) { val w0 = System.currentTimeMillis(); s.run(mapOf(s.inputNames.first() to tin), mapOf(s.outputNames.first() to outTensor!!)).close(); testMs = System.currentTimeMillis() - w0 } }
                     catch (x: Throwable) { log("[player] SR ${b.width}x${b.height} test failed: ${x.message?.take(200)}") }
                     done.countDown()
                 }
-                if (!done.await(20, java.util.concurrent.TimeUnit.SECONDS)) { s.close(); tin.close(); b.state = State.IDLE; return }
+                if (!render.post(test)) { drop(); return } // render thread gone: player closed
+                // only close() interrupts this thread (loader.shutdownNow), on the render thread: by then the test is over or will see
+                // `closed` and never touch the session, so it is closed here (it used to stay open)
+                val finished = try { done.await(TEST_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS) } catch (x: InterruptedException) { drop(); return }
+                if (!finished) {
+                    // NPU stuck: closing the session under the running test could crash it, so it is closed on the render thread
+                    // once the test lets go. SLOW, not IDLE: idle made the next frame load it again (another test queued behind
+                    // the stuck one, one more open session each time)
+                    log("[player] SR ${b.width}x${b.height} test on $t did not finish in ${TEST_TIMEOUT_S} s: not used")
+                    b.testMs = TEST_TIMEOUT_S * 1000; b.state = State.SLOW
+                    if (!render.post { drop() }) drop()
+                    return
+                }
+                if (closed) { drop(); return }
                 log("[player] SR ${b.width}x${b.height} test run on $t: ${testMs}ms per frame")
                 // remembered in the device profile (fastest time kept), unless the phone is already warm: a hot phone measures slow
                 if (testMs != Long.MAX_VALUE && ThermalWatch.now(ctx) < Governor.MODERATE)
                     try { DeviceProfiles.recordNeural(ctx, b.width, b.height, t, testMs.toDouble()) } catch (x: Exception) { }
                 if (testMs > SrPolicy.LOAD_TEST_MAX_MS) { // slower than a 24 fps movie needs: never stutter, a smaller model or the GPU path takes over
-                    s.close(); tin.close(); b.testMs = testMs; b.state = State.SLOW; return
+                    drop(); b.testMs = testMs; b.state = State.SLOW; return
                 }
-                b.session = s; b.inBuf = ib; b.inTensor = tin; b.backend = t; b.testMs = testMs; b.state = State.READY
-                // keep at most two compiled models in memory (ABR streams switch between two sizes)
-                buckets.filter { it !== b && it.session != null }.sortedBy { it.lastUsed }.dropLast(1).forEach { o -> render.post { if (cur !== o) { o.close(); o.state = State.IDLE } } }
+                // handed over on the render thread, where close() runs: stored from here, a session could land after close() and stay open
+                val handed = render.post {
+                    if (closed) { drop(); return@post }
+                    b.session = s; b.inBuf = ib; b.inTensor = tin; b.backend = t; b.testMs = testMs; b.state = State.READY
+                    // keep at most two compiled models in memory (ABR streams switch between two sizes); only READY ones are
+                    // unloaded (one that failed or went slow must not become IDLE, which loads it again)
+                    buckets.filter { it !== b && it.session != null }.sortedBy { it.lastUsed }.dropLast(1)
+                        .forEach { o -> if (cur !== o && o.state == State.READY) { o.close(); o.state = State.IDLE } }
+                }
+                if (!handed) drop()
                 return
             } catch (x: InterruptedException) { return // player closing: keep the compiled copy
             } catch (x: Throwable) { log("[player] SR ${b.width}x${b.height} on $t failed: ${x.message?.take(200)}"); ctxFile.delete() }
@@ -211,7 +253,14 @@ class NpuEnhancer(
     }
 
     /** Render thread. */
+    override fun dropFailed(slot: Enhancer.Slot, error: Throwable) {
+        val bk = slot as Bucket
+        bk.state = State.FAILED; bk.close(); log("[player] SR ${bk.width}x${bk.height} NPU error while playing, GPU path from now: ${error.message?.take(160)}")
+    }
+
+    /** Render thread. Sets [closed] before anything else: see [load]. */
     override fun close() {
+        closed = true
         loader.shutdownNow(); buckets.forEach { it.close() }; try { outTensor?.close() } catch (e: Exception) { }; pool.shutdown()
     }
 }
