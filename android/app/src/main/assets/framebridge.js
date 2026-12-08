@@ -22,7 +22,6 @@
   const FMT = { RGBA: 1, I420: 2, NV12: 3, BGRA: 4, RGBX: 5, BGRX: 6, I420A: 7 }
   const W = cfg.w; const H = cfg.h
   const epoch = () => performance.timeOrigin + performance.now()
-  const log = (...a) => { try { console.log('[AIBFrameBridge]', ...a) } catch (e) { /* ignore */ } }
   const send = (o) => port.postMessage(JSON.stringify(o))
   let k = 0 // session token from native
   const waiters = []

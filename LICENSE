@@ -1,0 +1,10 @@
+Copyright (c) 2026 the AI Browser author. All rights reserved.
+
+The source code in this repository is proprietary. No permission is granted to copy,
+modify, merge, publish, distribute, sublicense or sell it, in whole or in part.
+
+The compiled app (APK) published on the download page may be downloaded and installed
+for personal use free of charge, without modification or redistribution.
+
+Third-party components bundled in the app keep their own licenses
+(Min browser, ONNX Runtime, Qualcomm QNN runtime, AndroidX / Media3, Real-ESRGAN models, block lists).

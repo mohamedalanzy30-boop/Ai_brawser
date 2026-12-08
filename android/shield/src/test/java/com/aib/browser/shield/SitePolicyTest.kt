@@ -57,12 +57,15 @@ class SitePolicyTest {
         val r = SitePolicies()
             .with("a.com", SitePolicy(adblock = false, enhance = true, dark = false, thirdPartyCookies = false, popups = false, antiFp = true, cookieBanner = false))
             .with("b.org", SitePolicy(camera = Perm.ALLOW, mic = Perm.BLOCK, location = Perm.ALLOW))
+            .with("c.net", SitePolicy(desktop = true))
         val back = SitePolicies.fromJson(r.toJson().toString())
         assertEquals(r.map, back.map)
         assertEquals("{}", SitePolicy().toJson().toString()) // defaults take no space
         assertTrue(SitePolicies.fromJson("garbage").map.isEmpty())
         assertTrue(SitePolicies.fromJson(null).map.isEmpty())
         assertEquals(Perm.ASK, SitePolicy.fromJson(JSONObject("""{"cam":"WHAT"}""")).camera) // unknown value: ask
+        assertEquals(true, back.lookup("m.c.net").desktop) // desktop site follows subdomains
+        assertEquals(null, SitePolicy.fromJson(JSONObject("{}")).desktop) // stored before the switch existed: mobile
     }
 
     @Test fun jsMapHasOnlyPageSwitches() {

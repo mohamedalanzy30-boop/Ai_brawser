@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#141416</color>
+    <!-- the navy of the logo's artwork: icon background, splash screen, window and page background (Ui.BG) -->
+    <color name="brand_bg">#0F1525</color>
+    <color name="ic_launcher_background">#0F1525</color>
 </resources>

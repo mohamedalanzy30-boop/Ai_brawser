@@ -33,6 +33,8 @@
     window.addEventListener('load', () => hook(window.Hls)) // players that load later through a bundler
   })()
   function boostBuffer (v) { if (v.__aibHls) tuneHlsInst(v.__aibHls); tuneVjs(window.videojs) }
+  // the video's length (0 = unknown / live): the app uses it to tell the film's stream from a trailer the page loaded first
+  const durOf = (v) => (isFinite(v.duration) && v.duration > 0 ? v.duration : 0)
   const srcOf = (v) => { try { const u = v.__aibHls && v.__aibHls.url; if (u && /^https?:/.test(u)) return u } catch (e) { /* ignore */ } return v.currentSrc || v.src || '' }
   const nativeShort = () => Math.round(Math.min(screen.width, screen.height) * (window.devicePixelRatio || 1))
   const effTarget = () => cfg.target || nativeShort()
@@ -62,7 +64,7 @@
     log('performance guard: neural upscaling paused ' + secs + 's (busy ' + Math.round(busy) + 'ms/3s)')
   }, 1500)
   const log = (...a) => { try { console.warn('[AIB]', ...a) } catch (e) { /* ignore */ } }
-  const state = { videos: new Map(), failed: false, nn: null, stats: { nn: 'idle', fps: 0, ms: 0 } }
+  const state = { videos: new Map(), nn: null, stats: { nn: 'idle', fps: 0, ms: 0 } }
 
   /* ---------------- shaders ---------------- */
   const VS = `#version 300 es
@@ -135,10 +137,18 @@ void main(){
     return t
   }
 
-  /* ---------------- renderer (one per video / image) ---------------- */
+  /* ---------------- renderer (one per enhanced video, one shared by all images) ---------------- */
   function makeRenderer (canvas) {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' })
     if (!gl) return null
+    // a renderer that fails half-built (a shader the driver rejects, the context lost meanwhile) is never returned, so nobody
+    // could free its context: free it here, or every failed attempt would keep one of the page's few contexts
+    try { return buildRenderer(gl, canvas) } catch (e) {
+      try { const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext() } catch (e2) { /* already lost */ }
+      throw e
+    }
+  }
+  function buildRenderer (gl, canvas) {
     const R = { gl, canvas, w: 0, h: 0 }
     R.planesP = program(gl, FS_PLANES, VS_FBO); R.main = program(gl, FS_MAIN)
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf)
@@ -219,16 +229,16 @@ void main(){
   /* ---------------- neural 4x via ONNX Runtime Web (in page) ---------------- */
   function nnInit () {
     if (state.nn || !window.ort) { if (!window.ort) state.stats.nn = 'ort-missing'; return }
-    const nn = state.nn = { session: null, busy: false, last: null, ms: 0, id: 0, rid: 0 }
+    const nn = state.nn = { session: null, busy: false, last: null, ms: 0, id: 0, rid: 0, runs: 0, lastProbe: 0, probeEvery: 5000 }
     state.stats.nn = 'loading'
     const ort = window.ort
     ort.env.wasm.wasmPaths = HOST + 'ort/'; ort.env.wasm.numThreads = 1
     ;(async () => {
       // WebGPU only. On the CPU (wasm) one 360p frame takes many seconds and blocks the page's main thread: the player
-      // and scrolling freeze. Without WebGPU (older Android WebView, some GPUs) the shader path (FSR) is used instead.
+      // and scrolling freeze. Without WebGPU (older Android WebView, some GPUs) the shader path (Catmull-Rom + sharpen) is used instead.
       let hasGpu = false
       try { hasGpu = !!(navigator.gpu && await navigator.gpu.requestAdapter()) } catch (e) { /* none */ }
-      if (!hasGpu && !cfg.nnCpu) { state.stats.nn = 'error'; log('neural SR: no WebGPU in this WebView, shader upscaling (FSR) only'); return }
+      if (!hasGpu && !cfg.nnCpu) { state.stats.nn = 'error'; log('neural SR: no WebGPU in this WebView, shader upscaling only'); return }
       const bytes = new Uint8Array(await (await fetch(HOST + 'model/realesr-general-x4v3.onnx')).arrayBuffer())
       for (const ep of hasGpu ? ['webgpu'] : ['wasm']) { // wasm only for the engine tests (cfg.nnCpu, never set by the app)
         try { nn.session = await ort.InferenceSession.create(bytes, { executionProviders: [ep], graphOptimizationLevel: 'all' }); nn.backend = ep; break } catch (e) { log('SR backend', ep, 'failed:', String(e)) }
@@ -238,7 +248,15 @@ void main(){
     })().catch((e) => { state.stats.nn = 'error'; log('neural SR load failed:', String(e)) })
   }
   const grab = document.createElement('canvas'); const grabCtx = grab.getContext('2d', { willReadFrequently: true })
-  async function nnRun (video, vw, vh) { // the result's Float32 planes are dropped once uploaded to the GPU
+  // Each video keeps its own last model result: one shared result was lost by a paused video as soon as another video ran
+  // the model (its overlay fell back to the plain picture). nn.last = the newest result of any video (diagnostics, tests).
+  const nnOut = new WeakMap()
+  function dropOut (video) { const r = nnOut.get(video); nnOut.delete(video); if (r && state.nn && state.nn.last === r) state.nn.last = null }
+  // Videos from another site without CORS can never be read (GPU upload and frame copy throw SecurityError). Remembered with
+  // their source, so they are not picked up again on every scan (a new GPU context each time, a black overlay for a moment).
+  const srcKey = (v) => v.currentSrc || v.src || ''
+  const tainted = new WeakMap(); const isTainted = (v) => tainted.has(v) && tainted.get(v) === srcKey(v)
+  async function nnRun (video, st, vw, vh, probe) { // the result's Float32 planes are dropped once uploaded to the GPU
     const nn = state.nn; nn.busy = true
     try {
       grab.width = vw; grab.height = vh; grabCtx.drawImage(video, 0, 0, vw, vh)
@@ -246,10 +264,17 @@ void main(){
       for (let i = 0, j = 0; i < px; i++, j += 4) { inp[i] = d[j] / 255; inp[px + i] = d[j + 1] / 255; inp[2 * px + i] = d[j + 2] / 255 }
       const mt = video.currentTime; const t0 = performance.now()
       const out = await nn.session.run({ [nn.session.inputNames[0]]: new window.ort.Tensor('float32', inp, [1, 3, vh, vw]) })
-      nn.ms = nn.ms ? nn.ms * 0.7 + (performance.now() - t0) * 0.3 : performance.now() - t0
+      // the first runs include the backend warm-up, and a re-check after a slow spell must be able to switch the model back
+      // on: both take the new time as it is instead of averaging it with a stale one
+      const ms = performance.now() - t0; nn.runs++
+      nn.ms = (nn.runs <= 2 || probe || !nn.ms) ? ms : nn.ms * 0.7 + ms * 0.3
       const o = out[nn.session.outputNames[0]].data; const ow = vw * 4; const oh = vh * 4 // Float32 NCHW, converted on the GPU
-      nn.last = state.videos.has(video) ? { video, mediaTime: mt, w: ow, h: oh, planes: o, id: ++nn.rid } : null
-    } catch (e) { state.stats.nn = 'error'; log('SR inference failed:', String(e)) } finally { nn.busy = false }
+      // only for the same attachment: a new source detaches the video, so a result of the old clip is never shown on the new one
+      if (state.videos.get(video) === st) { const res = { video, mediaTime: mt, w: ow, h: oh, planes: o, id: ++nn.rid }; nnOut.set(video, res); nn.last = res }
+    } catch (e) {
+      // another site's video without CORS: only this video is left alone, the model stays on for the page
+      if (e && e.name === 'SecurityError') { tainted.set(video, srcKey(video)); log('SR: video from another site without CORS, not readable') } else { state.stats.nn = 'error'; log('SR inference failed:', String(e)) }
+    } finally { nn.busy = false }
   }
 
   /* ---------------- video ---------------- */
@@ -272,62 +297,126 @@ void main(){
     const clip = fit === 'cover' ? `inset(${Math.max(0, rect.top - top)}px ${Math.max(0, left + w - rect.right)}px ${Math.max(0, top + h - rect.bottom)}px ${Math.max(0, rect.left - left)}px)` : ''
     return { left, top, width: w, height: h, clip }
   }
-  function host () { return document.fullscreenElement || document.webkitFullscreenElement || document.documentElement }
-  document.addEventListener('fullscreenchange', () => state.videos.forEach(st => host().appendChild(st.canvas)))
-  document.addEventListener('webkitfullscreenchange', () => state.videos.forEach(st => host().appendChild(st.canvas)))
+  // in fullscreen the overlays move into the fullscreen element, but never into a <video> (children of a <video> are not drawn)
+  function host () { const f = document.fullscreenElement || document.webkitFullscreenElement; return f && !(f instanceof HTMLVideoElement) ? f : document.documentElement }
+  const moveOverlays = () => state.videos.forEach(st => { if (st.canvas) host().appendChild(st.canvas) })
+  document.addEventListener('fullscreenchange', moveOverlays)
+  document.addEventListener('webkitfullscreenchange', moveOverlays)
+  /* A WebGL context is scarce: the browser keeps about 16 per page and silently kills the oldest one beyond that. So a video
+     holds one only while it is really enhanced (at most MAX_VIDEO_GL at a time; a video not enhanced for 8 s gives it back),
+     and a lost context hands the page its own video back at once, then enhancement returns on a fresh context (given up for
+     that video after 3 losses in a row). Before, one lost context left the film without enhancement until the page was
+     reloaded, and one failed context creation switched it off for every video of the page. */
+  const MAX_VIDEO_GL = 4
+  const hooked = new WeakSet()
   function attach (video) {
     if (video.mediaKeys) { log('DRM video skipped'); return }
-    if (state.videos.has(video) || state.failed || lostVideos.has(video)) return
+    if (state.videos.has(video) || isTainted(video)) return
+    const st = { canvas: null, R: null, running: false, prevOpacity: video.style.opacity, hid: false, errors: 0, frame: 0, tone: { lo: 0, hi: 1, contrast: 0.22, sat: 1.1, gamma: 1 }, lastT: 0, fpsEMA: 30, lost: 0, noGl: 0, idleSince: 0, goodSince: 0, nnId: 0, nnKey: '' }
+    state.videos.set(video, st)
+    if (!hooked.has(video)) { // once per element: its state above is new each time it is attached again
+      hooked.add(video)
+      video.addEventListener('play', () => { const s = state.videos.get(video); if (s) { s.fpsEMA = 30; s.lastT = 0 } loop(video) })
+    }
+    loop(video)
+  }
+  /* The page's video is hidden (opacity 0) while our overlay shows it. The site may set its own opacity at any time (a fade-in
+     when it starts playing, ...), so its value is saved right before each hide and put back only if we hid the video. Saved
+     once at the start, an old value was put back later (the film stayed invisible with no overlay), and putting it back on
+     every frame the video was not enhanced undid the site's own fades. */
+  function hideVideo (video, st) {
+    const cur = video.style.opacity
+    if (!st.hid || cur !== '0') { st.prevOpacity = cur; st.hid = true } // first hide, or the site changed it since
+    video.style.opacity = '0'
+  }
+  function showVideo (video, st) { if (st.hid) { video.style.opacity = st.prevOpacity; st.hid = false } }
+  function ensureR (video, st) {
+    if (st.R) return true
+    const now = performance.now()
+    if (st.noGl > now) return false
+    const live = Array.from(state.videos.entries()).filter(([, s]) => s.R)
+    if (live.length >= MAX_VIDEO_GL) { // free the context of a video that is not enhanced now; otherwise wait
+      const idle = live.filter(([, s]) => s.idleSince).sort((a, b) => a[1].idleSince - b[1].idleSince)[0]
+      if (!idle) { st.noGl = now + 2000; return false }
+      dropR(idle[0], idle[1])
+    }
     const canvas = document.createElement('canvas')
     canvas.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;display:none'
-    let R
-    try { R = makeRenderer(canvas) } catch (e) { R = null; console.warn('enhance: shader error', e) }
-    if (!R) { state.failed = true; log('WebGL2 unavailable'); return }
-    const st = { canvas, R, running: false, prevOpacity: video.style.opacity, errors: 0, frame: 0, tone: { lo: 0, hi: 1, contrast: 0.22, sat: 1.1, gamma: 1 }, lastT: 0, fpsEMA: 30 }
-    state.videos.set(video, st); host().appendChild(canvas)
-    // the browser may drop the context (GPU reset, too many contexts): show the real video again, never a dead canvas
-    canvas.addEventListener('webglcontextlost', () => { if (state.videos.get(video) === st) lost(video) })
-    video.addEventListener('play', () => { st.fpsEMA = 30; st.lastT = 0; loop(video) })
-    // a frame callback pending at pause never fires (no new frame): switch to the paused timer, so the paused
-    // frame still gets its neural pass
-    video.addEventListener('pause', () => { if (st.vfc != null && state.videos.get(video) === st) { video.cancelVideoFrameCallback(st.vfc); st.vfc = null; st.resume() } })
-    loop(video)
+    let R = null
+    try { R = makeRenderer(canvas) } catch (e) { log('enhance: shader error', String(e)) }
+    if (!R) { st.noGl = now + 10000; log('WebGL2 unavailable for this video, trying again in 10 s'); return false }
+    // the browser may drop the context (GPU reset, too many contexts): the real video comes back at once, never a dead canvas
+    canvas.addEventListener('webglcontextlost', () => { if (st.R && st.R.canvas === canvas) dropR(video, st, 'GPU context lost') })
+    st.canvas = canvas; st.R = R; st.goodSince = now; host().appendChild(canvas)
+    return true
+  }
+  /** gives the page its own video back and frees the GPU context; [why] = it died (tried again in 1 s, at most 3 times) */
+  function dropR (video, st, why) {
+    if (!st.R) return
+    const R = st.R; st.R = null
+    st.canvas.remove(); st.canvas = null; st.nnId = 0; st.nnKey = ''; dropOut(video) // the neural picture lived on that context
+    showVideo(video, st)
+    try { R.dispose() } catch (e) { /* already lost */ }
+    if (why) { st.lost++; st.noGl = st.lost > 3 ? Infinity : performance.now() + 1000; log('video overlay removed:', why, st.lost > 3 ? '(enhancement off for this video)' : '(retrying)') }
   }
   function detach (video) {
     const st = state.videos.get(video); if (!st) return
-    state.videos.delete(video); st.canvas.remove(); st.R.dispose(); video.style.opacity = st.prevOpacity
-    if (state.nn && state.nn.last && state.nn.last.video === video) state.nn.last = null
+    state.videos.delete(video); dropR(video, st); showVideo(video, st); dropOut(video)
   }
-  const lostVideos = new WeakSet() // their WebGL context was lost: left to the browser for the rest of the page
-  function lost (video) { log('video renderer context lost, showing the original video'); lostVideos.add(video); detach(video) }
   function loop (video) {
     const st = state.videos.get(video); if (!st || st.running) return
     st.running = true
+    // Next tick on the next video frame; but a video that gets no new frame (buffering, a stalled stream, paused) never fires
+    // that callback, which froze the loop: the overlay stayed where it was while the page scrolled the hidden video away.
+    // So a timer takes over when no frame came for 300 ms; whichever fires first runs the tick.
     const next = (cb) => {
-      if (video.requestVideoFrameCallback && !video.paused) st.vfc = video.requestVideoFrameCallback((n, m) => { st.vfc = null; cb(n, m) })
-      else setTimeout(() => requestAnimationFrame(cb), video.paused ? 250 : 16)
+      let done = false; let vfc = null; let t = 0
+      const run = (frame) => { // frame: a new video frame (counts for the frame rate), not a timer tick
+        if (done) return
+        done = true; clearTimeout(t)
+        if (vfc !== null) { try { video.cancelVideoFrameCallback(vfc) } catch (e) { /* ignore */ } vfc = null }
+        cb(frame)
+      }
+      if (video.requestVideoFrameCallback && !video.paused) {
+        vfc = video.requestVideoFrameCallback(() => { vfc = null; run(true) })
+        t = setTimeout(() => requestAnimationFrame(() => run(false)), 300)
+      } else t = setTimeout(() => requestAnimationFrame(() => run(!video.paused)), video.paused ? 250 : 16)
     }
-    const tick = (now, meta) => {
+    const tick = (frame) => {
+      const now = performance.now()
       if (video.mediaKeys || !video.isConnected || !video.__aibChosen) { detach(video); st.running = false; return } // removed / replaced: free its WebGL context
-      if (!state.videos.has(video) || !cfg.enabled) { st.running = false; return }
-      if (st.R.gl.isContextLost()) { lost(video); st.running = false; return }
+      if (state.videos.get(video) !== st || !cfg.enabled) { st.running = false; return } // detached (a new attachment runs its own loop)
       const rect = video.getBoundingClientRect(); const vw = video.videoWidth; const vh = video.videoHeight; const dpr = window.devicePixelRatio || 1
       const wantH = Math.min(effTarget(), fitRect(video, rect, vw, vh).height * dpr)
-      const visible = vw > 0 && video.readyState >= 2 && rect.width > 40 && rect.height > 40 && rect.bottom > 0 && rect.top < window.innerHeight && !document.hidden
+      // In fullscreen only the fullscreen element is on screen. A video outside it is not (its overlay, moved into the
+      // fullscreen element, was drawn over the film), and the <video> element itself in fullscreen cannot show the overlay
+      // (children of a <video> are never drawn: the hidden film was a black screen). The page shows its own video then.
+      const fsE = document.fullscreenElement || document.webkitFullscreenElement
+      const onScreen = !fsE || (fsE !== video && fsE.contains(video))
+      const visible = vw > 0 && video.readyState >= 2 && rect.width > 40 && rect.height > 40 && rect.bottom > 0 && rect.top < window.innerHeight && !document.hidden && onScreen
       const why = !visible ? 'hidden/not-ready' : (vh >= wantH * 0.95 ? 'source already >= target' : 'enhancing')
       if (st.why !== why) { st.why = why; log('video', vw + 'x' + vh, 'shown=' + Math.round(rect.width) + 'x' + Math.round(rect.height) + 'css', 'wantH=' + Math.round(wantH), '=>', why, 'frame=' + (window.top === window ? 'TOP' : 'FRAME')) }
-      if (!(visible && vh < wantH * 0.95)) { st.canvas.style.display = 'none'; video.style.opacity = st.prevOpacity; next(tick); return }
+      if (!(visible && vh < wantH * 0.95)) {
+        if (st.canvas) st.canvas.style.display = 'none'
+        showVideo(video, st)
+        if (!st.idleSince) st.idleSince = now
+        else if (st.R && now - st.idleSince > 8000) dropR(video, st) // not enhanced for 8 s: its GPU context goes back
+        next(tick); return
+      }
+      st.idleSince = 0
+      if (st.R && st.R.gl.isContextLost()) dropR(video, st, 'GPU context lost')
+      if (!ensureR(video, st)) { next(tick); return } // no context for now (tried again later): the page shows its own video
       const fr = fitRect(video, rect, vw, vh)
       const [w, h] = outSize(vw, vh, fr)
       if (st.canvas.width !== w || st.canvas.height !== h) { st.canvas.width = w; st.canvas.height = h }
       const s = st.canvas.style; s.display = 'block'; s.left = fr.left + 'px'; s.top = fr.top + 'px'; s.width = fr.width + 'px'; s.height = fr.height + 'px'; s.clipPath = fr.clip
       state.stats.fps = Math.round(st.fpsEMA)
-      state.stats.active = Array.from(state.videos.values()).filter(x => x.canvas.style.display === 'block').length
+      state.stats.active = Array.from(state.videos.values()).filter(x => x.canvas && x.canvas.style.display === 'block').length
       try {
         st.R.resize(vw, vh); st.R.upload(video); st.frame++
         if (cfg.tone && st.frame % 3 === 1) analyseTone(st, video) // every 3rd frame (each read copies the video frame to the CPU): scene cuts still snap within ~0.1 s
         const tone = cfg.tone ? st.tone : { lo: 0, hi: 0, contrast: 0, sat: 1, gamma: 1 }
-        const dt = st.lastT ? (now - st.lastT) : 33; st.lastT = now; st.fpsEMA = st.fpsEMA * 0.9 + (1000 / Math.max(dt, 1)) * 0.1
+        if (frame !== false) { const dt = st.lastT ? (now - st.lastT) : 33; st.lastT = now; st.fpsEMA = st.fpsEMA * 0.9 + (1000 / Math.max(dt, 1)) * 0.1 } // timer ticks are not frames
         const nnLiveOk = vh <= 660 // 360p..660p get the neural 4x path at their own size (the result is scaled to the screen); bigger sources use the shader path
         const wantNN = cfg.neural && (video.paused || (!guard.noNeural && nnLiveOk)) && vh <= 660 && state.nn && state.nn.session && state.stats.nn !== 'error'
         if (cfg.neural && vh <= 660) nnInit()
@@ -335,32 +424,45 @@ void main(){
         // model keeps up with the video (always one steady frame late). Never mix stale and live frames.
         const nnS = state.nn; const T = 1000 / Math.max(st.fpsEMA, 1)
         const fast = !!nnS && nnS.ms > 0 && nnS.ms < 0.6 * T
+        if (fast) nnS.probeEvery = 5000
         // while paused the model runs once per shown frame (a seek or a new size gives a new frame), not over and over
         const frameKey = video.paused ? video.currentTime + ':' + vw + 'x' + vh : ''
         if (!video.paused) st.nnKey = ''
-        if (wantNN && !nnS.busy && (video.paused ? st.nnKey !== frameKey && !video.seeking : fast || !nnS.ms)) { nnS.lastProbe = performance.now(); st.nnKey = frameKey; nnRun(video, vw, vh) }
-        const r = nnS && nnS.last
-        const fresh = wantNN && r && r.video === video && r.w === vw * 4 && (r.planes || st.nnId === r.id) &&
+        // too slow for this video: tried again now and then (the backend warm-up or a busy moment may have made it look slow),
+        // after 5 s, then twice as long after each slow try, up to 60 s. Never on the wasm backend: it runs on the page's main
+        // thread and froze the film for the whole run each time.
+        const probe = wantNN && !video.paused && !fast && nnS.ms > 0 && nnS.backend !== 'wasm' && now - nnS.lastProbe > nnS.probeEvery
+        if (wantNN && !nnS.busy && (video.paused ? st.nnKey !== frameKey && !video.seeking : fast || !nnS.ms || probe)) {
+          if (probe) nnS.probeEvery = Math.min(60000, nnS.probeEvery * 2)
+          nnS.lastProbe = now; st.nnKey = frameKey; nnRun(video, st, vw, vh, probe)
+        }
+        const r = nnOut.get(video) // this video's own result
+        const fresh = wantNN && r && r.w === vw * 4 && r.h === vh * 4 && (r.planes || st.nnId === r.id) &&
           (video.paused ? Math.abs(r.mediaTime - video.currentTime) < 0.05 : fast && Math.abs(r.mediaTime - video.currentTime) < 3 * T / 1000)
         if (fresh) {
           if (st.nnId !== r.id) { st.R.uploadPlanes(r.planes, r.w, r.h); st.nnId = r.id; r.planes = null } // now on the GPU: free the Float32 copy
           st.R.draw('nn', vw, vh, tone, cfg.sharpness * 0.3)
         } else {
           // a playing video never goes back to a stale result: free it (~150 MB of Float32 at 660p)
-          if (r && r.video === video && !video.paused) nnS.last = null
+          if (r && !video.paused) dropOut(video)
           st.R.draw('cur', vw, vh, tone, cfg.sharpness)
         }
-        video.style.opacity = '0'; st.errors = 0
-      } catch (e) { if (++st.errors > 3) { log('video disabled (', String(e), ') src=', (video.currentSrc || '').slice(0, 80)); detach(video); st.running = false; return } }
+        hideVideo(video, st); st.errors = 0
+        if (st.lost && now - st.goodSince > 60000) st.lost = 0 // a minute of good drawing: earlier losses (app switches, ...) are forgiven
+      } catch (e) {
+        if (e && e.name === 'SecurityError') { // another site's video without CORS: never readable, left to the page at once
+          tainted.set(video, srcKey(video)); log('video from another site without CORS skipped:', srcKey(video).slice(0, 80)); detach(video); st.running = false; return
+        }
+        if (++st.errors > 3) { log('video disabled (', String(e), ') src=', (video.currentSrc || '').slice(0, 80)); detach(video); st.running = false; return }
+      }
       next(tick)
     }
-    st.resume = () => next(tick)
-    tick(performance.now())
+    tick()
   }
 
   /* ---------------- images ---------------- */
   // All images share ONE WebGL renderer: a context per image used up the browser's limit (16), and then the
-  // oldest context, the video's, was dropped.
+  // oldest context, the video's, was dropped. It is given back once the queue is done (every frame with pictures kept one).
   const doneImages = new WeakMap() // img -> the source it was processed for
   const imgKey = (img) => img.currentSrc + '\n' + img.src + '\n' + (img.getAttribute('srcset') || '')
   let imgR = null
@@ -368,6 +470,17 @@ void main(){
     if (imgR && !imgR.gl.isContextLost()) return imgR
     try { imgR = makeRenderer(document.createElement('canvas')) } catch (e) { imgR = null }
     return imgR
+  }
+  function releaseImgR () { if (imgR) { try { imgR.dispose() } catch (e) { /* already lost */ } imgR = null } }
+  // The enhanced copy is opaque: see-through parts of an image (logos, icons, cut-out photos) came out black. Such images
+  // are left alone; a 64x64 copy is enough to find them (readable() was checked first, so it can be read back).
+  let alphaCtx = null
+  function opaque (img) {
+    if (!alphaCtx) { const c = document.createElement('canvas'); c.width = c.height = 64; alphaCtx = c.getContext('2d', { willReadFrequently: true }) }
+    alphaCtx.clearRect(0, 0, 64, 64); alphaCtx.drawImage(img, 0, 0, 64, 64)
+    const d = alphaCtx.getImageData(0, 0, 64, 64).data
+    for (let i = 3; i < d.length; i += 4) if (d[i] < 255) return false
+    return true
   }
   function readable (img) { // pixels of a cross-origin image without CORS cannot be read (WebGL throws)
     if (img.crossOrigin != null) return true // CORS request: it only loads if the server allowed it
@@ -381,6 +494,7 @@ void main(){
     if (rect.width < 80 || img.naturalWidth >= wantW * 0.9 || img.naturalWidth * img.naturalHeight > 4e6) return false
     doneImages.set(img, key)
     if (!readable(img)) return false
+    try { if (!opaque(img)) return false } catch (e) { return false /* tainted after all (redirected to another site) */ }
     const R = imageRenderer(); if (!R) return false
     const scale = Math.min(4, Math.ceil(wantW / img.naturalWidth)); const w = img.naturalWidth * scale; const h = img.naturalHeight * scale
     const out = document.createElement('canvas'); out.width = w; out.height = h
@@ -400,7 +514,7 @@ void main(){
   fsBtn.setAttribute('data-aib-fs', '1')
   fsBtn.style.cssText = 'position:fixed;z-index:2147483647;width:44px;height:44px;border-radius:22px;background:rgba(20,20,20,.72);' +
     'color:#fff;font:22px/44px sans-serif;text-align:center;display:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none'
-  let fsTarget = null; let lastTouch = 0; let fsOk = false
+  let fsTarget = null; let lastTouch = 0
   function playerBox (video) { // climb to the element that wraps the video + its controls
     const r = video.getBoundingClientRect(); let el = video
     for (let i = 0; i < 6 && el.parentElement && el.parentElement !== document.body; i++) {
@@ -419,7 +533,7 @@ void main(){
     else if (fsTarget.webkitEnterFullscreen) fsTarget.webkitEnterFullscreen()
   }
   fsBtn.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); enterFs() }, true)
-  const bump = (e) => { lastTouch = performance.now(); if (e && e.target === fsBtn) return }
+  const bump = () => { lastTouch = performance.now() }
   ;['touchstart', 'pointerdown', 'mousemove', 'click'].forEach(ev => document.addEventListener(ev, bump, { capture: true, passive: true }))
   /* ---------------- player controls: speed, PiP, lock, double-tap seek, swipe brightness/volume ---------------- */
   const NATIVE = window.AIBNative
@@ -438,7 +552,7 @@ void main(){
   const pipBtn = mkBtn('⧉', 'picture in picture', () => { if (NATIVE && NATIVE.pip) NATIVE.pip(); else if (fsTarget && fsTarget.requestPictureInPicture) fsTarget.requestPictureInPicture().catch(() => {}) })
   const lockBtn = mkBtn('🔒', 'lock', () => lockScreen(true))
   // native player: hardware decoding + neural upscaling on the phone's NPU
-  const nativeBtn = mkBtn('AI ▶', 'native AI player', () => { if (!fsTarget || !NATIVE || !NATIVE.openNative) return; const v = fsTarget; NATIVE.openNative(srcOf(v), v.currentTime || 0); try { v.pause() } catch (e) { /* ignore */ } })
+  const nativeBtn = mkBtn('AI ▶', 'native AI player', () => { if (!fsTarget || !NATIVE || !NATIVE.openNative) return; const v = fsTarget; NATIVE.openNative(srcOf(v), v.currentTime || 0, durOf(v)); try { v.pause() } catch (e) { /* ignore */ } })
   nativeBtn.style.background = 'rgba(124,92,255,.85)'
   ctl.append(fsBtn, pipBtn, speedBtn, lockBtn, nativeBtn)
 
@@ -529,8 +643,10 @@ void main(){
 
   // picture-in-picture: the playing video (and the iframes around it) temporarily fill the page
   const pipSaved = []
+  let pipActive = false // an iframe may ask to fill the page only while the app really is in picture-in-picture
   function pipOn (el) { pipSaved.push([el, el.style.cssText]); el.style.cssText += ';position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;z-index:2147483645!important;background:#000!important;object-fit:contain!important;transform:none!important;margin:0!important' }
   window.__aibPip = function (on) {
+    pipActive = !!on
     for (let i = 0; i < window.frames.length; i++) { try { window.frames[i].postMessage({ __aibPip: on }, '*') } catch (e) { /* ignore */ } }
     ctl.style.display = 'none'
     if (!on) { while (pipSaved.length) { const [el, css] = pipSaved.pop(); el.style.cssText = css } return }
@@ -540,7 +656,7 @@ void main(){
   window.addEventListener('message', (e) => {
     if (!e.data) return
     if (e.data.__aibPip !== undefined && e.source === window.parent) window.__aibPip(e.data.__aibPip)
-    if (e.data.__aibPipFrame) {
+    if (e.data.__aibPipFrame && pipActive) {
       const f = Array.from(document.querySelectorAll('iframe')).find(x => x.contentWindow === e.source)
       if (f) { pipOn(f); if (window.parent !== window) window.parent.postMessage({ __aibPipFrame: true }, '*') }
     }
@@ -554,7 +670,7 @@ void main(){
       const r = v.getBoundingClientRect()
       if (!(v.duration >= 600) || r.width < 200) return
       v.__aibAuto = true
-      try { if (NATIVE.autoNative(srcOf(v), v.currentTime || 0)) v.pause() } catch (err) { /* ignore */ }
+      try { if (NATIVE.autoNative(srcOf(v), v.currentTime || 0, durOf(v))) v.pause() } catch (err) { /* ignore */ }
     }
     if (v.duration >= 600) go(); else v.addEventListener('durationchange', go, { once: true })
   }
@@ -567,6 +683,13 @@ void main(){
     // where the film is, so reopening the browser after Android closed it continues from there
     if (v && v.duration >= 120 && NATIVE.position) try { NATIVE.position(v.currentTime, v.duration) } catch (err) { /* ignore */ }
   }, 1500)
+  // [continue watching, app side: AIBNative.position] the film reached its end: the app forgets its position
+  // (reopening must not jump to the credits, «أكمل المشاهدة» drops it). The reports above stop at the end and may miss the
+  // last seconds; same filter as they use.
+  document.addEventListener('ended', (e) => {
+    const v = e.target
+    if (NATIVE && NATIVE.position && v instanceof HTMLVideoElement && v.__aibChosen && v.duration >= 120 && isFinite(v.duration)) try { NATIVE.position(v.duration, v.duration) } catch (err) { /* ignore */ }
+  }, true)
 
   function updateFsButton () {
     if (locked) return
@@ -632,7 +755,7 @@ void main(){
     v.__aibChosen = true
     log('video chosen', v.videoWidth + 'x' + v.videoHeight, v.muted ? 'muted' : 'sound', 'frame=' + (window.top === window ? 'TOP' : 'FRAME'))
     boostBuffer(v)
-    if (cfg.enabled && !state.failed) attach(v)
+    if (cfg.enabled) attach(v)
     autoNative(v)
   }
   document.addEventListener('play', (e) => { if (e.target instanceof HTMLVideoElement) e.target.__aibPlayAt = performance.now() }, true)
@@ -645,7 +768,7 @@ void main(){
   /* ---------------- orchestration ---------------- */
   function scan () {
     state.videos.forEach((_, v) => { if (!v.isConnected) detach(v) }) // removed players: free their WebGL contexts
-    if (!cfg.enabled || state.failed) return
+    if (!cfg.enabled) return
     document.querySelectorAll('video').forEach(v => { if (v.__aibChosen) attach(v); else check(v) })
     if (cfg.images) document.querySelectorAll('img').forEach(i => { if (!imgQueue.includes(i)) imgQueue.push(i) })
     pumpImages()
@@ -656,7 +779,7 @@ void main(){
     imgPumping = true
     const step = () => {
       const img = imgQueue.shift()
-      if (!img || imgDone >= 40 || !cfg.images || !cfg.enabled) { imgPumping = false; imgQueue.length = 0; return }
+      if (!img || imgDone >= 40 || !cfg.images || !cfg.enabled) { imgPumping = false; imgQueue.length = 0; releaseImgR(); return }
       const did = upscaleImage(img); if (did) imgDone++
       setTimeout(step, did ? 120 : 0)
     }

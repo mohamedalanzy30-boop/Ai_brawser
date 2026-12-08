@@ -92,8 +92,8 @@ class LiteSR(SRVGGNetCompact):
 # name -> (class, kwargs, app input sizes (W, H)); the first size is the one the time estimate is checked against
 PRESETS = {
     'unshuf720': (UnshuffleSR, dict(num_feat=64, num_conv=24), [(1280, 720)]),
-    'lite': (LiteSR, dict(num_feat=64, num_conv=12), [(854, 480), (960, 540)]),
-    'lite_s': (LiteSR, dict(num_feat=32, num_conv=16), [(854, 480), (960, 540)]),
+    'lite': (LiteSR, dict(num_feat=64, num_conv=12), [(854, 480), (960, 540), (1174, 660)]),
+    'lite_s': (LiteSR, dict(num_feat=32, num_conv=16), [(854, 480), (960, 540), (1174, 660)]),
 }
 
 
@@ -111,10 +111,13 @@ def build(arch, num_feat=None, num_conv=None, **kw):
 
 
 def from_checkpoint(path, map_location='cpu'):
+    """Plain (fused) model of a distill.py checkpoint: training-only RepConv branches are merged away."""
     ck = torch.load(path, map_location=map_location, weights_only=False)
     m, _, _ = build(ck['arch'], **ck['cfg'])
+    if ck.get('rep'):
+        make_rep(m)
     m.load_state_dict(ck['ema'] if ck.get('ema') else ck['model'])
-    return m.eval(), ck
+    return fuse(m).eval(), ck
 
 
 def init_from_teacher(student, teacher):
@@ -140,6 +143,56 @@ def init_from_teacher(student, teacher):
         with torch.no_grad():
             sb[-1].weight.zero_(); sb[-1].bias.zero_()
     return n
+
+
+class RepConv(nn.Module):
+    """Training-time 3x3 conv with extra linear branches (1x1, 1x3, 3x1, and identity when in == out channels) that merge back
+    into ONE 3x3 conv at export (fuse()): the phone runs exactly the same graph and speed, the network just trains better
+    (over-parameterised linear branches speed up and improve optimisation; ACNet / RepVGG / ECBSR use this for mobile SR).
+    The extra branches start at zero, so a RepConv made from a conv computes exactly that conv (teacher init is kept)."""
+
+    def __init__(self, conv):
+        super().__init__()
+        cin, cout = conv.in_channels, conv.out_channels
+        self.conv3 = conv
+        self.conv1 = nn.Conv2d(cin, cout, 1, 1, 0, bias=False)
+        self.conv13 = nn.Conv2d(cin, cout, (1, 3), 1, (0, 1), bias=False)
+        self.conv31 = nn.Conv2d(cin, cout, (3, 1), 1, (1, 0), bias=False)
+        for m in (self.conv1, self.conv13, self.conv31):
+            nn.init.zeros_(m.weight)
+        self.gamma = nn.Parameter(torch.zeros(cout)) if cin == cout else None
+
+    def forward(self, x):
+        y = self.conv3(x) + self.conv1(x) + self.conv13(x) + self.conv31(x)
+        return y + x * self.gamma.view(1, -1, 1, 1) if self.gamma is not None else y
+
+    @torch.no_grad()
+    def fused(self):
+        w = self.conv3.weight.detach().clone()
+        w[:, :, 1:2, 1:2] += self.conv1.weight
+        w[:, :, 1:2, :] += self.conv13.weight
+        w[:, :, :, 1:2] += self.conv31.weight
+        if self.gamma is not None:
+            w[torch.arange(w.shape[0]), torch.arange(w.shape[0]), 1, 1] += self.gamma
+        c = nn.Conv2d(self.conv3.in_channels, self.conv3.out_channels, 3, 1, 1)
+        c.weight.copy_(w); c.bias.copy_(self.conv3.bias)
+        return c
+
+
+def make_rep(model):
+    """Every 3x3 conv of the body -> RepConv (call after init_from_teacher). Returns the model."""
+    for i, m in enumerate(model.body):
+        if isinstance(m, nn.Conv2d) and m.kernel_size == (3, 3):
+            model.body[i] = RepConv(m)
+    return model
+
+
+def fuse(model):
+    """RepConv -> plain 3x3 conv (same function): the exported graph is exactly x4v3's layer kinds."""
+    for i, m in enumerate(model.body):
+        if isinstance(m, RepConv):
+            model.body[i] = m.fused()
+    return model
 
 
 def count_params(m):

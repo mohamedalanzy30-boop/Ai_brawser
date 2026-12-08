@@ -1,7 +1,7 @@
 package com.aib.media
 
 /**
- * Phase 3 step A, "frame bridge" measurement (Settings > عام > «قياس جسر الإطارات (تجريبي)»): frames of a page's video are
+ * Phase 3 step A, "frame bridge" measurement (Settings > التشخيص > «قياس جسر الإطارات (تجريبي)»): frames of a page's video are
  * captured by a page script, posted to native code through a WebMessageListener, optionally run through the NPU, then uploaded
  * to a GL texture. This class holds the numbers and the continue / stop verdict. Pure Kotlin (unit-tested); the app feeds it.
  *

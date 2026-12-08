@@ -22,8 +22,6 @@ class TabManager(private val dir: File, private val listFile: File, private val 
     private val hosts = ConcurrentHashMap<Long, String>()
 
     fun liveViews(): List<WebView> = live.values.toList()
-    fun viewOf(id: Long): WebView? = live[id]
-    fun idOf(w: WebView): Long? = byView[w]
     fun tabOf(w: WebView): TabInfo? = byView[w]?.let { list.byId(it) }
     fun isLive(id: Long) = live.containsKey(id)
     /** Host of the page in [w] (the page, not its frames): ad blocking and site rules decide by it. Any thread. */

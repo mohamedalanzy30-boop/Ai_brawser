@@ -33,7 +33,7 @@ object HostLists {
     /** True if [host] or one of its parent domains (down to two labels) is in [list]. */
     fun inList(list: Set<String>, host: String?): Boolean {
         if (host == null || list.isEmpty()) return false
-        var h = host.lowercase()
+        var h = host.lowercase().trimEnd('.') // «ads.example.com.» is the same host (a trailing dot must not walk around the list)
         while (true) { // also matches subdomains (x.ads.example.com -> ads.example.com)
             if (h in list) return true
             val i = h.indexOf('.'); if (i < 0 || h.indexOf('.', i + 1) < 0) return false
@@ -41,10 +41,16 @@ object HostLists {
         }
     }
 
+    /** Public suffixes whose subdomains belong to different owners (a site's permissions and relaxed mode must not spread across them). */
+    private val sharedHosting = setOf("github.io", "gitlab.io", "blogspot.com", "herokuapp.com", "vercel.app", "netlify.app", "pages.dev", "workers.dev",
+        "web.app", "firebaseapp.com", "appspot.com", "azurewebsites.net", "onrender.com", "glitch.me", "repl.co", "wordpress.com", "weebly.com",
+        "wixsite.com", "myshopify.com", "cloudfront.net", "amazonaws.com", "fly.dev", "surge.sh", "000webhostapp.com", "ngrok.io", "trycloudflare.com")
+
     /** Registrable domain, good enough to tell "same site" from "another site". */
     fun site(host: String?): String {
         val p = (host ?: "").lowercase().split('.').filter { it.isNotEmpty() }
         if (p.size <= 2) return p.joinToString(".")
+        if (p.takeLast(2).joinToString(".") in sharedHosting) return p.takeLast(3).joinToString(".") // a.github.io and b.github.io are two sites
         val sld = p[p.size - 2]
         val n = if (sld.length <= 3 && sld in setOf("co", "com", "net", "org", "gov", "edu", "ac", "or", "ne")) 3 else 2
         return p.takeLast(n).joinToString(".")
@@ -58,13 +64,14 @@ object UrlCleaner {
     /** True for a query parameter name that only tracks the visitor (utm_*, fbclid, gclid...). Case sensitive, as it always was. */
     fun isTrackingParam(name: String): Boolean = trackingParams.matches(name)
 
-    /** Removes tracking parameters (utm_*, fbclid, gclid...) from a URL; returns null if nothing changed. */
+    /** Removes tracking parameters (utm_*, fbclid, gclid...) from a URL; returns null if nothing changed. The other parameters
+     *  stay byte for byte: decoding and encoding them again turned a "+" (a space in a search) into "%2B" (a real plus).
+     *  Now that every address the app opens is cleaned, that would have changed what pages receive. */
     fun cleanUrl(u: Uri): Uri? {
-        val names = try { u.queryParameterNames } catch (e: Exception) { return null }
-        if (names.none { isTrackingParam(it) }) return null
-        val b = u.buildUpon().clearQuery()
-        for (n in names) if (!isTrackingParam(n)) for (v in u.getQueryParameters(n)) b.appendQueryParameter(n, v)
-        return b.build()
+        val pairs = (if (u.isHierarchical) u.encodedQuery else null)?.split('&') ?: return null
+        val kept = pairs.filter { !isTrackingParam(Uri.decode(it.substringBefore('='))) }
+        if (kept.size == pairs.size) return null
+        return u.buildUpon().encodedQuery(kept.joinToString("&").ifEmpty { null }).build()
     }
 }
 

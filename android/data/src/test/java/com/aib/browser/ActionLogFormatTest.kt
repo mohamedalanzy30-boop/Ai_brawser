@@ -10,8 +10,13 @@ import org.junit.Test
  */
 class ActionLogFormatTest {
     @Test fun kindNamesAreTheStoredFormat() {
-        assertEquals(listOf("CRASH", "ERROR", "FAIL", "NOOP", "SLOW", "FALLBACK"), ActionLog.Kind.entries.map { it.name })
+        // stored by name: old names never change, new kinds only go at the end (FREEZE: the watchdog, 2026-12)
+        assertEquals(listOf("CRASH", "ERROR", "FAIL", "NOOP", "SLOW", "FALLBACK", "FREEZE"), ActionLog.Kind.entries.map { it.name })
         assertEquals(ActionLog.Kind.SLOW, ActionLog.Kind.valueOf("SLOW"))
+    }
+
+    @Test fun severeKindsTriggerTheStartNotice() {
+        assertEquals(listOf(ActionLog.Kind.CRASH, ActionLog.Kind.FREEZE), ActionLog.Kind.entries.filter { it.severe })
     }
 
     @Test fun limits() {

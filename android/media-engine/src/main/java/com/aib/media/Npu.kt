@@ -67,7 +67,9 @@ object Npu {
 
     /**
      * Session options for [b].
-     * @param contextFile when set, the compiled graph is saved there on the first run (later runs load it from that file instead)
+     * @param contextFile when set, the compiled graph is saved there on the first run (later runs load it from that file instead),
+     *   embedded in that one file (ep.context_embed_mode 1): ONNX Runtime 1.29 writes it to a separate .bin by default, which the
+     *   player's cache cleanup deleted as a stale file, so the saved copy never loaded and every film compiled the model again
      * @param allowCpuFallback the few layers the NPU cannot run go to the CPU instead of failing the whole model (browser default)
      * @param cpuThreads threads for [Backend.CPU]
      * @param backendPath libQnnHtp.so to open (SR Bench's library-folder test passes a full path)
@@ -76,7 +78,7 @@ object Npu {
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         if (b == Backend.CPU) { setIntraOpNumThreads(cpuThreads); return@apply }
         if (!allowCpuFallback) addConfigEntry("session.disable_cpu_ep_fallback", "1")
-        if (contextFile != null) { addConfigEntry("ep.context_enable", "1"); addConfigEntry("ep.context_file_path", contextFile.absolutePath) }
+        if (contextFile != null) { addConfigEntry("ep.context_enable", "1"); addConfigEntry("ep.context_file_path", contextFile.absolutePath); addConfigEntry("ep.context_embed_mode", "1") }
         addQnn(qnnOptions(b, backendPath))
     }
 }
