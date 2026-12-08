@@ -45,7 +45,8 @@ object Packs {
 
     /** A video model by file name: from the installed pack when there is one, else from the APK's assets (as before). */
     fun modelBytes(ctx: Context, name: String): ByteArray? {
-        active(ctx)?.let { p -> File(dir(ctx, p.htp), "model/$name").takeIf { it.isFile }?.let { return it.readBytes() } }
+        // an unreadable pack file must not take the player down: the model inside the APK (if any) is the next choice
+        try { active(ctx)?.let { p -> File(dir(ctx, p.htp), "model/$name").takeIf { it.isFile }?.let { return it.readBytes() } } } catch (x: Exception) { }
         return try { ctx.assets.open("model/$name").use { it.readBytes() } } catch (x: Exception) { null }
     }
 }

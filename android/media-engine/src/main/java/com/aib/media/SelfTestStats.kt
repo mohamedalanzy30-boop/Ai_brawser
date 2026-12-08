@@ -1,7 +1,7 @@
 package com.aib.media
 
 /**
- * Frame times of the AI self-test (Settings > عام > «اختبار الذكاء الاصطناعي»), and its copyable report.
+ * Frame times of the AI self-test (Settings > التشخيص > «اختبار الذكاء الاصطناعي»), and its copyable report.
  * Pure Kotlin: the player feeds it one call per shown frame.
  */
 class SelfTestStats(private val warmupFrames: Int = 24, val targetFrames: Int = 240) {

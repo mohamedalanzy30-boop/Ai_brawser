@@ -38,6 +38,8 @@ interface Enhancer {
     fun run(slot: Slot, rgba: ByteBuffer, out: ByteBuffer)
     /** The runtime safety net found this slot too slow for the video: never use it again in this session. */
     fun dropSlow(slot: Slot, emaMs: Double, budgetMs: Double)
+    /** [run] threw (NPU driver reset, out of memory...): never use this slot again in this session, the GPU path takes over. */
+    fun dropFailed(slot: Slot, error: Throwable)
     fun close()
 
     interface Slot {

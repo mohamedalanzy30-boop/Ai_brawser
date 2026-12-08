@@ -51,11 +51,13 @@ object ExitReport {
         }, "exit-report-check").start()
     }
 
+    @android.annotation.TargetApi(30)
     private fun abnormal(reason: Int) = reason == ApplicationExitInfo.REASON_CRASH_NATIVE || reason == ApplicationExitInfo.REASON_CRASH ||
         reason == ApplicationExitInfo.REASON_ANR || reason == ApplicationExitInfo.REASON_LOW_MEMORY ||
         reason == ApplicationExitInfo.REASON_SIGNALED || reason == ApplicationExitInfo.REASON_INITIALIZATION_FAILURE ||
         reason == ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE
 
+    @android.annotation.TargetApi(30)
     private fun reasonName(r: Int) = when (r) {
         ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE (انهيار في كود أصلي: NPU / كرت الشاشة / فك الفيديو)"
         ApplicationExitInfo.REASON_CRASH -> "CRASH (Java)"
@@ -67,6 +69,7 @@ object ExitReport {
         else -> "reason $r"
     }
 
+    @android.annotation.TargetApi(30) // ApplicationExitInfo: check() returns early before Android 11
     private fun describe(i: ApplicationExitInfo, player: String?): String {
         val sb = StringBuilder()
         sb.append("سبب الإغلاق: ").append(reasonName(i.reason)).append('\n')
@@ -81,6 +84,7 @@ object ExitReport {
 
     /** ANR: text traces (main thread part). Native crash: the tombstone is a protobuf; its readable strings hold the signal,
      *  the abort message and the backtrace (library + function names), which is what is needed to find the culprit. */
+    @android.annotation.TargetApi(30)
     private fun trace(i: ApplicationExitInfo): String? = try {
         val bytes = i.traceInputStream?.use { s ->
             val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384); var total = 0

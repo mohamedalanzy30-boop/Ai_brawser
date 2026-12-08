@@ -22,12 +22,15 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.aib.media.SelfTestStats
@@ -38,6 +41,8 @@ import com.aib.media.SrPipeline
  * (Real-ESRGAN general x4v3) on the Snapdragon NPU through ONNX Runtime's QNN execution provider.
  * Frames that the NPU cannot finish in time are simply replaced by newer ones, so audio is never disturbed.
  */
+// Media3's HTTP source / media source factory options used here are marked unstable (they may change between releases)
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class PlayerActivity : Activity() {
     companion object {
         val log = ArrayDeque<String>()
@@ -52,6 +57,8 @@ class PlayerActivity : Activity() {
             val k = ActionLog.Kind.FALLBACK; val sr = "رفع الدقة بالمعالج العصبي"
             when {
                 s.contains("SR init error") -> ActionLog.problem(k, sr, "تعذّر تشغيل المعالج العصبي، يعمل التحسين على كرت الشاشة\n$s")
+                s.contains("NPU error while playing") -> ActionLog.problem(k, sr, "تعطّل المعالج العصبي أثناء الفيلم، أكمل التحسين على كرت الشاشة\n$s")
+                s.contains(" did not finish in ") -> ActionLog.problem(k, sr, "المعالج العصبي لم يُنهِ اختبار السرعة، يعمل التحسين على كرت الشاشة\n$s")
                 s.contains("too slow") -> ActionLog.problem(k, sr, "المعالج العصبي أبطأ من الفيلم، انتقل لحجم أصغر أو كرت الشاشة\n$s")
                 s.startsWith("[player] SR ") && s.contains(" failed: ") -> ActionLog.problem(k, sr, "النموذج رُفض على هذا المسار، جُرّب البديل\n$s")
                 s.contains("render error") -> ActionLog.problem(ActionLog.Kind.ERROR, "عرض الفيديو", s)
@@ -104,12 +111,10 @@ class PlayerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ActionLog.init(this)
-        ExitReport.init(this); ExitReport.note("[player] opened ${Build.MODEL} ${intent.getStringExtra("url")?.take(100) ?: ""}")
+        ExitReport.note("[player] opened ${Build.MODEL} ${intent.getStringExtra("url")?.take(100) ?: ""}")
         MediaGlue.init(this) // NPU pack list of this build (the player may start without MainActivity)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        Ui.immersive(window, true, layoutBehind = true)
         if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
@@ -117,8 +122,9 @@ class PlayerActivity : Activity() {
         val url = (if (selfTest) SELFTEST_CLIP else intent.getStringExtra("url")) ?: run { finish(); return }
         val ua = intent.getStringExtra("ua") ?: ""
         val headers = HashMap<String, String>()
-        intent.getStringExtra("referer")?.takeIf { it.isNotEmpty() }?.let { headers["Referer"] = it; headers["Origin"] = Uri.parse(it).let { u -> "${u.scheme}://${u.host}" } }
-        intent.getStringExtra("cookie")?.takeIf { it.isNotEmpty() }?.let { headers["Cookie"] = it }
+        // the page's ORIGIN only (as a browser sends to another site), and no cookie here: every request, redirect hop and
+        // subtitle host gets its own cookies from java.net's cookie jar (WebViewCookies), not the stream host's for all
+        originOf(intent.getStringExtra("referer"))?.let { headers["Referer"] = it; headers["Origin"] = it.trimEnd('/') }
 
         page = intent.getStringExtra("page") ?: ""
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -187,7 +193,10 @@ class PlayerActivity : Activity() {
             .setBackBuffer(2 * 60_000, true) // seeking back up to 2 minutes is instant
             .build()
         // DefaultDataSource: http(s) still goes through the same HTTP factory; asset:// is only used by the built-in self-test clip
-        player = ExoPlayer.Builder(this).setLoadControl(load).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, http))).build()
+        // decoder fallback: when the first decoder of a format cannot start (Dolby Vision, a vendor HEVC/AC-3 decoder), the next one is tried
+        // instead of the film failing or playing without sound
+        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        player = ExoPlayer.Builder(this, renderers).setLoadControl(load).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, http))).build()
         if (selfTest) player.repeatMode = Player.REPEAT_MODE_ONE // loop until enough frames are measured
         // behave like a real media app: pause for calls / other audio, pause when headphones are unplugged
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -221,7 +230,7 @@ class PlayerActivity : Activity() {
                 val t = cueGroup.cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
                 subView.text = t; subView.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
             }
-            override fun onRenderedFirstFrame() { everPlayed = true }
+            override fun onRenderedFirstFrame() { everPlayed = true; checkHdr(player.videoFormat) /* HLS: the colours are known from the decoder only now */ }
             override fun onPlaybackStateChanged(state: Int) {
                 val buffering = state == Player.STATE_BUFFERING
                 spinner.visibility = if (buffering) View.VISIBLE else View.GONE
@@ -233,25 +242,36 @@ class PlayerActivity : Activity() {
                 // network dropped or the server hiccuped: try again from the same second, waiting a bit longer each time
                 // only errors that a retry can fix: a dead link (404/403, file missing) is reported at once
                 val c = error.errorCode
+                // an expired link answers 403 / 404 / 410 and was retried twice too (6 s before the message): only a 5xx is a server hiccup
+                val http5xx = generateSequence<Throwable>(error.cause) { it.cause }.take(8)
+                    .any { it is HttpDataSource.InvalidResponseCodeException && it.responseCode in 500..599 }
                 val transient = c == PlaybackException.ERROR_CODE_IO_UNSPECIFIED || c == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     c == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT || c == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
-                    (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && retries < 2) // 5xx server hiccup: try twice
+                    (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && http5xx && retries < 2) // 5xx server hiccup: try twice
                 if (transient && retries < 8) {
                     val wait = 2000L * (1 shl Math.min(retries, 4)); retries++
                     status.text = "انقطع الاتصال، إعادة المحاولة خلال ${wait / 1000} ث…"
                     ui.postDelayed({
                         if (isFinishing) return@postDelayed
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) player.seekToDefaultPosition()
-                        player.prepare(); player.playWhenReady = true
+                        player.prepare() // playWhenReady stays as the viewer left it: a pause (or onStop) during the wait is kept
                     }, wait)
                 } else if (!everPlayed) giveUp("${error.errorCodeName}")
                 else status.text = if (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || c == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) "انتهت صلاحية رابط الفيديو، ارجع للصفحة وشغّله من جديد" else "خطأ في التشغيل: ${error.errorCodeName}"
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 val f = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
-                val tr = f?.colorInfo?.colorTransfer
-                val hdr = tr == C.COLOR_TRANSFER_ST2084 || tr == C.COLOR_TRANSFER_HLG
-                if (hdr && !hdrDirect && displayHdr()) useDirectHdr()
+                f?.let { addLog("[player] video ${it.sampleMimeType} ${it.codecs ?: ""} ${it.width}x${it.height} transfer=${it.colorInfo?.colorTransfer}") }
+                checkHdr(f)
+                // sound: the film's audio tracks and whether this phone can decode any of them (AC-3, E-AC-3 / Atmos, TrueHD, DTS differ by phone)
+                val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                audio.forEach { g -> for (i in 0 until g.length) { val a = g.getTrackFormat(i)
+                    addLog("[player] audio ${a.sampleMimeType} ${a.channelCount}ch ${a.language ?: ""} ${if (g.isTrackSupported(i)) "supported" else "NOT supported"}${if (g.isTrackSelected(i)) " (playing)" else ""}") } }
+                if (audio.isNotEmpty() && audio.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) {
+                    val mime = audio.first().getTrackFormat(0).sampleMimeType?.substringAfter('/') ?: "?"
+                    status.text = "صوت هذا الفيلم ($mime) غير مدعوم في هذا الهاتف: يعمل بلا صوت"
+                    ActionLog.problem(ActionLog.Kind.FAIL, "صوت", "لا يوجد مفكّك صوت لـ $mime في هذا الهاتف")
+                }
             }
             override fun onVideoSizeChanged(size: VideoSize) { renderer?.setVideoSize(size.width, size.height, size.pixelWidthHeightRatio); if (hdrDirect) fitDirect() }
         })
@@ -260,11 +280,12 @@ class PlayerActivity : Activity() {
             override fun surfaceCreated(h: SurfaceHolder) {
                 if (hdrDirect) return
                 val mode = com.aib.media.Governor.Mode.of(getSharedPreferences("enhance", Context.MODE_PRIVATE).getInt(MediaGlue.PREF_MODE, 0))
-                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode) { s -> ui.post { status.text = s } }.also {
-                    it.aiWanted = aiWanted
-                    if (selfTest) startSelfTest(it)
-                    it.start { videoSurface -> ui.post { player.setVideoSurface(videoSurface) } }
-                    val vs = player.videoSize; if (vs.width > 0) it.setVideoSize(vs.width, vs.height, vs.pixelWidthHeightRatio)
+                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode) { s -> ui.post { status.text = s } }.also { r ->
+                    r.aiWanted = aiWanted; r.pip = isInPictureInPictureMode && !selfTest
+                    if (selfTest) startSelfTest(r)
+                    // only while this pipeline is still the current one: a surface destroyed meanwhile released the decoder's surface
+                    r.start(onFail = { ui.post { if (renderer === r) useDirect("تعذّر التحسين، تشغيل مباشر", hdr = false) } }) { videoSurface -> ui.post { if (renderer === r) player.setVideoSurface(videoSurface) } }
+                    val vs = player.videoSize; if (vs.width > 0) r.setVideoSize(vs.width, vs.height, vs.pixelWidthHeightRatio)
                 }
             }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) { renderer?.setViewSize(w, hh) }
@@ -342,18 +363,31 @@ class PlayerActivity : Activity() {
     }
 
     override fun onPause() { super.onPause(); saveResume(); if (!isInPictureInPictureMode) player.pause() }
+    // closing the picture-in-picture window only stops the activity, which onPause left playing for that window: the sound
+    // went on with nothing on screen. Not visible = paused
+    override fun onStop() { super.onStop(); if (::player.isInitialized) player.pause() }
     private fun saveResume() { if (!selfTest && ::player.isInitialized && player.duration > 0) Resume.save(this, page, title.text.toString(), player.currentPosition, player.duration) }
 
     /* ---------- HDR: the decoder draws straight to the screen, so HDR10/HLG/Dolby Vision stay real HDR ---------- */
     @Suppress("DEPRECATION")
     private fun displayHdr(): Boolean = try { windowManager.defaultDisplay.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true } catch (e: Exception) { false }
-    private fun useDirectHdr() {
+    /** HDR10 / HLG / Dolby Vision (the container says PQ/HLG, or the codec is Dolby Vision, whose profile 5 has no PQ flag at all):
+     *  the decoder draws straight to the screen. Through the AI path's texture such a picture has the wrong colours. */
+    private fun checkHdr(f: Format?) {
+        if (f == null || hdrDirect) return
+        val tr = f.colorInfo?.colorTransfer
+        val dolby = f.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION || f.codecs?.lowercase()?.let { it.startsWith("dvh") || it.startsWith("dvav") || it.startsWith("dva1") || it.startsWith("dav1") } == true
+        if (tr == C.COLOR_TRANSFER_ST2084 || tr == C.COLOR_TRANSFER_HLG || dolby) useDirectHdr()
+    }
+    private fun useDirectHdr() = useDirect("HDR ✓", hdr = true)
+    /** The picture goes straight to a plain surface, no AI: HDR sources (already high resolution) and a render pipeline that could not start. */
+    private fun useDirect(label: String, hdr: Boolean) {
         hdrDirect = true
-        aiBtn.visibility = View.GONE // HDR sources are already high resolution; the AI path does not apply
-        addLog("[player] HDR video: direct output (AI upscaling not needed for HDR sources)")
-        try { window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_HDR } catch (e: Exception) { }
+        aiBtn.visibility = View.GONE
+        addLog(if (hdr) "[player] HDR video: direct output (AI upscaling not needed for HDR sources)" else "[player] direct output: the render pipeline could not start")
+        if (hdr && displayHdr()) try { window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_HDR } catch (e: Exception) { } // an SDR screen: the system tone-maps
         directView.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(h: SurfaceHolder) { player.setVideoSurfaceHolder(h); renderer?.stop(); renderer = null; surfaceView.visibility = View.GONE; status.text = "HDR ✓" }
+            override fun surfaceCreated(h: SurfaceHolder) { player.setVideoSurfaceHolder(h); renderer?.stop(); renderer = null; surfaceView.visibility = View.GONE; status.text = label }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
             override fun surfaceDestroyed(h: SurfaceHolder) {}
         })
@@ -380,7 +414,7 @@ class PlayerActivity : Activity() {
             if (g.type != C.TRACK_TYPE_TEXT) continue
             for (i in 0 until g.length) {
                 val f = g.getTrackFormat(i)
-                names.add(listOfNotNull(f.label, f.language?.let { java.util.Locale(it).displayLanguage }).distinct().joinToString(" · ").ifBlank { "ترجمة ${names.size}" })
+                names.add(listOfNotNull(f.label, f.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage }).distinct().joinToString(" · ").ifBlank { "ترجمة ${names.size}" })
                 acts.add {
                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                         .setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, i)).build()
@@ -455,8 +489,11 @@ class PlayerActivity : Activity() {
             enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational((r * 1000).toInt(), 1000)).build())
         } catch (e: Exception) { }
     }
-    override fun onPictureInPictureModeChanged(inPip: Boolean, c: android.content.res.Configuration) { super.onPictureInPictureModeChanged(inPip, c); controls.visibility = if (inPip) View.GONE else View.VISIBLE }
-    /* ---------- AI self-test (Settings > عام > «اختبار الذكاء الاصطناعي»): the built-in 360p clip through this same player ---------- */
+    override fun onPictureInPictureModeChanged(inPip: Boolean, c: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(inPip, c); controls.visibility = if (inPip) View.GONE else View.VISIBLE
+        renderer?.pip = inPip && !selfTest // GPU path in the small window; the self-test keeps measuring the paths as they are
+    }
+    /* ---------- AI self-test (Settings > التشخيص > «اختبار الذكاء الاصطناعي»): the built-in 360p clip through this same player ---------- */
     private var selfTest = false
     private var selfTestDone = false
     private var stats: SelfTestStats? = null

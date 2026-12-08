@@ -15,6 +15,7 @@ import java.io.File
  *  - NOOP     the button was pressed and nothing could happen (nothing to save, empty address...)
  *  - SLOW     the button froze the screen for longer than [SLOW_MS], or what it started never finished
  *  - FALLBACK the AI part gave up and a weaker path took over (NPU model rejected or too slow...)
+ *  - FREEZE   the screen stopped responding for 5 s or more while the app was open (Watchdog), with what it was stuck in
  *
  * Cost of a normal tap: one clock read before and after and a field write; nothing is allocated or written to disk.
  * Kept on the phone only (files/action-log.jsonl, last [MAX] problems); nothing is ever sent anywhere.
@@ -22,7 +23,10 @@ import java.io.File
 object ActionLog {
     enum class Kind(val ar: String, val color: Int) {
         CRASH("انهيار", 0xFFFF8A80.toInt()), ERROR("خطأ", 0xFFFF8A80.toInt()), FAIL("فشل", 0xFFFFB340.toInt()),
-        NOOP("بدون نتيجة", 0xFFFFD60A.toInt()), SLOW("بطيء", 0xFFFFD60A.toInt()), FALLBACK("تراجع الذكاء", 0xFFBF5AF2.toInt())
+        NOOP("بدون نتيجة", 0xFFFFD60A.toInt()), SLOW("بطيء", 0xFFFFD60A.toInt()), FALLBACK("تراجع الذكاء", 0xFFA27BF5.toInt()),
+        FREEZE("تجمّد", 0xFFFF8A80.toInt());
+        /** Kinds that mean the app itself broke (shown as a notice on the next start). */
+        val severe get() = this == CRASH || this == FREEZE
     }
     class Entry(val time: Long, val kind: Kind, val action: String, val detail: String, var count: Int = 1, var last: Long = time) {
         fun json() = JSONObject().put("t", time).put("k", kind.name).put("a", action).put("d", detail).put("n", count).put("l", last).toString()
@@ -88,6 +92,8 @@ object ActionLog {
     }
 
     fun list(): List<Entry> = synchronized(entries) { load(); entries.toList() }
+    /** Crashes and freezes logged after [since] (ms), newest last: the next-start notice. */
+    fun severeSince(since: Long): List<Entry> = list().filter { it.kind.severe && it.last > since }
     fun count(): Int = synchronized(entries) { load(); entries.size }
     fun clear() { synchronized(entries) { load(); entries.clear() }; io.execute { save() }; listeners.toList().forEach { it() } }
     fun listen(l: () -> Unit) { listeners.add(l) }
@@ -142,6 +148,7 @@ object ActionLog {
                 val by = recentAction(5_000)
                 problem(Kind.CRASH, by ?: "التطبيق", (if (by != null) "بعد الضغط على «$by»\n" else "") + "thread ${t.name}\n" + describe(e))
             } catch (x: Throwable) { }
+            app?.let { StartGuard.markCrash(it) }
             prev?.uncaughtException(t, e)
         }
     }

@@ -1,16 +1,9 @@
 // Frame bridge (phase 3 step A): framebridge.js captures frames of the playing video at 640x360 and posts them as ArrayBuffers
-// to window.AIBFrameBridge. Here a fake native side (shim) answers like FrameBridgeProbe.kt. Self-contained: makes its own clips
-// with ffmpeg in the OS temp folder. Numbers printed are DESKTOP CHROMIUM (headless, software GL), NOT the phone.
+// to window.AIBFrameBridge. Here a fake native side (shim) answers like FrameBridgeProbe.kt. Clips: fixtures/clip360.webm and
+// clip720.webm (24 fps, 12 s). Numbers printed are DESKTOP CHROMIUM (headless, software GL), NOT the phone.
 // run: node engine-tests/framebridge.js
-const { chromium } = require('playwright'); const fs = require('fs'); const path = require('path'); const os = require('os'); const { execFileSync } = require('child_process')
-const FB = fs.readFileSync(path.resolve(__dirname, '../android/app/src/main/assets/framebridge.js'), 'utf8')
-const dir = path.join(os.tmpdir(), 'aib-framebridge'); fs.mkdirSync(dir, { recursive: true })
-function clip (name, w, h) {
-  const f = path.join(dir, name)
-  if (!fs.existsSync(f)) execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=size=${w}x${h}:rate=24:duration=12`, '-c:v', 'libvpx', '-b:v', '1M', '-pix_fmt', 'yuv420p', f])
-  return fs.readFileSync(f)
-}
-const C360 = clip('clip360.webm', 640, 360); const C720 = clip('clip720.webm', 1280, 720)
+const { run: runTest, check: lcheck, fixture, FRAMEBRIDGE: FB } = require('./lib')
+const C360 = fixture('clip360.webm'); const C720 = fixture('clip720.webm')
 
 // fake native side: same protocol as FrameBridgeProbe.kt; its clock is the page clock + 1000 ms (checks the handshake maths)
 const SHIM = () => {
@@ -36,8 +29,7 @@ const SHIM = () => {
 }
 
 const stat = (a) => { if (!a.length) return 'n/a'; const t = a.slice().sort((x, y) => x - y); const avg = t.reduce((x, y) => x + y, 0) / t.length; return `avg ${avg.toFixed(2)} ms, worst ${t[t.length - 1].toFixed(2)} ms, 95% under ${t[Math.min(t.length - 1, Math.floor(t.length * 0.95))].toFixed(2)} ms` }
-let failures = 0
-const check = (ok, what) => { console.log((ok ? '  ok   ' : '  FAIL ') + what); if (!ok) failures++ }
+const check = (ok, what) => lcheck(ok, what)
 
 async function run (browser, { name, video, mode, crossOrigin, chosenSmall, frames = 60 }) {
   const page = await browser.newPage({ viewport: { width: 900, height: 600 } })
@@ -58,10 +50,8 @@ async function run (browser, { name, video, mode, crossOrigin, chosenSmall, fram
   return r
 }
 
-;(async () => {
-  console.log('DESKTOP CHROMIUM headless (' + chromium.executablePath().split('/').slice(-3, -2) + '), software rendering. These numbers are NOT phone numbers.')
-  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
-  console.log('browser version', browser.version())
+runTest('framebridge: page -> native frame transport (measurement script)', async (browser) => {
+  console.log('DESKTOP CHROMIUM headless ' + browser.version() + ', software rendering. These numbers are NOT phone numbers.')
   for (const [name, video, mode, w0] of [['360p videoframe', C360, 'auto', 640], ['360p canvas', C360, 'canvas', 640], ['720p videoframe (resized)', C720, 'videoframe', 1280], ['720p canvas (resized)', C720, 'canvas', 1280]]) {
     const r = await run(browser, { name, video, mode })
     const fr = r.shim.frames; const d = r.shim.done
@@ -91,7 +81,4 @@ async function run (browser, { name, video, mode, crossOrigin, chosenSmall, fram
   }
   const r = await run(browser, { name: 'engine-chosen video wins over a bigger one', video: C360, mode: 'auto', chosenSmall: true, frames: 15 })
   check(r.shim.claim && r.shim.claim.chosen === true, 'claimed the video engine.js chose (smaller one): ' + JSON.stringify(r.shim.claim))
-  await browser.close()
-  console.log(failures ? `\n${failures} FAILED` : '\nall checks passed')
-  process.exit(failures ? 1 : 0)
-})()
+}, ['--autoplay-policy=no-user-gesture-required'])

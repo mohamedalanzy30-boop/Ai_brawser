@@ -35,7 +35,9 @@ object MediaGlue {
     }
 
     /** The page engine asked WebView for a WebGPU adapter. */
-    fun webGpu(ctx: Context, ok: Boolean) { val app = ctx.applicationContext; Thread { try { DeviceProfiles.setWebGpu(app, ok) } catch (e: Throwable) { } }.start() }
+    private val webGpuSent = java.util.concurrent.atomic.AtomicBoolean()
+    /** Once per process: every frame of every page can call this through the bridge, so one answer is kept and the rest dropped. */
+    fun webGpu(ctx: Context, ok: Boolean) { if (!webGpuSent.compareAndSet(false, true)) return; val app = ctx.applicationContext; Thread { try { DeviceProfiles.setWebGpu(app, ok) } catch (e: Throwable) { } }.start() }
 
     /** Data saver: the saved device profile measured 360p neural SR within the 24 fps budget (DeviceProfile.realtime). */
     fun realtime360(ctx: Context): Boolean = try { DeviceProfiles.current(ctx).realtime(640, 360) } catch (e: Throwable) { false }
@@ -97,7 +99,9 @@ object MediaGlue {
                     .setView(wrap)
                     .setNegativeButton("لاحقاً", null)
                     .setPositiveButton("تحميل") { _, _ ->
-                        if (metered(a) && !box.isChecked) Toast.makeText(a, "اتصل بشبكة Wi-Fi أو فعّل «السماح ببيانات الجوال»", Toast.LENGTH_LONG).show()
+                        val stop = ProxyNet.appNote() // the download goes through the person's proxy (HTTP only), or not at all
+                        if (stop != null) Toast.makeText(a, "التحميل متوقف: $stop", Toast.LENGTH_LONG).show()
+                        else if (metered(a) && !box.isChecked) Toast.makeText(a, "اتصل بشبكة Wi-Fi أو فعّل «السماح ببيانات الجوال»", Toast.LENGTH_LONG).show()
                         else start(a.applicationContext, p, box.isChecked)
                     }.show()
             }

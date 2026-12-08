@@ -11,7 +11,7 @@ permissions:
   contents: write
 concurrency:
   group: sr-bench-apk
-  cancel-in-progress: true
+  cancel-in-progress: false # a cancelled run between the delete and the upload would leave no release
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -24,12 +24,17 @@ jobs:
       - name: Build
         working-directory: android
         run: gradle --no-daemon :srbench:assembleDebug -Pvc=${{ github.run_number }}
+      # with the RELEASE_TOKEN secret: to the public download-only repo DOWNLOAD_REPO, so the source repo can be private;
+      # without it: this repo, as before
       - name: Publish release sr-bench-apk
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          REPO: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
         run: |
           cp android/srbench/build/outputs/apk/debug/srbench-debug.apk "$RUNNER_TEMP/sr-bench.apk"
+          # --target names a commit of this repository: only when publishing here
+          TARGET=(); if [ "$REPO" = "$GITHUB_REPOSITORY" ]; then TARGET=(--target "$GITHUB_SHA"); fi
           # replace the asset in place (no window without a download link); create the release only the first time
-          gh release upload sr-bench-apk "$RUNNER_TEMP/sr-bench.apk" --clobber --repo "$GITHUB_REPOSITORY" ||
-            gh release create sr-bench-apk "$RUNNER_TEMP/sr-bench.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release upload sr-bench-apk "$RUNNER_TEMP/sr-bench.apk" --clobber --repo "$REPO" ||
+            gh release create sr-bench-apk "$RUNNER_TEMP/sr-bench.apk" --repo "$REPO" "${TARGET[@]}" \
               --title "SR Bench (test app)" --notes "Measures the x4v3 4x4 pattern and NPU time. Separate app, does not replace the browser." --prerelease

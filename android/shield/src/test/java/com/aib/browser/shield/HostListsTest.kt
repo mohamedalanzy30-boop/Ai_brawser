@@ -1,6 +1,7 @@
 package com.aib.browser.shield
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -53,6 +54,8 @@ class HostListsTest {
         assertTrue(HostLists.inList(l, "ads.example.com"))
         assertTrue(HostLists.inList(l, "x.y.ads.example.com"))
         assertTrue("host is lowercased", HostLists.inList(l, "ADS.Example.com"))
+        assertTrue("a trailing dot is the same host", HostLists.inList(l, "ads.example.com."))
+        assertTrue(HostLists.inList(l, "x.ads.example.com."))
         assertFalse("a parent is not blocked by its child", HostLists.inList(l, "example.com"))
         assertFalse("not a label boundary", HostLists.inList(l, "badads.example.com"))
         assertFalse(HostLists.inList(l, null))
@@ -72,6 +75,10 @@ class HostListsTest {
         assertEquals("foo.com.sa", HostLists.site("cdn.foo.com.sa"))
         assertEquals("abc.de", HostLists.site("x.y.abc.de"))
         assertEquals("b.com", HostLists.site("a..b.com"))
+        assertEquals("alice.github.io", HostLists.site("alice.github.io"))
+        assertEquals("alice.github.io", HostLists.site("www.alice.github.io"))
+        assertNotEquals(HostLists.site("a.github.io"), HostLists.site("b.github.io"))
+        assertEquals("example.com", HostLists.site("a.example.com."))
     }
 
     @Test fun storedListsAndUpdates() {

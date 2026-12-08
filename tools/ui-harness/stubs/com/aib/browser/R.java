@@ -16,10 +16,23 @@ public final class R {
     public static final int ic_star = 0x7f020008;
     public static final int ic_star_fill = 0x7f020009;
     public static final int ic_shield = 0x7f02000a;
+    public static final int ic_share = 0x7f020100;
+    public static final int ic_find = 0x7f020101;
+    public static final int ic_desktop = 0x7f020102;
+    public static final int ic_download = 0x7f020103;
+    public static final int ic_print = 0x7f020104;
+    public static final int ic_save = 0x7f020105;
+    public static final int ic_bookmarks = 0x7f020106;
+    public static final int ic_play = 0x7f020107;
+    public static final int ic_tab_new = 0x7f020108;
+    public static final int ic_up = 0x7f020109;
+    public static final int ic_down = 0x7f02010a;
+    public static final int ic_copy = 0x7f02010b;
   }
   public static final class mipmap {
     public static final int ic_launcher = 0x7f030000;
     public static final int ic_launcher_foreground = 0x7f030001;
     public static final int ic_launcher_round = 0x7f030002;
+    public static final int ic_launcher_monochrome = 0x7f030003;
   }
 }

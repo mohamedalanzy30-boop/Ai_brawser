@@ -25,8 +25,10 @@ class ShieldDataTest {
         assertNull("no query", clean("https://e.com/p"))
         assertNull("parameter names are case sensitive", clean("https://e.com/p?UTM_source=x"))
         assertNull("opaque URI", clean("mailto:a@b.com?utm_source=x"))
-        // the kept values are decoded then encoded again by Uri.Builder ('+' is kept literally, so it becomes %2B)
-        assertEquals("https://e.com/s?q=a%2Bb%20c", clean("https://e.com/s?q=a+b%20c&utm_x=1"))
+        // the kept parameters stay byte for byte (decoding and encoding again turned the '+' of a search into %2B)
+        assertEquals("https://e.com/s?q=a+b%20c", clean("https://e.com/s?q=a+b%20c&utm_x=1"))
+        assertEquals("encoded names count too", "https://e.com/s?q=1", clean("https://e.com/s?q=1&utm%5Fsource=x"))
+        assertEquals("https://e.com/s?a&b=", clean("https://e.com/s?a&fbclid&b="))
     }
 
     @Test fun resumeKeepsRealMoviesOnly() {

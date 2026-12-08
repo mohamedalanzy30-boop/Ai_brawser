@@ -92,8 +92,8 @@ class LiteSR(SRVGGNetCompact):
 # name -> (class, kwargs, app input sizes (W, H)); the first size is the one the time estimate is checked against
 PRESETS = {
     'unshuf720': (UnshuffleSR, dict(num_feat=64, num_conv=24), [(1280, 720)]),
-    'lite': (LiteSR, dict(num_feat=64, num_conv=12), [(854, 480), (960, 540)]),
-    'lite_s': (LiteSR, dict(num_feat=32, num_conv=16), [(854, 480), (960, 540)]),
+    'lite': (LiteSR, dict(num_feat=64, num_conv=12), [(854, 480), (960, 540), (1174, 660)]),
+    'lite_s': (LiteSR, dict(num_feat=32, num_conv=16), [(854, 480), (960, 540), (1174, 660)]),
 }
 
 
