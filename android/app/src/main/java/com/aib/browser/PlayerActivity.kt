@@ -22,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -29,6 +30,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.aib.media.SelfTestStats
@@ -191,7 +193,10 @@ class PlayerActivity : Activity() {
             .setBackBuffer(2 * 60_000, true) // seeking back up to 2 minutes is instant
             .build()
         // DefaultDataSource: http(s) still goes through the same HTTP factory; asset:// is only used by the built-in self-test clip
-        player = ExoPlayer.Builder(this).setLoadControl(load).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, http))).build()
+        // decoder fallback: when the first decoder of a format cannot start (Dolby Vision, a vendor HEVC/AC-3 decoder), the next one is tried
+        // instead of the film failing or playing without sound
+        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        player = ExoPlayer.Builder(this, renderers).setLoadControl(load).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, http))).build()
         if (selfTest) player.repeatMode = Player.REPEAT_MODE_ONE // loop until enough frames are measured
         // behave like a real media app: pause for calls / other audio, pause when headphones are unplugged
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -225,7 +230,7 @@ class PlayerActivity : Activity() {
                 val t = cueGroup.cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
                 subView.text = t; subView.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
             }
-            override fun onRenderedFirstFrame() { everPlayed = true }
+            override fun onRenderedFirstFrame() { everPlayed = true; checkHdr(player.videoFormat) /* HLS: the colours are known from the decoder only now */ }
             override fun onPlaybackStateChanged(state: Int) {
                 val buffering = state == Player.STATE_BUFFERING
                 spinner.visibility = if (buffering) View.VISIBLE else View.GONE
@@ -256,9 +261,17 @@ class PlayerActivity : Activity() {
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 val f = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
-                val tr = f?.colorInfo?.colorTransfer
-                val hdr = tr == C.COLOR_TRANSFER_ST2084 || tr == C.COLOR_TRANSFER_HLG
-                if (hdr && !hdrDirect && displayHdr()) useDirectHdr()
+                f?.let { addLog("[player] video ${it.sampleMimeType} ${it.codecs ?: ""} ${it.width}x${it.height} transfer=${it.colorInfo?.colorTransfer}") }
+                checkHdr(f)
+                // sound: the film's audio tracks and whether this phone can decode any of them (AC-3, E-AC-3 / Atmos, TrueHD, DTS differ by phone)
+                val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                audio.forEach { g -> for (i in 0 until g.length) { val a = g.getTrackFormat(i)
+                    addLog("[player] audio ${a.sampleMimeType} ${a.channelCount}ch ${a.language ?: ""} ${if (g.isTrackSupported(i)) "supported" else "NOT supported"}${if (g.isTrackSelected(i)) " (playing)" else ""}") } }
+                if (audio.isNotEmpty() && audio.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) {
+                    val mime = audio.first().getTrackFormat(0).sampleMimeType?.substringAfter('/') ?: "?"
+                    status.text = "صوت هذا الفيلم ($mime) غير مدعوم في هذا الهاتف: يعمل بلا صوت"
+                    ActionLog.problem(ActionLog.Kind.FAIL, "صوت", "لا يوجد مفكّك صوت لـ $mime في هذا الهاتف")
+                }
             }
             override fun onVideoSizeChanged(size: VideoSize) { renderer?.setVideoSize(size.width, size.height, size.pixelWidthHeightRatio); if (hdrDirect) fitDirect() }
         })
@@ -358,13 +371,21 @@ class PlayerActivity : Activity() {
     /* ---------- HDR: the decoder draws straight to the screen, so HDR10/HLG/Dolby Vision stay real HDR ---------- */
     @Suppress("DEPRECATION")
     private fun displayHdr(): Boolean = try { windowManager.defaultDisplay.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true } catch (e: Exception) { false }
+    /** HDR10 / HLG / Dolby Vision (the container says PQ/HLG, or the codec is Dolby Vision, whose profile 5 has no PQ flag at all):
+     *  the decoder draws straight to the screen. Through the AI path's texture such a picture has the wrong colours. */
+    private fun checkHdr(f: Format?) {
+        if (f == null || hdrDirect) return
+        val tr = f.colorInfo?.colorTransfer
+        val dolby = f.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION || f.codecs?.lowercase()?.let { it.startsWith("dvh") || it.startsWith("dvav") || it.startsWith("dva1") || it.startsWith("dav1") } == true
+        if (tr == C.COLOR_TRANSFER_ST2084 || tr == C.COLOR_TRANSFER_HLG || dolby) useDirectHdr()
+    }
     private fun useDirectHdr() = useDirect("HDR ✓", hdr = true)
     /** The picture goes straight to a plain surface, no AI: HDR sources (already high resolution) and a render pipeline that could not start. */
     private fun useDirect(label: String, hdr: Boolean) {
         hdrDirect = true
         aiBtn.visibility = View.GONE
         addLog(if (hdr) "[player] HDR video: direct output (AI upscaling not needed for HDR sources)" else "[player] direct output: the render pipeline could not start")
-        if (hdr) try { window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_HDR } catch (e: Exception) { }
+        if (hdr && displayHdr()) try { window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_HDR } catch (e: Exception) { } // an SDR screen: the system tone-maps
         directView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) { player.setVideoSurfaceHolder(h); renderer?.stop(); renderer = null; surfaceView.visibility = View.GONE; status.text = label }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
