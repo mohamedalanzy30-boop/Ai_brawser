@@ -7,14 +7,21 @@ on:
   pull_request:
     paths: ['android/**', '.github/workflows/android.yml', '.github/scripts/**', 'tools/**']
   workflow_dispatch:
+# read-only by default: only the release job at the end (manual runs only) can write
 permissions:
-  contents: write
+  contents: read
+# one queue per ref and trigger: GitHub keeps only the newest waiting run of a group, so with one group per ref a push to main
+# cancelled a manual release that was still waiting for the running push build
 concurrency:
-  group: apk-build-${{ github.ref }}
+  group: apk-build-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
+    # the release job publishes when the debug APK was built, verified and uploaded (that upload's outcome), even if a later
+    # check of this job (unit tests, lint, release build, packs) fails
+    outputs:
+      apk: ${{ steps.apk-upload.outcome }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -32,8 +39,18 @@ jobs:
           # the WebGPU bundle only loads the asyncify build; the other three variants were 60 MB of dead weight
           cp package/dist/ort-wasm-simd-threaded.asyncify.mjs package/dist/ort-wasm-simd-threaded.asyncify.wasm ort/
           rm -rf package onnxruntime-web-*.tgz
-          curl -fL -o model/realesr-general-x4v3.onnx \
-            https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx
+          # SR model, pinned by its sha256 = the copy every released APK has shipped (assets/model/realesr-general-x4v3.onnx,
+          # 4866417 bytes; checked in the `latest` APK of 2026-12-02): if the file on Hugging Face ever changes, the build stops
+          # instead of quietly shipping another model. Revision, Hugging Face commit and sha256 go to the job summary.
+          MODEL_REV=main
+          MODEL_SHA256=1940a93ee08283a0a7286183186357b1688fe9fa8ede74604b424586aaddf112
+          curl -fL -D "$RUNNER_TEMP/model.headers" -o model/realesr-general-x4v3.onnx \
+            "https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/$MODEL_REV/realesr-general-x4v3.onnx"
+          MODEL_COMMIT=$(grep -i '^x-repo-commit:' "$RUNNER_TEMP/model.headers" | head -n1 | awk '{print $2}' | tr -d '\r')
+          MODEL_SHA=$(sha256sum model/realesr-general-x4v3.onnx | cut -d' ' -f1)
+          echo "### App assets" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SR model: revision \`$MODEL_REV\`, Hugging Face commit \`${MODEL_COMMIT:-unknown}\`, sha256 \`$MODEL_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          [ "$MODEL_SHA" = "$MODEL_SHA256" ] || { echo "::error::SR model sha256 $MODEL_SHA is not the pinned $MODEL_SHA256 (the file on Hugging Face changed)"; exit 1; }
           # fixed-size copy of the SR model for the NPU (native player); it takes the video at its own size and returns 2560x1440
           # (the NPU scales the 4x result to the screen). Only 640x360: measured on the S25 Ultra NPU, 854x480 / 960x540 / 1174x660
           # take 61-397 ms per frame with every model kind (W8A8, A16W8, fp16), above the player's 55 ms load gate, so they were
@@ -55,19 +72,23 @@ jobs:
             done && [ -s "$RUNNER_TEMP/calib.rgb" ] &&
             for S in $SIZES; do
               python3 "$GITHUB_WORKSPACE/tools/quantize_qnn.py" model/realesr-x4v3-$S.onnx "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S-a16w8.onnx 640x360 || exit 1; done &&
-            rm -f model/*.pre.onnx ) || { echo "::warning::quantized models skipped"; rm -f model/*-a16w8.onnx model/*.pre.onnx; }
+            rm -f model/*.pre.onnx ) || { echo "::warning::quantized models skipped"; rm -f model/*-a16w8.onnx model/*.pre.onnx
+              echo "- **A16W8 NPU models: skipped** (calibration frames or quantization failed)" >> "$GITHUB_STEP_SUMMARY"; }
           # W8A8 QAT copies (no 4x4 squares, measured on the S25 Ultra NPU: amplitude 0.42, PSNR 42.3 dB, 25 ms at 360p):
           # quantize each size to W8A8, then put in the integers + encodings trained and measured with the 64x64 model (tools/srq)
           ( pip install --quiet --only-binary=:all: onnxruntime==1.29.0 numpy && [ -s "$RUNNER_TEMP/calib.rgb" ] &&
             for S in $SIZES; do
               python3 "$GITHUB_WORKSPACE/tools/srq/quantize.py" --act 8 --frames "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S.onnx:"$RUNNER_TEMP/w8-$S.onnx" &&
               python3 "$GITHUB_WORKSPACE/tools/srq/transplant.py" "$GITHUB_WORKSPACE/tools/srq/models/x4v3-w8a8-qat-64.onnx" "$RUNNER_TEMP/w8-$S.onnx" model/realesr-x4v3-$S-w8a8qat.onnx || exit 1; done
-          ) || { echo "::warning::W8A8 QAT models skipped"; rm -f model/*-w8a8qat.onnx; }
+          ) || { echo "::warning::W8A8 QAT models skipped"; rm -f model/*-w8a8qat.onnx
+                 echo "- **W8A8 QAT NPU models: skipped** (calibration frames, quantization or transplant failed)" >> "$GITHUB_STEP_SUMMARY"; }
           # the float (fp16) copy was only the input of the two steps above: on the NPU it takes 73-79 ms at 360p (S25 Ultra),
           # above the 55 ms gate, and the Snapdragon 888 (HTP v68) has no fp16. Kept only if both quantized copies failed.
           for S in $SIZES; do
             if [ -s model/realesr-x4v3-$S-w8a8qat.onnx ] || [ -s model/realesr-x4v3-$S-a16w8.onnx ]; then rm -f model/realesr-x4v3-$S.onnx; fi; done
           ls -la model/
+          # which model kinds this APK really carries (a skipped quantization is otherwise one warning among many)
+          echo "- models in the APK: $(cd model && echo *.onnx)" >> "$GITHUB_STEP_SUMMARY"
           # ad/tracker host list (StevenBlack/hosts, MIT), bundled so blocking needs no network at runtime
           # + HaGeZi Pro (GPL-3.0): covers the pop-under / redirect ad networks used by movie sites
           { curl -fsSL https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts \
@@ -101,22 +122,15 @@ jobs:
           AS=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           echo "using $AS"
           "$AS" verify --verbose --print-certs --min-sdk-version 26 "$RUNNER_TEMP/apk/ai-browser-debug.apk"
+      # the release job below downloads this artifact
       - uses: actions/upload-artifact@v7
+        id: apk-upload
         continue-on-error: true
         with:
           name: ai-browser-debug-apk
           path: ${{ runner.temp }}/apk/ai-browser-debug.apk
-      # pushes only check that the app builds; the phone download is updated only when Basil asks
-      # (Actions -> Build Android APK -> Run workflow)
-      - name: Publish APK as a release (direct download from the phone)
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete latest --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
-          gh release create latest "$RUNNER_TEMP/apk/ai-browser-debug.apk" --repo "$GITHUB_REPOSITORY" \
-            --title "AI Browser (debug APK)" --notes "Debug build for Android. Install and allow unknown sources." --prerelease
-      # JVM unit tests of every module (after publishing, so a failing test never holds back the phone download Basil asked for)
+      # JVM unit tests of every module (their result does not gate the release job: a failing test never holds back the phone
+      # download Basil asked for)
       - name: Unit tests (all modules)
         working-directory: android
         run: gradle --no-daemon testDebugUnitTest
@@ -249,3 +263,67 @@ jobs:
           name: selftest-emulator
           path: ${{ runner.temp }}/selftest/
           if-no-files-found: ignore
+
+  # page engine tests (engine-tests.yml, which also runs on its own for changes to the page scripts); here before a manual release
+  engine-tests:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/engine-tests.yml
+
+  # the phone download: only when Basil runs the workflow by hand (Actions -> Build Android APK -> Run workflow); pushes and pull
+  # requests only check that the app builds. Published only after the engine tests passed and once the debug APK was built,
+  # verified (apksigner) and uploaded. The only job with write access, and it runs no code from the repository.
+  release:
+    needs: [build, engine-tests]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.engine-tests.result == 'success' && needs.build.outputs.apk == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ai-browser-debug-apk
+          path: ${{ runner.temp }}/apk
+      # The source repo can be private: with the RELEASE_TOKEN secret (fine-grained token, Contents: read and write on that repo
+      # only) the APK goes to the public download-only repo DOWNLOAD_REPO (repository variable, default below); without the
+      # secret it goes to this repo's own release, as before.
+      - name: Publish APK as a release (direct download from the phone)
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          REPO: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
+        run: |
+          APK="$RUNNER_TEMP/apk/ai-browser-debug.apk"
+          # the built commit exists only in this repository: in the download repo the tag stays on that repo's own commit
+          TARGET=(); if [ "$REPO" = "$GITHUB_REPOSITORY" ]; then TARGET=(--target "$GITHUB_SHA"); fi
+          TITLE="AI Browser (debug APK)"
+          # the release keeps its date now that it is no longer re-created, so the notes say which build is the download
+          NOTES="Debug build for Android. Install and allow unknown sources. Run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA."
+          if ! gh release view latest --repo "$REPO" > /dev/null 2>&1; then
+            gh release create latest "$APK" --repo "$REPO" "${TARGET[@]}" --title "$TITLE" --notes "$NOTES" --prerelease
+            echo "APK: https://github.com/$REPO/releases/download/latest/ai-browser-debug.apk"; exit 0
+          fi
+          # swap the APK in place (deleting and re-creating the release left no download link for the whole upload, and none at
+          # all when creating failed): upload under a temporary name, move the old file aside, give the new one the real name
+          # (the old one goes back if that fails), only then delete the old one. The link is missing only between the two renames
+          # (asset names are unique, so they cannot be swapped in one call)
+          cp "$APK" "$RUNNER_TEMP/apk/ai-browser-debug.new.apk"
+          gh release upload latest "$RUNNER_TEMP/apk/ai-browser-debug.new.apk" --clobber --repo "$REPO"
+          ASSETS=$(gh api "repos/$REPO/releases/tags/latest" --jq '.assets[] | "\(.id) \(.name)"')
+          asset() { echo "$ASSETS" | awk -v n="$1" '$2 == n {print $1}'; }
+          NEW=$(asset ai-browser-debug.new.apk); OLD=$(asset ai-browser-debug.apk); STALE=$(asset ai-browser-debug.old.apk)
+          test -n "$NEW"
+          # left behind by a run that stopped half-way; it would block moving the old file aside
+          if [ -n "$STALE" ]; then gh api -X DELETE "repos/$REPO/releases/assets/$STALE"; fi
+          if [ -n "$OLD" ]; then gh api -X PATCH "repos/$REPO/releases/assets/$OLD" -f name=ai-browser-debug.old.apk > /dev/null; fi
+          if ! gh api -X PATCH "repos/$REPO/releases/assets/$NEW" -f name=ai-browser-debug.apk > /dev/null; then
+            if [ -n "$OLD" ]; then gh api -X PATCH "repos/$REPO/releases/assets/$OLD" -f name=ai-browser-debug.apk > /dev/null; fi
+            echo "::error::could not rename the new APK; the previous one is still the download"; exit 1
+          fi
+          if [ -n "$OLD" ]; then gh api -X DELETE "repos/$REPO/releases/assets/$OLD"; fi
+          # the tag still pointed at the commit of the first release: move it to the commit this APK was built from
+          # (a warning only: the new APK is already the download)
+          if [ ${#TARGET[@]} -gt 0 ]; then
+            gh api -X PATCH "repos/$REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
+              || echo "::warning::could not move tag latest to $GITHUB_SHA"
+          fi
+          gh release edit latest --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease
+          echo "APK: https://github.com/$REPO/releases/download/latest/ai-browser-debug.apk"
