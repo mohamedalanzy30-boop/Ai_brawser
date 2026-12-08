@@ -20,6 +20,12 @@ Reply to Basil in Arabic. **لا تبنِ ولا تنشر التطبيق (releas
 - زر ✨ = قائمة الصفحة (`showMenu`، `Ui.actionGrid`)، الضغط المطوّل = الإعدادات. اقتراحات العنوان `updateSuggestions`، البحث في الصفحة `showFind`، `Ui.snack` («تراجع» للتبويب المغلق)، ورقة ترحيب مرة واحدة (pref `welcomed`)، وضع سطح المكتب لكل موقع (`SitePolicy.desktop`، json ‏"dt"، UA كروم سطح المكتب + UserAgentMetadata mobile=false)، `navigator.share` (`SHARE_JS`)، target=_blank ← تبويب جديد، نافذة منبثقة محجوبة من موقع آخر ← «فتح».
 - lint نظيف ويعمل في CI (منه: getInsets(Type) كان يعطّل ما تحت Android 11 ← `Ui.bars`/`Ui.consumed`؛ WebViews المنبثقة كانت بلا onRenderProcessGone).
 
+## توحيد الإصلاحات القديمة (2026-12-08، PR #27 = #26 + #23 + #24 + ما بقي من #1 و#2 و#3 و#10 و#25؛ لم يُجرَّب على هاتف)
+- المتصفح: `MainActivity` قُسِّم (AddressBar/Blocking/Bridge/Diagnostics/Downloads/HistorySheet/NativeHandoff/PageChrome/PageClient/Sheets/TabActions)؛ `LinkActivity` (روابط التطبيقات الأخرى تُفتح في تبويب جديد؛ Back في أول صفحة ينقل المتصفح للخلفية)؛ حماية على كل مسار (فلتر البالغين وhttps وتنظيف التتبع)؛ حدود جسر الصوت/السطوع/المشغّل؛ «أكمل المشاهدة» تشمل مشغّل الموقع ويمسحها نهاية الفيلم (خطاف محدّد في `engine.js`).
+- المحرك: سياق WebGL واحد للصور، فيديو متوقف يشغّل الذكاء مرة، فيديو من موقع آخر لا يعطّل الصفحة، إعادة فحص النموذج البطيء بتأخير متزايد (لا wasm)، ملء الشاشة/الشفافية/opacity. `engine-tests`: `npm ci && npm test` (18 اختباراً، تعمل وحدها وفي CI).
+- المشغّل: النموذج المترجَم يُعاد استعماله (`ep.context_embed_mode=1`، اسم النسخة بـSHA-256 في `NpuCache`)؛ ترجمة NPU واحدة في وقت واحد؛ خطأ NPU أثناء الفيلم ← GPU (`Enhancer.dropFailed`)؛ PiP ← GPU؛ إعادة المحاولة لأخطاء 5xx فقط. ميزانية الإطار تبقى 1000/fps (قرار باسل).
+- CI: `engine-tests.yml` (وتُستدعى قبل النشر اليدوي)؛ وظيفة `release` وحدها تكتب وتبدّل ملف `latest` في مكانه؛ SHA-256 مثبّت لنموذج SR؛ `RELEASE_TOKEN`/`DOWNLOAD_REPO` اختياريان (بدونهما السلوك كما كان)؛ `LICENSE` نصّ قانوني يؤكده باسل.
+
 ## سلّم النماذج (Phase 4)
 - **`PRESET=strong` (2026-12-02):** معلّم Real-ESRGAN x4plus (`net.RRDBNet`، على GPU الثاني عبر `distill.TeacherFeed`، إعادة استعمال ≤8 مع dihedral)، 70% مدخلات JPEG q30-90 (والمعلّم يرى نفسها)، FFT L1 ‏0.05، فروع RepConv (`models.RepConv`، تُدمج في `from_checkpoint`؛ `test_ladder.py` يتحقق)، 150k خطوة، QAT ‏6000 @ 5e-5. مُختبر على CPU (لعبة) فقط.
 - **Kaggle متروك:** لا GPU ولا إنترنت دون توثيق رقم الهاتف، وباسل يرفض التوثيق (2026-12-03)؛ `ladder/kaggle/` حُذف 2026-12-07.

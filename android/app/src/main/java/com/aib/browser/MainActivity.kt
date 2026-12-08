@@ -427,7 +427,7 @@ class MainActivity : Activity() {
         if (!selfTest && bridge == null) ui.postDelayed({ if (!isFinishing) startNotices(safe, restore != null) }, 700)
     }
 
-    /** Settings > عام > «قياس جسر الإطارات (تجريبي)»: measurement only (phase 3 step A), see FrameBridgeProbe. */
+    /** Settings > التشخيص > «قياس جسر الإطارات (تجريبي)»: measurement only (phase 3 step A), see FrameBridgeProbe. */
     private var frameBridge: FrameBridgeProbe? = null
     internal fun startFrameBridge(url: String?) {
         if (url == null && !videoPlaying) { snack("شغّل فيديو أولاً"); return }
@@ -459,7 +459,7 @@ class MainActivity : Activity() {
         else if (!gate.onResult(requestCode)) super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
-    /** Settings > عام > «اختبار الذكاء الاصطناعي»: the built-in 360p clip through the native player, with a copyable report. */
+    /** Settings > التشخيص > «اختبار الذكاء الاصطناعي»: the built-in 360p clip through the native player, with a copyable report. */
     internal fun openSelfTest() = startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_SELFTEST, true))
 
     /**

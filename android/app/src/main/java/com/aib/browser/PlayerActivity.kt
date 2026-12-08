@@ -469,7 +469,7 @@ class PlayerActivity : Activity() {
         super.onPictureInPictureModeChanged(inPip, c); controls.visibility = if (inPip) View.GONE else View.VISIBLE
         renderer?.pip = inPip && !selfTest // GPU path in the small window; the self-test keeps measuring the paths as they are
     }
-    /* ---------- AI self-test (Settings > عام > «اختبار الذكاء الاصطناعي»): the built-in 360p clip through this same player ---------- */
+    /* ---------- AI self-test (Settings > التشخيص > «اختبار الذكاء الاصطناعي»): the built-in 360p clip through this same player ---------- */
     private var selfTest = false
     private var selfTestDone = false
     private var stats: SelfTestStats? = null

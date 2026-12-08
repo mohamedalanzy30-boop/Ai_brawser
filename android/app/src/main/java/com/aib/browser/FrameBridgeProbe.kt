@@ -32,7 +32,7 @@ import java.nio.ByteOrder
 
 /**
  * Phase 3 step A: frame bridge MEASUREMENT ONLY (nothing is shown to the user from these frames, the page keeps playing as before).
- * Settings > عام > «قياس جسر الإطارات (تجريبي)», or adb: am start -n com.aib.browser/.MainActivity --es aib_framebridge <url>.
+ * Settings > التشخيص > «قياس جسر الإطارات (تجريبي)», or adb: am start -n com.aib.browser/.MainActivity --es aib_framebridge <url>.
  *
  * While it runs (and only then): a WebMessageListener object window.AIBFrameBridge and a document-start script (assets/framebridge.js)
  * are added, the page is reloaded, the script captures 120 frames of the playing video at 640x360 and posts each as an ArrayBuffer here.
