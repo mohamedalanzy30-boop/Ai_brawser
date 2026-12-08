@@ -369,7 +369,7 @@ class MainActivity : Activity() {
             addLog("[AIB] native player: no video address found (src=${src.take(40)}, seen=${media.size})")
             snack("لم أجد رابط الفيديو الحقيقي (قد يكون محمياً)"); return
         }
-        val page = web.url ?: ""
+        val page = pageUrl ?: web.url ?: "" // the address the page player saves «أكمل المشاهدة» under (Bridge.position)
         val saved = Resume.position(this, page)
         val pos = if (posSec < 5 && saved > 0) saved else (posSec * 1000).toLong()
         addLog("[AIB] native player: ${if (m.hls) "HLS" else "file"} ${m.url.take(120)} from ${pos / 1000}s")
@@ -459,9 +459,40 @@ class MainActivity : Activity() {
             lastShare = now
             ui.post { shareText(title, listOf(text, url).filter { it.isNotBlank() }.joinToString("\n")) }
         }
-        /** playing film position (any frame), kept for restoring the session after Android closes the app */
-        @android.webkit.JavascriptInterface fun position(t: Double, dur: Double) { if (front() && t > 5 && dur - t > 20) { sessPos = t; sessPage = pageUrl } }
+        /**
+         * Position of the film playing in the tab on screen (any frame, every 1.5 s; its end from the 'ended' event): restores
+         * the session after Android closed the app, and fills «أكمل المشاهدة» for films watched in the site's own player too,
+         * under the page's current address (pushState sites change it without a new page). Every frame reports here, so the
+         * longest video of the page is the film: a shorter ad or widget clip cannot overwrite or end it. The last 20 s clear
+         * both: reopening must not jump to the credits.
+         */
+        @android.webkit.JavascriptInterface fun position(t: Double, dur: Double) {
+            if (!front()) return
+            val page = pageUrl?.takeIf { it.startsWith("http") } ?: return
+            if (!t.isFinite() || !dur.isFinite() || dur <= 0) return // live streams
+            if (page != trackPage) { trackPage = page; trackDur = 0.0 }
+            if (dur < trackDur - 1) return
+            trackDur = Math.max(trackDur, dur)
+            if (dur - t <= 20) { // finished
+                if (sessPage == page) { sessPos = 0.0; sessPage = null }
+                if (dur >= 300) Resume.remove(this@MainActivity, page) // entries exist only for films of 5 min or more (Resume.save)
+                return
+            }
+            if (t > 5) { sessPos = t; sessPage = page }
+            // players report from second 0: below 30 s Resume.save would delete the saved spot before the seek to it lands
+            if (t < 30) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (page == lastResumePage && now - lastResumeAt < 10_000) return
+            lastResumeAt = now; lastResumePage = page
+            Resume.save(this@MainActivity, page, pageTitle, (t * 1000).toLong(), (dur * 1000).toLong())
+        }
     }
+    /** title of the page on screen (the bridge thread must not touch the WebView) */
+    @Volatile private var pageTitle = ""
+    /** the film of [trackPage]: the longest video reported there */
+    @Volatile private var trackPage: String? = null; @Volatile private var trackDur = 0.0
+    /** «أكمل المشاهدة» from the site's own player: saved at most every 10 s */
+    @Volatile private var lastResumePage: String? = null; @Volatile private var lastResumeAt = 0L
 
     @Volatile private var lastShare = 0L
     private fun shareText(subject: String, text: String) {
@@ -772,7 +803,7 @@ class MainActivity : Activity() {
             w.onResume()
         }
         val host = Uri.parse(w.url ?: t.url).host
-        pageHost = host; tabs.setHost(w, host); pageUrl = w.url
+        pageHost = host; tabs.setHost(w, host); pageUrl = w.url; pageTitle = w.title ?: ""
         videoPlaying = false; keepScreenOn(false); updatePipParams()
         progress.visibility = View.GONE; refresher.isRefreshing = false
         if (urlEdit.visibility == View.VISIBLE) endEdit() else showAddress(w.url ?: t.url)
@@ -1255,7 +1286,7 @@ class MainActivity : Activity() {
     }
 
     private inner class Chrome : WebChromeClient() {
-        override fun onReceivedTitle(view: WebView, title: String?) { tabs.note(view, null, title) }
+        override fun onReceivedTitle(view: WebView, title: String?) { tabs.note(view, null, title); if (view === web) pageTitle = title ?: "" }
         override fun onProgressChanged(view: WebView, p: Int) {
             if (view !== web) return // a background tab loading
             progress.progress = p; progress.visibility = if (p in 1..99) View.VISIBLE else View.GONE
@@ -1540,6 +1571,8 @@ class MainActivity : Activity() {
             }
             if (site(host) != site(pageHost)) { videoPlaying = false; media.clear(); subs.clear(); keepScreenOn(false) }
             pageHost = host; tabs.setHost(view, host)
+            // a new document: until its address is known (doUpdateVisitedHistory / onPageFinished) no film position is saved under the old one
+            if (url != pageUrl) pageUrl = null
             if (!url.startsWith("file:")) view.settings.allowFileAccess = false
             if (!urlEdit.hasFocus()) showAddress(url)
             setBarCollapsed(false) // a new page starts with the bar in view
@@ -1564,7 +1597,11 @@ class MainActivity : Activity() {
             ui.removeCallbacks(captureLater); ui.postDelayed(captureLater, 1500) // after the first paint settles
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) injectFallback(view)
         }
-        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) { tabs.note(view, url, null); if (view === web && !urlEdit.hasFocus()) showAddress(url) }
+        /** also called for pushState pages (m.youtube.com) where onPageFinished never comes again: each film keeps its own address */
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            tabs.note(view, url, null)
+            if (view === web) { pageUrl = url; if (!urlEdit.hasFocus()) showAddress(url) }
+        }
     }
 
     /* ======================= stealth blocking: sites cannot tell that ads were blocked ======================= */
@@ -1992,12 +2029,13 @@ class MainActivity : Activity() {
     private fun showContinue() {
         Ui.sheet(this, "أكمل المشاهدة") { col, dlg ->
             val items = Resume.list(this)
-            if (items.isEmpty()) { Ui.empty(this, col, "الأفلام التي لم تكملها في المشغّل الأصلي تظهر هنا."); return@sheet }
+            if (items.isEmpty()) { Ui.empty(this, col, "الأفلام التي لم تكملها تظهر هنا، في مشغّل الموقع أو في المشغّل الأصلي."); return@sheet }
             val g = Ui.Group(this, col, null, "افتح الفيلم وسيكمل من حيث توقفت.")
             for (it in items) {
                 val left = (it.durMs - it.posMs) / 60000
                 val host = (Uri.parse(it.page).host ?: "").removePrefix("www.")
-                g.entry(it.title.ifBlank { host.ifEmpty { it.page } }, host, "باقي $left د") { dlg.dismiss(); load(it.page) }
+                // the site's own player is put back at that spot once the page has loaded (the native player reads it itself)
+                g.entry(it.title.ifBlank { host.ifEmpty { it.page } }, host, "باقي $left د") { dlg.dismiss(); pendingSeek = it.page to it.posMs / 1000.0; load(it.page) }
             }
         }.show()
     }
@@ -2311,8 +2349,10 @@ class MainActivity : Activity() {
     /** once the restored page has loaded: put its film back where it was (paused; the page or the native player continues on play) */
     private fun seekRestored(url: String) {
         val (page, t) = pendingSeek ?: return
-        if (url != page) return
         pendingSeek = null
+        // only the first page that loads gets it: one that redirects elsewhere must not leave it waiting for a later visit (it
+        // waited for an exact match before). Sites add or change the ?query and a trailing "/" on the way in, so host + path decide.
+        if (docKey(url, query = false) != docKey(page, query = false)) return
         // the player may appear late (iframes, scripts): try for 30 s
         web.evaluateJavascript("(function(n){var f=function(){if(window.__aibResume){window.__aibResume($t,false,true)};if(--n>0)setTimeout(f,3000)};setTimeout(f,1500)})(10)", null)
         snack("أكمل من ${(t / 60).toInt()}:${"%02d".format((t % 60).toInt())}")
