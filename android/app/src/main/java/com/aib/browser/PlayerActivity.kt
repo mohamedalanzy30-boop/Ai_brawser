@@ -349,6 +349,9 @@ class PlayerActivity : Activity() {
     }
 
     override fun onPause() { super.onPause(); saveResume(); if (!isInPictureInPictureMode) player.pause() }
+    // closing the picture-in-picture window only stops the activity, which onPause left playing for that window: the sound
+    // went on with nothing on screen. Not visible = paused
+    override fun onStop() { super.onStop(); if (::player.isInitialized) player.pause() }
     private fun saveResume() { if (!selfTest && ::player.isInitialized && player.duration > 0) Resume.save(this, page, title.text.toString(), player.currentPosition, player.duration) }
 
     /* ---------- HDR: the decoder draws straight to the screen, so HDR10/HLG/Dolby Vision stay real HDR ---------- */
