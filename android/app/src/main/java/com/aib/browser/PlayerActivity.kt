@@ -280,7 +280,8 @@ class PlayerActivity : Activity() {
             override fun surfaceCreated(h: SurfaceHolder) {
                 if (hdrDirect) return
                 val mode = com.aib.media.Governor.Mode.of(getSharedPreferences("enhance", Context.MODE_PRIVATE).getInt(MediaGlue.PREF_MODE, 0))
-                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode) { s -> ui.post { status.text = s } }.also { r ->
+                val out10 = getSharedPreferences("enhance", Context.MODE_PRIVATE).getBoolean(MediaGlue.PREF_OUT10, true)
+                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode, out10) { s -> ui.post { status.text = s } }.also { r ->
                     r.aiWanted = aiWanted; r.pip = isInPictureInPictureMode && !selfTest
                     if (selfTest) startSelfTest(r)
                     // only while this pipeline is still the current one: a surface destroyed meanwhile released the decoder's surface
@@ -528,6 +529,7 @@ class PlayerActivity : Activity() {
             notes.add("model ${b.width}x${b.height}: ${b.state}" + (if (b.testMs > 0) ", load test ${b.testMs} ms" else "") + (if (b.backend.isNotEmpty()) " (${b.backend})" else ""))
         }
         if (renderer?.enhancer?.available == false) notes.add("NPU runtime not available on this device: GPU path")
+        renderer?.outputNote?.takeIf { it.isNotEmpty() }?.let { notes.add("output: $it") }
         synchronized(log) { log.filter { it.startsWith("[player] SR ") }.takeLast(8) }.forEach { notes.add(it) }
         val text = (stats ?: SelfTestStats()).report(header, notes)
         try { java.io.File(filesDir, "selftest.txt").writeText(text) } catch (e: Exception) { }

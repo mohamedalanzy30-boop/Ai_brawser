@@ -21,6 +21,8 @@ import com.aib.media.Packs
 object MediaGlue {
     /** Player mode (prefs "enhance"): 0 أفضل جودة (default), 1 متوازن, 2 توفير = com.aib.media.Governor.Mode. */
     const val PREF_MODE = "srMode"
+    /** Player output (prefs "enhance"): true (default) = 10-bit window surface + deband/dither shaders where the phone supports it, else the 8-bit output of before; read at every surfaceCreated. */
+    const val PREF_OUT10 = "out10"
     private val modeLabels = arrayOf("أفضل جودة", "متوازن", "توفير")
     @Volatile private var started = false
     private val ui = Handler(Looper.getMainLooper())
@@ -48,6 +50,9 @@ object MediaGlue {
         Ui.Group(a, col, "وضع المعالج العصبي في المشغّل",
             "أفضل جودة: العصبي دائماً، وينتقل لتحسين GPU فقط إذا سخن الجوال كثيراً. متوازن: ينتقل لتحسين GPU عند أول سخونة أو مع توفير الطاقة. توفير: تحسين GPU فقط.")
             .segmented(modeLabels, prefs.getInt(PREF_MODE, 0).coerceIn(0, 2)) { i -> prefs.edit().putInt(PREF_MODE, i).apply() }
+        Ui.Group(a, col, "ألوان المشغّل",
+            "يُخرج الفيديو بدقة 10bit ويُنعّم التدرّجات اللونية (سماء مظلمة، تلاشي) بدل الأشرطة، في مسار GPU ومسار المعالج العصبي. لا يضيف تفاصيل ولا حدّة. يعود تلقائياً إلى 8bit إن لم يدعمه الجوال. يسري من الفيلم القادم.")
+            .toggle("ألوان 10bit بلا أشرطة", prefs.getBoolean(PREF_OUT10, true)) { prefs.edit().putBoolean(PREF_OUT10, it).apply() }
         val prof = DeviceProfiles.current(a)
         Ui.Group(a, col, "المعالج العصبي").apply {
             link("قدرات الجهاز", if (prof.npu) "NPU V${prof.htp}" else "بدون NPU") { showProfile(a) }
