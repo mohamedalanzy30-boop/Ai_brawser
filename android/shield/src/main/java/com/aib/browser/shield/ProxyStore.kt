@@ -58,6 +58,9 @@ private fun keystoreKey(alias: String): SecretKey? = try {
     }.generateKey()
 } catch (e: Exception) { null }
 
+// commit(), not apply(): a proxy the person turned on must still be on after a kill right afterwards (an unwritten "active" would
+// start the next run with direct connections), and a deleted slot must really be gone
+@Suppress("ApplySharedPref")
 class ProxyStore(ctx: Context, private val box: SecretBox = KeystoreBox()) {
     private val p = ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
