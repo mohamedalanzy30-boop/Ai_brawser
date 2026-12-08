@@ -529,6 +529,8 @@ class ProxyUiTest {
         assertTrue("mail and phone never reach the network", c.shouldOverrideUrlLoading(w, App.req("mailto:x@example.com"))); assertNotNull(shadowOf(a).nextStartedActivity)
         assertTrue(c.shouldOverrideUrlLoading(w, App.req("tel:123"))); assertNotNull(shadowOf(a).nextStartedActivity)
         a.proxy.deactivate(); ShadowLooper.idleMainLooper()
+        // no proxy wanted: as before, for the app link the person tapped (an app address the page opens on its own is the click-hijack guard's: AdClickTest)
+        shadowOf(w).setHitTestResult(org.robolectric.shadows.ShadowWebView.createHitTestResult(android.webkit.WebView.HitTestResult.SRC_ANCHOR_TYPE, app))
         assertTrue(c.shouldOverrideUrlLoading(w, App.req(app))); assertNotNull("no proxy wanted: as before", shadowOf(a).nextStartedActivity)
     }
 

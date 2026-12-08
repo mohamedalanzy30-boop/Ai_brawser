@@ -143,6 +143,11 @@ class MainActivity : Activity() {
     /** Open once the adult list is in memory: the first page after a cold start (restored page, link from another app) is
      *  already loading by then and must not slip through an empty list (shouldInterceptRequest waits for it). */
     internal val adultReady = java.util.concurrent.CountDownLatch(1)
+    /** Same for the ad list (320k hosts, read after the adult one): requests of a page with ad blocking on wait for it (awaitAdList, at most 3 s from [adListUntil]). */
+    internal val adsReady = java.util.concurrent.CountDownLatch(1)
+    @Volatile internal var adListUntil = 0L // System.nanoTime() after which nobody waits for the ad list any more
+    /** Click-hijack rules and what pages reported (TapGuard / TapGate.kt). */
+    internal val tapGuard = com.aib.browser.shield.TapGuard { android.os.SystemClock.uptimeMillis() }
     /* ---- list updates: the same public lists the build uses, fetched weekly on Wi-Fi (plain downloads, nothing about you is sent) ---- */
     internal val updatedList by lazy { java.io.File(filesDir, "adhosts.txt") }
     @Volatile internal var updating = false
@@ -326,13 +331,16 @@ class MainActivity : Activity() {
     /* ======================= in-page engine ======================= */
     private fun asset(path: String): String = assets.open(path).bufferedReader().use { it.readText() }
     private val cookieJs by lazy { asset("cookies.js") }
+    /** assets/tapguard.js (click-hijack guard, every frame) with the global pop-up setting in it; its own site switch is __aibOn('pp'). */
+    private val tapAsset by lazy { try { asset("tapguard.js") } catch (e: Exception) { addLog("[AIB] tapguard.js missing: $e"); "" } }
+    private fun tapJs() = tapAsset.replace("true /*AIB_POPUPS*/", on("popups").toString())
     private val bundle by lazy { asset("ort/ort.webgpu.min.js") + "\n;" + asset("engine.js") }
     /** Engine + ONNX Runtime injected at document start into EVERY frame (also embedded players in iframes). */
     internal fun registerScript() { for (w in liveViews()) registerScript(w) }
     internal fun registerScript(w: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         scriptHandlers.remove(w)?.remove()
-        val extra = "\n;if(__aibOn('ck',${on("cookies")})){\n" + cookieJs + "\n}\n;" + PULL_JS + "\n;" + privacyJs() + "\n;" + SHARE_JS
+        val extra = "\n;if(__aibOn('ck',${on("cookies")})){\n" + cookieJs + "\n}\n;" + PULL_JS + "\n;" + privacyJs() + "\n;" + SHARE_JS + "\n;" + tapJs()
         scriptHandlers[w] = WebViewCompat.addDocumentStartJavaScript(w, siteJs() + "\nwindow.__minCfg0=${config()};__minCfg0.enabled=__aibOn('en',__minCfg0.enabled);\n$bundle$extra", setOf("*"))
     }
     /**

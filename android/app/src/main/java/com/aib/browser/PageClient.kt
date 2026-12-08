@@ -36,6 +36,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
             if (a.isAdult(u.host)) { a.blocked++; return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), a.blockedHtml(u.host).byteInputStream()) }
         }
         val ph = a.tabHost(view); val ab = a.adblockFor(ph) // the rule of the page's site (site settings / «الموقع لا يعمل؟»)
+        if (ab) a.awaitAdList() // the first page after a cold start loads while the 320k-host list is still being read: wait for it (here: WebView's network thread, at most 3 s)
         if (!(ab && a.isAd(u.host))) a.noteMedia(view, request)
         // anti-adblock libraries are often served from the site itself: answer them with a stand-in that says "no blocker"
         if (ab && !request.isForMainFrame && Stealth.isAntiAdblock(u.toString())) return a.fakeResponse(request)
@@ -138,19 +139,18 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
             if (a.popupsFor(a.tabHost(view)) && (!req.hasGesture() || req.url.toString().contains("package=com.android.chrome"))) {
                 a.popupsBlocked++; a.addLog("[AIB] blocked app redirect $scheme://${req.url.host}"); return true
             }
+            if (a.tapStops(view, req)) return true // a tap that was not on this link (a ghost layer, a script): «حُظر انتقال إلى …»
             a.openInApp(req.url.toString(), view, req.hasGesture()); return true
         }
         if (req.isForMainFrame && a.isAdult(req.url.host)) { a.blockedPage(req.url.host, view); return true }
+        val ph = a.tabHost(view)
+        // pop-under / redirect ads: a frame or the page jumping to an ad host is dropped (before the tracking cleaner below: it reloads an address by itself, which nobody checks)
+        if (a.adblockFor(ph) && a.isAd(req.url.host) && !a.isAd(ph)) { a.blocked++; a.addLog("[AIB] blocked ad redirect ${req.url.host}"); return true }
+        // another site after a tap that was not on that link, or (a film on the page) with no tap at all: an ad redirect (TapGuard)
+        if (req.isForMainFrame && a.tapStops(view, req)) return true
         if (req.isForMainFrame && a.on("protect")) { // tracking parameters off, http -> https: load() does both
             val upgrade = scheme == "http" && !req.isRedirect && req.url.host !in a.noHttps
             if (upgrade || UrlCleaner.cleanUrl(req.url) != null) { a.load(req.url.toString(), view, upgrade = !req.isRedirect); return true }
-        }
-        val ph = a.tabHost(view)
-        // pop-under / redirect ads: a frame or the page jumping to an ad host is dropped
-        if (a.adblockFor(ph) && a.isAd(req.url.host) && !a.isAd(ph)) { a.blocked++; a.addLog("[AIB] blocked ad redirect ${req.url.host}"); return true }
-        // while a video page is open, a jump to another site that nobody tapped is an ad redirect
-        if (a.popupsFor(ph) && req.isForMainFrame && !req.hasGesture() && !req.isRedirect && a.videoPlaying && view === a.web && a.site(req.url.host) != a.site(ph)) {
-            a.popupsBlocked++; a.addLog("[AIB] blocked redirect -> ${req.url.host}"); return true
         }
         if (req.isForMainFrame) { a.applySite(view, req.url.host); if (view === a.web) a.mainTarget = req.url.toString() } // dark mode / cookies / desktop of the site about to open
         return false

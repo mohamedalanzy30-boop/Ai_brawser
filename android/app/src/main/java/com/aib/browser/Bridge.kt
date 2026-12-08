@@ -32,6 +32,17 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
         if (w > 0 && h > 0) { val r = w.toDouble() / h; a.videoAspect = if (r > 2.39) android.util.Rational(239, 100) else if (r < 0.42) android.util.Rational(42, 100) else android.util.Rational(w, h) }
         a.ui.post { a.keepScreenOn(playing); a.updatePipParams(); if (playing) a.setBarCollapsed(true) } // the bar steps aside for the film
     }
+    /**
+     * assets/tapguard.js: a tap landed on an invisible link / window (any frame can say so). A NOTICE only: «حُظر انتقال إلى …» with «فتح», and that
+     * address stops counting as a tapped link for a few seconds. Needs a real touch in the last 3 s and the tab on screen; nothing it says lets anything through.
+     */
+    @android.webkit.JavascriptInterface fun tapBlocked(url: String) {
+        if (front() && a.touchedWithin(3_000)) a.tapNotice(owner, url)
+    }
+    /** assets/tapguard.js: the person submitted a GET form (a trusted submit after a tap on its button / Enter): that form's site may be opened by that one navigation, for 5 s. */
+    @android.webkit.JavascriptInterface fun tapForm(action: String) {
+        if (front() && a.touchedWithin(3_000) && action.length <= 2000) a.tapGuard.noteForm(action)
+    }
     /** brightness / volume belong to the swipe gestures of the extra player tools: nothing happens unless those are on, a
      *  film plays in the tab on screen and the browser is in front; one call moves at most [MAX_STEP] */
     private fun gestureOk() = a.resumed && front() && a.videoPlaying && a.on("gestures")

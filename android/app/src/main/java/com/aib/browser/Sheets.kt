@@ -149,7 +149,7 @@ internal fun MainActivity.showSettings() {
             (proxy.appNote()?.let { " وكذلك قوائم الحظر والمشغّل الأصلي وحزم المعالج العصبي: $it." } ?: "") else null).apply {
             link("الوسيط (Proxy)", proxy.statusLabel()) { dlg.dismiss(); showProxy() }
             toggle("حظر الإعلانات والمتتبعات", on("adblock")) { set("adblock", it); adblockOn = it; registerScript() }
-            toggle("منع النوافذ المنبثقة والتحويلات", on("popups")) { set("popups", it) }
+            toggle("منع النوافذ المنبثقة والتحويلات", on("popups")) { set("popups", it); registerScript() }
             toggle("حماية متقدمة: تصفح آمن، HTTPS، إزالة روابط التتبع", on("protect")) { set("protect", it); for (w in liveViews()) applySafeBrowsing(w) }
             toggle("حجب المحتوى غير اللائق", on("adult")) { set("adult", it); adultOn = it; if (it && adultHosts.isEmpty()) Thread { adultHosts = loadList("adulthosts.txt") }.start() }
             web.url?.takeIf { isWebPage(it) }?.let { Uri.parse(it).host }?.let { h ->
