@@ -544,12 +544,14 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // problems log, crash handler, last-run exit report, crash-loop guard and freeze watchdog start in AibApp
         super.onCreate(savedInstanceState)
+        // a browser started by a link (LinkActivity) is the root of its task with that link's intent, so Android answers the
+        // launcher icon with a second browser on top of it instead of just showing the task: this one steps aside
+        if (!isTaskRoot && intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) { steppedAside = true; finish(); return }
         MediaGlue.init(this) // device profile (re-measured after an app / system update), NPU pack list
         adblockOn = on("adblock"); adultOn = on("adult")
         if (android.os.Build.VERSION.SDK_INT >= 33)
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
-                // nothing left to step back: like the system default, the launcher copy goes to the background (keeps its tabs), a copy opened from a link closes
-                if (!goBackOnce()) leaveApp(isTaskRoot && intent?.action == Intent.ACTION_MAIN)
+                onBack()
             }
 
         content = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
@@ -591,10 +593,14 @@ class MainActivity : Activity() {
         // it stays in its tab (asleep), a new tab with the start page goes on screen
         val safe = StartGuard.safeMode && !safeStartDone
         if (safe) safeStartDone = true
+        // a link opens once: when Android recreates the browser (from recents after closing it in the background, or after a
+        // configuration change) the same link intent comes back, and then the session continues instead of another tab for it
+        val fromHistory = savedInstanceState != null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        val link = intent?.dataString?.takeIf { !fromHistory && (it.startsWith("http://") || it.startsWith("https://")) }
         val start = {
             when {
                 restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks the start page)
-                intent?.dataString != null -> openLinkAtStart(intent.dataString!!)
+                link != null -> openLinkAtStart(link)
                 safe -> openLinkAtStart(StartPage.URL)
                 !restoreSession() -> go(StartPage.URL)
             }
@@ -685,6 +691,12 @@ class MainActivity : Activity() {
         mediaByView.remove(w); subsByView.remove(w)
         (w.parent as? ViewGroup)?.removeView(w)
         try { w.stopLoading(); w.destroy() } catch (e: Exception) { }
+    }
+    /** A link tapped in another app while the browser runs (through LinkActivity): it opens in a new tab, as at start. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); setIntent(intent)
+        val link = intent.dataString?.takeIf { intent.action == Intent.ACTION_VIEW && (it.startsWith("http://") || it.startsWith("https://")) } ?: return
+        newTab(link) // back on its first page has nothing to step back to: the browser goes to the background and that app shows again
     }
     /** A link from another app opens in a new tab; the tabs that were open stay (the old page sleeps, nothing extra loads). */
     private fun openLinkAtStart(url: String) {
@@ -831,8 +843,12 @@ class MainActivity : Activity() {
     /** Settings > عام > «اختبار الذكاء الاصطناعي»: the built-in 360p clip through the native player, with a copyable report. */
     private fun openSelfTest() = startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_SELFTEST, true))
 
-    /** Back with nothing left to go back to: the browser is left. With "clear on exit" on, cookies and site data are cleared now
-     *  (the launcher copy only goes to the background, so onDestroy never ran and nothing was cleared before). */
+    /**
+     * Back with nothing left to go back to: the browser is left. Its own task (opened from the launcher or, through LinkActivity,
+     * by a link) goes to the background with its tabs, like the system default, and Android shows what was there before: the
+     * app a link came from. A copy that another app started inside its own task closes. With "clear on exit" on, cookies and
+     * site data are cleared now (going to the background never runs onDestroy, so nothing was cleared before).
+     */
     private fun leaveApp(toBackground: Boolean) {
         if (on("clearOnExit")) try {
             clearSiteData(); prefs.edit().putBoolean("clearPending", false).apply() // tabs and the session are kept, only what sites stored goes
@@ -2102,19 +2118,24 @@ class MainActivity : Activity() {
         if (cur <= 0) return false
         val here = list.currentItem?.url?.substringBefore('#')
         var i = cur - 1
-        while (i > 0) {
+        while (i >= 0) {
             val u = list.getItemAtIndex(i).url
             if (u.substringBefore('#') != here && !isAd(Uri.parse(u).host)) break
             i--
         }
+        // only copies of this page (redirects) or ads behind it: nothing to go back to, so this press leaves the browser
+        // (stepping to entry 0 anyway looked like a press that did nothing)
+        if (i < 0) return false
         web.goBackOrForward(i - cur)
         return true
     }
+    /** One back press: one step back, or the browser is left (see [leaveApp]). */
+    private fun onBack() { if (!goBackOnce()) leaveApp(isTaskRoot) }
     // Back: Android 13+ delivers it through the back dispatcher registered in onCreate (from targetSdk 36 the old key /
     // onBackPressed path is gone there); Android 12 and older still call onBackPressed.
     @Deprecated("Android 12 and older only")
     @SuppressLint("GestureBackNavigation") // Android 13+ goes through onBackInvokedDispatcher (onCreate); this is the path before it
-    override fun onBackPressed() { if (!goBackOnce()) leaveApp(isTaskRoot && intent?.action == Intent.ACTION_MAIN) }
+    override fun onBackPressed() { onBack() }
 
     /* ======================= stale page: the site's own files come back as HTML ======================= */
     // A page shown from the cache (a restored session, back/forward) whose session token or anti-bot cookie has expired:
@@ -2180,6 +2201,8 @@ class MainActivity : Activity() {
         /** Safe start is done once per process (recreate() after a page crash must not open another new tab). */
         @Volatile var safeStartDone = false
     }
+    /** This copy finished in onCreate (launcher icon over a task a link started): nothing was set up, so nothing to clear or close. */
+    private var steppedAside = false
 
-    override fun onDestroy() { downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
+    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
 }
