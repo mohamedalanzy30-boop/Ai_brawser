@@ -302,7 +302,17 @@ class MainActivity : Activity() {
     /** sites where the native player could not play the video: they stay in the page player for this session */
     private val noNative = java.util.Collections.synchronizedSet(HashSet<String?>())
     private var nativeHost: String? = null
-    private var nativeOpen = false
+    @Volatile private var nativeOpen = false // also read on the JavaScript bridge thread
+    /** on screen and in front (onResume .. onPause): bridge calls that act on the phone are ignored otherwise */
+    @Volatile private var resumed = false
+    @Volatile private var lastNativeAt = 0L
+    /** The page's bridge may open the native player only while the browser is in front (Android may drop a start from the
+     *  background, and nativeOpen would stay set), never on top of itself and at most once every 2 s. */
+    private fun nativeAllowed(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!resumed || nativeOpen || picking || now - lastNativeAt < 2000) return false
+        lastNativeAt = now; return true
+    }
     /** fetches candidate playlists (StreamPick) off the UI thread */
     private val pickIo = java.util.concurrent.Executors.newFixedThreadPool(4)
     @Volatile private var picking = false
@@ -372,15 +382,21 @@ class MainActivity : Activity() {
             .putExtra(PlayerActivity.EXTRA_DATA_SAVER, on("dataSaver") && MediaGlue.realtime360(this)), PLAYER_REQ)
     }
 
-    /** Small bridge for the in-page player controls. Every method is harmless if a page calls it. */
+    /**
+     * Small bridge for the in-page player controls. Every frame of every site (ads in iframes too) can call it, so each method
+     * is harmless if a page calls it, and limited to what the engine needs.
+     */
     inner class Bridge(private val owner: WebView) {
         /** pages in background tabs cannot open the player, keep the screen on or enter PiP */
         private fun front() = owner === web
-        @android.webkit.JavascriptInterface fun openNative(src: String, pos: Double, dur: Double) { ui.post { if (front()) this@MainActivity.openNative(src, pos, dur) } }
+        @android.webkit.JavascriptInterface fun openNative(src: String, pos: Double, dur: Double) {
+            if (front() && nativeAllowed()) ui.post { if (front()) this@MainActivity.openNative(src, pos, dur) }
+        }
         /** auto mode: only switches when a real video address is known; otherwise the page keeps playing */
         @android.webkit.JavascriptInterface fun autoNative(src: String, pos: Double, dur: Double): Boolean {
             if (!front() || !on("autoNative") || pageHost in noNative) return false
             if (!src.startsWith("http") && media.isEmpty()) return false
+            if (!nativeAllowed()) return false
             ui.post { this@MainActivity.openNative(src, pos, dur) }
             return true
         }
@@ -394,10 +410,15 @@ class MainActivity : Activity() {
             if (w > 0 && h > 0) { val r = w.toDouble() / h; videoAspect = if (r > 2.39) android.util.Rational(239, 100) else if (r < 0.42) android.util.Rational(42, 100) else android.util.Rational(w, h) }
             ui.post { keepScreenOn(playing); updatePipParams(); if (playing) setBarCollapsed(true) } // the bar steps aside for the film
         }
+        /** brightness / volume belong to the swipe gestures of the extra player tools: nothing happens unless those are on, a
+         *  film plays in the tab on screen and the browser is in front; one call moves at most [MAX_STEP] */
+        private fun gestureOk() = resumed && front() && videoPlaying && on("gestures")
+        private val MAX_STEP = 0.2f
         @android.webkit.JavascriptInterface fun brightness(delta: Float): Float {
             val lp = window.attributes
             val cur = if (lp.screenBrightness < 0) try { android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f } catch (e: Exception) { 0.5f } else lp.screenBrightness
-            val v = (cur + delta).coerceIn(0.02f, 1f)
+            if (!gestureOk() || delta.isNaN()) return cur
+            val v = (cur + delta.coerceIn(-MAX_STEP, MAX_STEP)).coerceIn(0.02f, 1f)
             ui.post { window.attributes = window.attributes.also { it.screenBrightness = v } }
             return v
         }
@@ -405,7 +426,9 @@ class MainActivity : Activity() {
             val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
             val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
             val cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
-            val next = (cur + Math.round(delta * max)).coerceIn(0, max)
+            if (max <= 0) return 0f
+            if (!gestureOk() || delta.isNaN()) return cur.toFloat() / max
+            val next = (cur + Math.round(delta.coerceIn(-MAX_STEP, MAX_STEP) * max)).coerceIn(0, max)
             if (next != cur) am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, next, 0)
             return next.toFloat() / max
         }
@@ -2295,7 +2318,8 @@ class MainActivity : Activity() {
         snack("أكمل من ${(t / 60).toInt()}:${"%02d".format((t % 60).toInt())}")
     }
 
-    override fun onPause() { ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
+    override fun onResume() { super.onResume(); resumed = true }
+    override fun onPause() { resumed = false; ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { saveSession(); saveBlocked(); if (on("clearOnExit") && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
     override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers(); pollBadge() }
     private companion object {
