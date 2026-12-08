@@ -49,6 +49,17 @@ data class ProxyConfig(val slot: Int, val type: ProxyType, val host: String, val
         return norm(requestingHost) == h || norm(requestingAddress) == h
     }
 
+    /** WebView names the host that asks for a password (maybe with ":port", IPv6 in brackets): is it this proxy's? */
+    fun isHost(raw: String?): Boolean {
+        var x = raw?.trim()?.lowercase() ?: return false
+        if (x.startsWith("[")) {
+            val e = x.indexOf(']'); if (e < 0) return false
+            val rest = x.substring(e + 1); if (rest.isNotEmpty() && rest != ":$port") return false
+            x = x.substring(1, e)
+        } else if (x.count { it == ':' } == 1) { if (x.substringAfter(':') != "$port") return false; x = x.substringBefore(':') }
+        return x == host
+    }
+
     /** everything except the password and the user name's meaning: "1;http;proxy.example.com;8080;<user>" (percent-encoded fields) */
     fun encodePublic() = listOf("1", type.tag, pct(host), "$port", pct(user)).joinToString(";")
 

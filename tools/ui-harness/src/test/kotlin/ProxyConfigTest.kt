@@ -151,6 +151,14 @@ class ProxyConfigTest {
         g.off(); assertFalse(g.blocksWeb); assertFalse(g.blocksApp)
     }
 
+    @Test fun socks5HoldsBackTheAppsOwnConnectionsButNotThePages() {
+        val g = ProxyGate(); val gen = g.want(ProxyConfig(1, ProxyType.SOCKS5, "s.example.com", 1080)); g.applied(gen)
+        assertTrue("Android's HTTP client resolves names here before it talks SOCKS", g.blocksApp)
+        assertFalse("WebView's own SOCKS5 resolves at the proxy: pages work", g.blocksWeb)
+        val h = ProxyGate(); h.applied(h.want(ProxyConfig(1, ProxyType.HTTP, "h.example.com", 3128)))
+        assertFalse("an HTTP proxy is given the name and resolves it", h.blocksApp)
+    }
+
     @Test fun authAnswersAreLimitedToTwoPerKey() {
         var now = 1_000L
         val t = AuthTries(2, 30_000) { now }
@@ -166,6 +174,14 @@ class ProxyConfigTest {
         assertTrue(c.isEndpoint("proxy.example.com", null, 3128)); assertTrue(c.isEndpoint(null, "PROXY.example.com", 3128))
         assertFalse(c.isEndpoint("proxy.example.com", null, 8080)); assertFalse(c.isEndpoint("other.example.com", "9.9.9.9", 3128)); assertFalse(c.isEndpoint(null, null, 3128))
         assertTrue(ok("2001:db8::1", "80").isEndpoint("[2001:db8::1]", null, 80))
+    }
+
+    @Test fun webViewNamesTheProxyByHostOnly() {
+        val c = ok("proxy.example.com", "3128")
+        assertTrue(c.isHost("proxy.example.com")); assertTrue(c.isHost("Proxy.Example.com:3128")); assertTrue(c.isHost(" proxy.example.com "))
+        assertFalse(c.isHost("proxy.example.com:8080")); assertFalse(c.isHost("example.com")); assertFalse(c.isHost("evil-proxy.example.com")); assertFalse(c.isHost(null)); assertFalse(c.isHost(""))
+        val v6 = ok("2001:db8::1", "80")
+        assertTrue(v6.isHost("[2001:db8::1]")); assertTrue(v6.isHost("[2001:db8::1]:80")); assertTrue(v6.isHost("2001:db8::1")); assertFalse(v6.isHost("[2001:db8::1]:81")); assertFalse(v6.isHost("[2001:db8::1"))
     }
 
     @Test fun hostParserDoesNoLookups() {

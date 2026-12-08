@@ -38,8 +38,13 @@ class ProxyGate {
     val wanted get() = phase != Phase.OFF
     /** WebView requests must not reach the network now */
     val blocksWeb get() = phase == Phase.APPLYING || phase == Phase.FAILED
-    /** the app's own connections (fonts, list updates, the native player, downloads of packs) must not go out at all */
-    val blocksApp get() = wanted && config == null
+    /**
+     * the app's own java.net connections (list updates, playlist probes, the native player, NPU packs) must not go out at all:
+     * the proxy's settings are unusable, or it is SOCKS5. Android's bundled HTTP client looks up the target's name on this phone
+     * before it talks SOCKS (only an HTTP proxy gets the name to resolve), which would show every site name to the local
+     * network; WebView does not do that, so pages still work through SOCKS5.
+     */
+    val blocksApp get() = wanted && config.let { it == null || it.type == ProxyType.SOCKS5 }
     /** the value of `__AIB_RELAY_ONLY` that the WebRTC guard script gets: true whenever a proxy is wanted */
     val relayOnly get() = wanted
 

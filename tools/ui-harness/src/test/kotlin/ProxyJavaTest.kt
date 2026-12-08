@@ -79,7 +79,8 @@ class ProxyJavaTest {
         assertTrue("the proxy's own name is not looked up here", a.isUnresolved)
         assertEquals("proxy.example.com", a.hostString); assertEquals(3128, a.port)
         gate.want(cfg("127.0.0.1", 1080, ProxyType.SOCKS5))
-        assertEquals(Proxy.Type.SOCKS, sel.select(u)[0].type())
+        val socks = sel.select(u); assertEquals("SOCKS5: the app's own connections are held back (see socks5HoldsBackTheAppsOwnConnections)", 1, socks.size)
+        assertTrue((socks[0].address() as InetSocketAddress).hostString.endsWith(".invalid"))
         gate.broken(ProxyGate.Reason.BAD_CONFIG)
         val dead = sel.select(u); assertEquals(1, dead.size); assertTrue((dead[0].address() as InetSocketAddress).hostString.endsWith(".invalid"))
         gate.off(); assertEquals(listOf(Proxy.NO_PROXY), sel.select(u))
@@ -194,8 +195,7 @@ class ProxyJavaTest {
     @Test fun socks5ReceivesTheHostNameNotAnAddress() {
         val asked = CopyOnWriteArrayList<String>()
         val p = socks(asked)
-        gate.want(cfg("127.0.0.1", p.port, ProxyType.SOCKS5)).also { gate.applied(it) }
-        val proxy = AppProxySelector(gate, null).select(URI("http://x/"))[0]
+        val proxy = AppProxySelector.proxyOf(cfg("127.0.0.1", p.port, ProxyType.SOCKS5)) // what the connection test hands to java.net
         assertEquals(Proxy.Type.SOCKS, proxy.type())
         // what connecting code must do: hand the proxy an UNRESOLVED target (ATYP 3 = domain name, resolved by the proxy)
         Socket(proxy).use { s ->
@@ -207,15 +207,20 @@ class ProxyJavaTest {
         assertEquals(listOf("atyp=3 name=remote-only.invalid port=80"), asked.toList())
     }
 
-    @Test fun httpUrlConnectionOverSocks5LetsTheProxyResolveToo() {
+    /**
+     * The JVM's HttpURLConnection hands SOCKS5 the name (the test above), but Android's bundled client looks the name up on the
+     * phone first, so over SOCKS5 the app's own connections are not made at all: they hit the dead end, the SOCKS server sees nothing.
+     */
+    @Test fun socks5HoldsBackTheAppsOwnConnections() {
         val asked = CopyOnWriteArrayList<String>()
         val p = socks(asked)
         gate.want(cfg("127.0.0.1", p.port, ProxyType.SOCKS5)).also { gate.applied(it) }
+        assertTrue(gate.blocksApp)
         ProxySelector.setDefault(AppProxySelector(gate, null))
         val c = URL("http://socks-target.invalid:8081/z").openConnection() as HttpURLConnection
-        c.connectTimeout = 4000; c.readTimeout = 4000
-        assertEquals(204, c.responseCode)
-        assertEquals(listOf("atyp=3 name=socks-target.invalid port=8081"), asked.toList())
+        c.connectTimeout = 2000; c.readTimeout = 2000
+        try { c.responseCode; org.junit.Assert.fail("the connection must not be made") } catch (e: java.io.IOException) { }
+        assertTrue("the proxy was never asked", asked.isEmpty())
     }
 
     // ---- the password box ----

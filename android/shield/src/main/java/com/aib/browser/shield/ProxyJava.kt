@@ -23,14 +23,16 @@ import java.util.concurrent.TimeUnit
  * Process-wide selector. While no proxy is wanted it hands every question to the selector that was there before; while one is
  * wanted every connection goes to it (and only to it: a list with a single entry has no direct fallback); if a proxy is
  * wanted but its configuration is unreadable, every connection goes to a host that cannot exist, so it fails.
- * The proxy's address is unresolved: this code never looks it up itself, and for SOCKS5 the target host name is what the
- * connecting code hands to the proxy (the proxy resolves it).
+ * The proxy's address is unresolved: this code never looks it up itself. SOCKS5 is the exception that goes to the same dead end
+ * ([ProxyGate.blocksApp]): Android's bundled HTTP client resolves the target name here before talking SOCKS, so the app's own
+ * connections are not made over SOCKS5 at all (the person is told; an HTTP proxy gets the name and resolves it itself).
  */
 class AppProxySelector(private val gate: ProxyGate, private val delegate: ProxySelector?) : ProxySelector() {
     override fun select(uri: URI?): List<Proxy> {
         if (uri == null) throw IllegalArgumentException("uri is null")
         if (!gate.wanted) return delegate?.select(uri) ?: listOf(Proxy.NO_PROXY)
-        val c = gate.config ?: return listOf(BLACKHOLE)
+        val c = gate.config
+        if (c == null || c.type == ProxyType.SOCKS5) return listOf(BLACKHOLE)
         return listOf(proxyOf(c))
     }
     override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: java.io.IOException?) { if (!gate.wanted) delegate?.connectFailed(uri, sa, ioe) }
