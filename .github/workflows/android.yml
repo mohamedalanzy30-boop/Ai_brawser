@@ -32,8 +32,18 @@ jobs:
           # the WebGPU bundle only loads the asyncify build; the other three variants were 60 MB of dead weight
           cp package/dist/ort-wasm-simd-threaded.asyncify.mjs package/dist/ort-wasm-simd-threaded.asyncify.wasm ort/
           rm -rf package onnxruntime-web-*.tgz
-          curl -fL -o model/realesr-general-x4v3.onnx \
-            https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx
+          # SR model, pinned by its sha256 = the copy every released APK has shipped (assets/model/realesr-general-x4v3.onnx,
+          # 4866417 bytes; checked in the `latest` APK of 2026-12-02): if the file on Hugging Face ever changes, the build stops
+          # instead of quietly shipping another model. Revision, Hugging Face commit and sha256 go to the job summary.
+          MODEL_REV=main
+          MODEL_SHA256=1940a93ee08283a0a7286183186357b1688fe9fa8ede74604b424586aaddf112
+          curl -fL -D "$RUNNER_TEMP/model.headers" -o model/realesr-general-x4v3.onnx \
+            "https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/$MODEL_REV/realesr-general-x4v3.onnx"
+          MODEL_COMMIT=$(grep -i '^x-repo-commit:' "$RUNNER_TEMP/model.headers" | head -n1 | awk '{print $2}' | tr -d '\r')
+          MODEL_SHA=$(sha256sum model/realesr-general-x4v3.onnx | cut -d' ' -f1)
+          echo "### App assets" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SR model: revision \`$MODEL_REV\`, Hugging Face commit \`${MODEL_COMMIT:-unknown}\`, sha256 \`$MODEL_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          [ "$MODEL_SHA" = "$MODEL_SHA256" ] || { echo "::error::SR model sha256 $MODEL_SHA is not the pinned $MODEL_SHA256 (the file on Hugging Face changed)"; exit 1; }
           # fixed-size copy of the SR model for the NPU (native player); it takes the video at its own size and returns 2560x1440
           # (the NPU scales the 4x result to the screen). Only 640x360: measured on the S25 Ultra NPU, 854x480 / 960x540 / 1174x660
           # take 61-397 ms per frame with every model kind (W8A8, A16W8, fp16), above the player's 55 ms load gate, so they were
@@ -55,19 +65,23 @@ jobs:
             done && [ -s "$RUNNER_TEMP/calib.rgb" ] &&
             for S in $SIZES; do
               python3 "$GITHUB_WORKSPACE/tools/quantize_qnn.py" model/realesr-x4v3-$S.onnx "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S-a16w8.onnx 640x360 || exit 1; done &&
-            rm -f model/*.pre.onnx ) || { echo "::warning::quantized models skipped"; rm -f model/*-a16w8.onnx model/*.pre.onnx; }
+            rm -f model/*.pre.onnx ) || { echo "::warning::quantized models skipped"; rm -f model/*-a16w8.onnx model/*.pre.onnx
+              echo "- **A16W8 NPU models: skipped** (calibration frames or quantization failed)" >> "$GITHUB_STEP_SUMMARY"; }
           # W8A8 QAT copies (no 4x4 squares, measured on the S25 Ultra NPU: amplitude 0.42, PSNR 42.3 dB, 25 ms at 360p):
           # quantize each size to W8A8, then put in the integers + encodings trained and measured with the 64x64 model (tools/srq)
           ( pip install --quiet --only-binary=:all: onnxruntime==1.29.0 numpy && [ -s "$RUNNER_TEMP/calib.rgb" ] &&
             for S in $SIZES; do
               python3 "$GITHUB_WORKSPACE/tools/srq/quantize.py" --act 8 --frames "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S.onnx:"$RUNNER_TEMP/w8-$S.onnx" &&
               python3 "$GITHUB_WORKSPACE/tools/srq/transplant.py" "$GITHUB_WORKSPACE/tools/srq/models/x4v3-w8a8-qat-64.onnx" "$RUNNER_TEMP/w8-$S.onnx" model/realesr-x4v3-$S-w8a8qat.onnx || exit 1; done
-          ) || { echo "::warning::W8A8 QAT models skipped"; rm -f model/*-w8a8qat.onnx; }
+          ) || { echo "::warning::W8A8 QAT models skipped"; rm -f model/*-w8a8qat.onnx
+                 echo "- **W8A8 QAT NPU models: skipped** (calibration frames, quantization or transplant failed)" >> "$GITHUB_STEP_SUMMARY"; }
           # the float (fp16) copy was only the input of the two steps above: on the NPU it takes 73-79 ms at 360p (S25 Ultra),
           # above the 55 ms gate, and the Snapdragon 888 (HTP v68) has no fp16. Kept only if both quantized copies failed.
           for S in $SIZES; do
             if [ -s model/realesr-x4v3-$S-w8a8qat.onnx ] || [ -s model/realesr-x4v3-$S-a16w8.onnx ]; then rm -f model/realesr-x4v3-$S.onnx; fi; done
           ls -la model/
+          # which model kinds this APK really carries (a skipped quantization is otherwise one warning among many)
+          echo "- models in the APK: $(cd model && echo *.onnx)" >> "$GITHUB_STEP_SUMMARY"
           # ad/tracker host list (StevenBlack/hosts, MIT), bundled so blocking needs no network at runtime
           # + HaGeZi Pro (GPL-3.0): covers the pop-under / redirect ad networks used by movie sites
           { curl -fsSL https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts \
