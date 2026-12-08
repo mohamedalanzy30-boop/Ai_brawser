@@ -252,6 +252,12 @@ class NpuEnhancer(
         bk.state = State.SLOW; bk.close(); log("[player] SR ${bk.width}x${bk.height} too slow (${emaMs.toInt()}ms > ${budgetMs.toInt()}ms)")
     }
 
+    /** Render thread. */
+    override fun dropFailed(slot: Enhancer.Slot, error: Throwable) {
+        val bk = slot as Bucket
+        bk.state = State.FAILED; bk.close(); log("[player] SR ${bk.width}x${bk.height} NPU error while playing, GPU path from now: ${error.message?.take(160)}")
+    }
+
     /** Render thread. Sets [closed] before anything else: see [load]. */
     override fun close() {
         closed = true

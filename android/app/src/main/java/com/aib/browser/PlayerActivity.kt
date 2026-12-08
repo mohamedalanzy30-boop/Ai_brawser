@@ -54,6 +54,8 @@ class PlayerActivity : Activity() {
             val k = ActionLog.Kind.FALLBACK; val sr = "رفع الدقة بالمعالج العصبي"
             when {
                 s.contains("SR init error") -> ActionLog.problem(k, sr, "تعذّر تشغيل المعالج العصبي، يعمل التحسين على كرت الشاشة\n$s")
+                s.contains("NPU error while playing") -> ActionLog.problem(k, sr, "تعطّل المعالج العصبي أثناء الفيلم، أكمل التحسين على كرت الشاشة\n$s")
+                s.contains(" did not finish in ") -> ActionLog.problem(k, sr, "المعالج العصبي لم يُنهِ اختبار السرعة، يعمل التحسين على كرت الشاشة\n$s")
                 s.contains("too slow") -> ActionLog.problem(k, sr, "المعالج العصبي أبطأ من الفيلم، انتقل لحجم أصغر أو كرت الشاشة\n$s")
                 s.startsWith("[player] SR ") && s.contains(" failed: ") -> ActionLog.problem(k, sr, "النموذج رُفض على هذا المسار، جُرّب البديل\n$s")
                 s.contains("render error") -> ActionLog.problem(ActionLog.Kind.ERROR, "عرض الفيديو", s)
@@ -260,11 +262,12 @@ class PlayerActivity : Activity() {
             override fun surfaceCreated(h: SurfaceHolder) {
                 if (hdrDirect) return
                 val mode = com.aib.media.Governor.Mode.of(getSharedPreferences("enhance", Context.MODE_PRIVATE).getInt(MediaGlue.PREF_MODE, 0))
-                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode) { s -> ui.post { status.text = s } }.also {
-                    it.aiWanted = aiWanted
-                    if (selfTest) startSelfTest(it)
-                    it.start { videoSurface -> ui.post { player.setVideoSurface(videoSurface) } }
-                    val vs = player.videoSize; if (vs.width > 0) it.setVideoSize(vs.width, vs.height, vs.pixelWidthHeightRatio)
+                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode) { s -> ui.post { status.text = s } }.also { r ->
+                    r.aiWanted = aiWanted; r.pip = isInPictureInPictureMode && !selfTest
+                    if (selfTest) startSelfTest(r)
+                    // only while this pipeline is still the current one: a surface destroyed meanwhile released the decoder's surface
+                    r.start { videoSurface -> ui.post { if (renderer === r) player.setVideoSurface(videoSurface) } }
+                    val vs = player.videoSize; if (vs.width > 0) r.setVideoSize(vs.width, vs.height, vs.pixelWidthHeightRatio)
                 }
             }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) { renderer?.setViewSize(w, hh) }
@@ -455,7 +458,10 @@ class PlayerActivity : Activity() {
             enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational((r * 1000).toInt(), 1000)).build())
         } catch (e: Exception) { }
     }
-    override fun onPictureInPictureModeChanged(inPip: Boolean, c: android.content.res.Configuration) { super.onPictureInPictureModeChanged(inPip, c); controls.visibility = if (inPip) View.GONE else View.VISIBLE }
+    override fun onPictureInPictureModeChanged(inPip: Boolean, c: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(inPip, c); controls.visibility = if (inPip) View.GONE else View.VISIBLE
+        renderer?.pip = inPip && !selfTest // GPU path in the small window; the self-test keeps measuring the paths as they are
+    }
     /* ---------- AI self-test (Settings > عام > «اختبار الذكاء الاصطناعي»): the built-in 360p clip through this same player ---------- */
     private var selfTest = false
     private var selfTestDone = false
