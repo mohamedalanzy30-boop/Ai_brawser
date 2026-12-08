@@ -47,6 +47,9 @@ Supported phones: **Galaxy S25 Ultra (Snapdragon 8 Elite, HTP v79)** and **Snapd
 - 2026-12-07: first Colab run got 0 films (Google gtv-videos-bucket now "Access denied") -> notebook downloads Blender films from
   download.blender.org + test-videos.co.uk / samplelib clips and stops if none; BRANCH = ccr-7a282fa1-73rfr9. kaggle/train.py still has the old list.
   Second run died at ~1000 steps (Colab disconnect, nothing saved at ckpt 2000) -> CKPT_EVERY env in run_all.sh, Colab uses 500.
+  Measured on Colab T4 (2026-12-08, strong, lite, one GPU => x4plus teacher on the same GPU, reuse 4): **2370 ms/step, eta 97.5 h** for 150k steps
+  (all three models ~300 h); val step 2000 student vs teacher 32.74 dB (bicubic 31.89). 6 of 8 films (BBB/Sintel old paths 404, fixed).
+  Basil pressed "Save to GitHub" in Colab once: it overwrote the notebook with an older copy (restored in b925edc).
 
 ## Video super-resolution (native player) — how it really works (checked in code 2026-11-29)
 - Model: Real-ESRGAN `realesr-general-x4v3` (SRVGGNetCompact: 34 conv 3x3, 64 ch, PReLU, last conv 48 ch -> PixelShuffle(4) + nearest 4x of the input).
