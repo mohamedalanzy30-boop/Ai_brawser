@@ -1,20 +1,18 @@
-// Aspect: a 16:9 video inside a tall 4:3 element must not be stretched (overlay = real picture rect).
-const { chromium } = require('playwright'); const fs = require('fs'); const path = require('path')
-const ENGINE = path.resolve(__dirname, '../android/app/src/main/assets/engine.js')
-;(async () => {
-  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] })
-  const page = await browser.newPage({ viewport: { width: 800, height: 700 } })
+// Aspect: a 16:9 video inside a 411x319 element must not be stretched: the overlay covers the real picture, per object-fit.
+const { run, check, newPage, engine, canvasVideo } = require('./lib')
+run('aspect: overlay = the real picture rectangle (contain / cover / fill)', async (browser) => {
   for (const fit of ['contain', 'cover', 'fill']) {
-    await page.route('https://test.local/', r => r.fulfill({ contentType: 'text/html', body: `<body style="margin:0"><video id=v autoplay style="width:411px;height:319px;object-fit:${fit}"></video></body>` }))
+    const page = await newPage(browser, `<body style="margin:0"><video id=v style="width:411px;height:319px;object-fit:${fit}"></video></body>`, { viewport: { width: 800, height: 700 } })
     await page.goto('https://test.local/')
-    await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 160; c.height = 90; const x = c.getContext('2d'); setInterval(() => { x.fillStyle = '#48c'; x.fillRect(0, 0, 160, 90) }, 33); const v = document.getElementById('v'); v.srcObject = c.captureStream(30); v.play() })
+    await page.evaluate(canvasVideo, 'v')
     await page.waitForFunction(() => document.getElementById('v').videoWidth > 0)
-    await page.addScriptTag({ content: fs.readFileSync(ENGINE, 'utf8') })
-    await page.evaluate(() => window.__minEnhanceSet({ enabled: true, neural: false, target: 1080 }))
-    await page.waitForTimeout(800)
-    const r = await page.evaluate(() => { const c = document.querySelector('canvas[style*="fixed"]'); const s = c.style; return { left: s.left, top: s.top, w: s.width, h: s.height, clip: s.clipPath, ratio: (parseFloat(s.width) / parseFloat(s.height)).toFixed(3) } })
-    console.log(fit.padEnd(8), JSON.stringify(r))
-    await page.unroute('https://test.local/')
+    await engine(page, { enabled: true, neural: false, target: 1080 })
+    await page.waitForFunction(() => { const c = document.querySelector('canvas[style*="fixed"]'); return c && c.style.display === 'block' }, null, { timeout: 5000 }).catch(() => {})
+    const r = await page.evaluate(() => { const c = document.querySelector('canvas[style*="fixed"]'); const s = c ? c.style : {}; return { display: s.display, left: parseFloat(s.left), top: parseFloat(s.top), w: parseFloat(s.width), h: parseFloat(s.height), clip: s.clipPath } })
+    const ratio = r.w / r.h; const near = (a, b) => Math.abs(a - b) < 0.6
+    if (fit === 'contain') check(r.display === 'block' && near(r.w, 411) && near(r.h, 411 * 9 / 16) && near(r.top, (319 - 411 * 9 / 16) / 2) && !r.clip, 'contain: 411 x 231 picture centred in the element', r)
+    if (fit === 'cover') check(r.display === 'block' && near(r.h, 319) && near(r.w, 319 * 16 / 9) && near(r.left, (411 - 319 * 16 / 9) / 2) && /^inset\(/.test(r.clip), 'cover: 567 x 319 picture clipped to the element', r)
+    if (fit === 'fill') check(r.display === 'block' && near(r.w, 411) && near(r.h, 319) && Math.abs(ratio - 411 / 319) < 0.01, 'fill: the whole element', r)
+    await page.close()
   }
-  await browser.close()
-})()
+})

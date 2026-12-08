@@ -1,0 +1,12 @@
+{
+  "name": "aib-engine-tests",
+  "private": true,
+  "description": "Headless Chromium (Playwright) tests of the page scripts android/app/src/main/assets/engine.js and framebridge.js. Run: npm ci && npm test",
+  "scripts": {
+    "test": "node run.js"
+  },
+  "devDependencies": {
+    "onnxruntime-web": "1.31.1",
+    "playwright": "1.63.0"
+  }
+}
