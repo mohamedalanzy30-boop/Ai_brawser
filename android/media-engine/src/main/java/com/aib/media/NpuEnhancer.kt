@@ -15,7 +15,7 @@ import java.nio.FloatBuffer
 /**
  * Real-ESRGAN general x4v3 on the Snapdragon NPU (ONNX Runtime QNN EP), one fixed-size model per source class.
  * Each model takes the video at its own size and hands back the same 2560x1440 picture.
- * Moved unchanged from PlayerActivity.Renderer: model order W8A8 QAT -> A16W8 -> fp16, compiled copy per chip,
+ * Moved from PlayerActivity.Renderer: model order W8A8 QAT -> A16W8 -> fp16, compiled copy per chip and model content ([NpuCache]),
  * blank-frame speed test (> 55 ms = not used), at most two models kept in memory.
  *
  * @param render the render thread: the speed test runs there because it owns the shared output buffer
@@ -91,10 +91,9 @@ class NpuEnhancer(
             val ob = ByteBuffer.allocateDirect(3 * OUT_W * OUT_H * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
             outTensor = OnnxTensor.createTensor(e, ob, longArrayOf(1, 3, OUT_H.toLong(), OUT_W.toLong())); outBuf = ob
             env = e
-            // compiled copies from older app versions (one name per model before the size classes)
-            ctx.filesDir.listFiles { f -> Regex("sr_ctx_(npu|npu-a16w8)(_\\d+)?\\.onnx").matches(f.name) }?.forEach { it.delete() }
-            // compiled copies made for another chip (restored from a backup of the other phone) or before the chip was in the name
-            ctx.filesDir.listFiles { f -> f.name.startsWith("sr_ctx_") && !f.name.contains("_${Npu.SOC}_") }?.forEach { it.delete() }
+            // compiled copies made for another chip (restored from a backup of the other phone), before the chip was in the name,
+            // and the separate .bin files of copies made before the graph was embedded (Npu.sessionOptions)
+            ctx.filesDir.listFiles { f -> NpuCache.foreign(f.name, Npu.SOC) }?.forEach { it.delete() }
         } catch (x: Throwable) { log("[player] SR init error: ${x.message?.take(200)}") }
     }
 
@@ -118,9 +117,10 @@ class NpuEnhancer(
         for ((be, file) in tries) {
             val t = be.tag
             val bytes = modelBytes(file) ?: continue
-            val tag = "sr_ctx_${t}_${b.width}x${b.height}_${Npu.SOC}_" // compiled for this chip only (Snapdragon 888 and 8 Elite differ)
-            val ctxFile = java.io.File(ctx.filesDir, "$tag${bytes.size}.onnx") // new model in an update = new compiled copy
-            ctx.filesDir.listFiles { f -> f.name.startsWith(tag) && f.name != ctxFile.name }?.forEach { it.delete() }
+            val tag = NpuCache.tag(t, b.width, b.height, Npu.SOC) // compiled for this chip only (Snapdragon 888 and 8 Elite differ)
+            val ctxFile = java.io.File(ctx.filesDir, NpuCache.fileName(tag, bytes)) // named after the model's content: an update gets a new compiled copy
+            // older compiled copies of this model, and the separate .bin files older app versions wrote
+            ctx.filesDir.listFiles { f -> NpuCache.stale(f.name, tag, ctxFile.name) }?.forEach { it.delete() }
             try {
                 // the few layers the NPU cannot run (seen on the phone: the float model) run on the CPU instead of failing the whole model
                 // first run compiles the graph for the NPU (slow) and saves it; later runs load the saved one
