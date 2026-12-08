@@ -84,6 +84,7 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
         val hit = view.hitTestResult
         var tapped = hit.takeIf { it.type == WebView.HitTestResult.SRC_ANCHOR_TYPE }?.extra
         if (hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) view.requestFocusNodeHref(Handler(Looper.getMainLooper()) { m -> tapped = m.data.getString("url"); true }.obtainMessage())
+        if (tapped == null && view === a.web) tapped = a.tapGuard.reportedLink()?.takeIf { it.isNotEmpty() } // the link the page's own guard saw under the finger
         val pw = WebView(a)
         pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = a.web.settings.userAgentString; setSupportMultipleWindows(false) }
         CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
@@ -113,10 +114,10 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
                     link != null && !(strict && a.site(host) != a.site(a.tabHost(view)) && a.hasVideo(view)) -> { a.ui.post { v.destroy(); if (view === a.web) a.newTab(u) else a.load(u, view) }; true }
                     strict && a.site(host) != a.site(a.tabHost(view)) -> {
                         // not an ad host: the person may have wanted it (Chrome's "pop-up blocked" bar): «حُظر انتقال إلى host» with «فتح»
-                        a.ui.post { v.destroy(); if (u.startsWith("http")) a.blockedNav(view, u, "pop-up") else { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up -> $host") } }
+                        a.ui.post { v.destroy(); if (u.startsWith("http")) a.blockedNav(view, u, "pop-up", AllowThen.NEW_TAB) else { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up -> $host") } }
                         true
                     }
-                    else -> { a.load(u, view); a.ui.post { v.destroy() }; true }
+                    else -> { a.load(u, view); if (link == null && strict) a.markChain(view); a.ui.post { v.destroy() }; true } // (a window nobody tapped a link for that loads into the tab: its redirects are judged hop by hop)
                 }
             }
             // without this a crash of the pop-up's page engine closes the whole browser
@@ -139,8 +140,8 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
 
 internal fun MainActivity.sameLink(a: String, b: String) = a.substringBefore('#').trimEnd('/') == b.substringBefore('#').trimEnd('/')
 
-/** a video on the page in [w] (playing on screen, or a stream / file it loaded) */
-internal fun MainActivity.hasVideo(w: WebView) = (w === web && videoPlaying) || mediaOf(w).isNotEmpty()
+/** a film on the page in [w] (playing on screen, or a stream / file THIS page loaded) */
+internal fun MainActivity.hasVideo(w: WebView) = filmOnDoc(w)
 
 /** Addresses a page handles itself; every other scheme (intent:, market:, mailto:, tel:, whatsapp: ...) belongs to an app. */
 internal val webSchemes = setOf("http", "https", "about", "data", "blob", "javascript")

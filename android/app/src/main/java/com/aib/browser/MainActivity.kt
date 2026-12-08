@@ -148,6 +148,15 @@ class MainActivity : Activity() {
     @Volatile internal var adListUntil = 0L // System.nanoTime() after which nobody waits for the ad list any more
     /** Click-hijack rules and what pages reported (TapGuard / TapGate.kt). */
     internal val tapGuard = com.aib.browser.shield.TapGuard { android.os.SystemClock.uptimeMillis() }
+    /** The secret of assets/tapguard.js: put into the script text at registration and sent back with every report (Bridge.tap*), so a page cannot speak for the guard. */
+    internal val tapNonce: String = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    internal fun tapNonceOk(n: String) = java.security.MessageDigest.isEqual(n.toByteArray(), tapNonce.toByteArray())
+    /** Per tab (UI thread): when its current document started (uptime ms), and when a script after a tap that was not on a link started the chain it is in (TapGate.kt). */
+    internal val docStartAt = java.util.WeakHashMap<WebView, Long>()
+    internal val suspectAt = java.util.WeakHashMap<WebView, Long>()
+    /** When each tab last loaded a film (a playlist or video file: noteMedia, any thread), and when the page on screen last said a film plays. */
+    internal val mediaAt = java.util.concurrent.ConcurrentHashMap<WebView, Long>()
+    @Volatile internal var playingAt = 0L
     /* ---- list updates: the same public lists the build uses, fetched weekly on Wi-Fi (plain downloads, nothing about you is sent) ---- */
     internal val updatedList by lazy { java.io.File(filesDir, "adhosts.txt") }
     @Volatile internal var updating = false
@@ -224,6 +233,8 @@ class MainActivity : Activity() {
     /** When a finger last touched the screen: a page's script cannot fake it, so the bridge asks it before it opens the player. */
     @Volatile private var lastTouchAt = -1_000_000L
     internal fun touchedWithin(ms: Long) = android.os.SystemClock.uptimeMillis() - lastTouchAt <= ms
+    /** The finger touched the screen at or after [t] (uptime ms). */
+    internal fun touchedSince(t: Long) = lastTouchAt >= t
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN || ev.actionMasked == android.view.MotionEvent.ACTION_UP) lastTouchAt = android.os.SystemClock.uptimeMillis()
         return super.dispatchTouchEvent(ev)
@@ -285,6 +296,7 @@ class MainActivity : Activity() {
             if (upgrade && c.scheme == "http" && host != null && host !in noHttps) { upgraded.add(host); c = c.buildUpon().scheme("https").build(); upgradedUrl[w] = c.toString() }
             if (c !== p) u = c.toString() // unchanged addresses load exactly as given
         }
+        suspectAt.remove(w) // an address the app opens (typed, history, bookmark, a link from another app) starts a trusted chain
         applySite(w, Uri.parse(u).host); if (w === web) mainTarget = u; w.loadUrl(u, privacyHeaders())
     }
 
@@ -333,7 +345,7 @@ class MainActivity : Activity() {
     private val cookieJs by lazy { asset("cookies.js") }
     /** assets/tapguard.js (click-hijack guard, every frame) with the global pop-up setting in it; its own site switch is __aibOn('pp'). */
     private val tapAsset by lazy { try { asset("tapguard.js") } catch (e: Exception) { addLog("[AIB] tapguard.js missing: $e"); "" } }
-    private fun tapJs() = tapAsset.replace("true /*AIB_POPUPS*/", on("popups").toString())
+    private fun tapJs() = tapAsset.replace("true /*AIB_POPUPS*/", on("popups").toString()).replace("'AIB_NONCE'", "'$tapNonce'")
     private val bundle by lazy { asset("ort/ort.webgpu.min.js") + "\n;" + asset("engine.js") }
     /** Engine + ONNX Runtime injected at document start into EVERY frame (also embedded players in iframes). */
     internal fun registerScript() { for (w in liveViews()) registerScript(w) }
@@ -470,7 +482,7 @@ class MainActivity : Activity() {
     private fun disposeWebView(w: WebView) {
         proxy.dropGuard(w)
         scriptHandlers.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
-        mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w)
+        mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); mediaAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)
         (w.parent as? ViewGroup)?.removeView(w)
         try { w.stopLoading(); w.destroy() } catch (e: Exception) { }
     }

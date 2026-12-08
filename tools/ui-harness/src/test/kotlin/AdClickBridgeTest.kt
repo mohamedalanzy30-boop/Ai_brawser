@@ -53,41 +53,43 @@ class AdClickBridgeTest {
     private fun texts(a: MainActivity) = App.texts(a.window.decorView)
     private fun notice(a: MainActivity, host: String) = texts(a).contains("حُظر انتقال إلى $host")
     private fun blockedCount(a: MainActivity) = App.get<Int>(a, "popupsBlocked")
+    /** the secret the app put into its own script: a page cannot read it */
+    private fun nonce(a: MainActivity) = App.get<String>(a, "tapNonce")
 
     /* ---- what the page may tell the app ---- */
     @Test fun anInvisibleLayerReportShowsTheNoticeOnlyAfterATouchOnTheTabOnScreen() {
-        val a = start(); val b = App.bridge(a)
-        b.tapBlocked(AD); ShadowLooper.idleMainLooper()
+        val a = start(); val b = App.bridge(a); val n = nonce(a)
+        b.tapBlocked(AD, n); ShadowLooper.idleMainLooper()
         assertEquals("no touch: a page cannot make the app say anything", 0, blockedCount(a)); assertFalse(notice(a, "rotating-ads-4821.example"))
         touch(a); ShadowLooper.idleMainLooper(4, TimeUnit.SECONDS)
-        b.tapBlocked(AD); ShadowLooper.idleMainLooper()
+        b.tapBlocked(AD, n); ShadowLooper.idleMainLooper()
         assertEquals("the touch is older than 3 s", 0, blockedCount(a))
-        touch(a); b.tapBlocked(AD); ShadowLooper.idleMainLooper()
+        touch(a); b.tapBlocked(AD, n); ShadowLooper.idleMainLooper()
         assertEquals(1, blockedCount(a)); assertTrue(notice(a, "rotating-ads-4821.example")); assertTrue(texts(a).contains("فتح"))
     }
 
     @Test fun aTabBehindTheOneOnScreenCannotSpeak() {
-        val a = start(); val old = App.bridge(a)
+        val a = start(); val old = App.bridge(a); val n = nonce(a)
         App.call(a, "newTab", null, true); touch(a)
-        old.tapBlocked(AD); old.tapForm("https://search.partner.example/results"); ShadowLooper.idleMainLooper()
+        old.tapBlocked(AD, n); old.tapForm("https://search.partner.example/results", n); old.tapLink("https://search.partner.example/results", n); ShadowLooper.idleMainLooper()
         assertEquals(0, blockedCount(a))
         hit(a, WebView.HitTestResult.UNKNOWN_TYPE)
         assertTrue("and its form report granted nothing", nav(a, "https://search.partner.example/results?q=a"))
     }
 
     @Test fun noticesAreRateLimitedAndTheSecondOneComesLater() {
-        val a = start(); val b = App.bridge(a); touch(a)
-        for (i in 1..20) b.tapBlocked("https://rotating-ads-4821.example/click?id=$i")
+        val a = start(); val b = App.bridge(a); val n = nonce(a); touch(a)
+        for (i in 1..20) b.tapBlocked("https://rotating-ads-4821.example/click?id=$i", n)
         ShadowLooper.idleMainLooper()
         assertEquals("a page asking over and over gets one notice", 1, blockedCount(a))
         ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS); touch(a)
-        b.tapBlocked("https://other-ads.example/x"); ShadowLooper.idleMainLooper()
+        b.tapBlocked("https://other-ads.example/x", n); ShadowLooper.idleMainLooper()
         assertEquals(2, blockedCount(a))
     }
 
     @Test fun reportsThatAreNotAddressesAreIgnored() {
         val a = start(); val b = App.bridge(a); touch(a)
-        for (u in listOf("javascript:alert(1)", "data:text/html,x", "https://x.example/" + "a".repeat(2100))) b.tapBlocked(u)
+        for (u in listOf("javascript:alert(1)", "data:text/html,x", "https://x.example/" + "a".repeat(2100))) b.tapBlocked(u, nonce(a))
         ShadowLooper.idleMainLooper()
         assertEquals(0, blockedCount(a))
     }
@@ -95,26 +97,63 @@ class AdClickBridgeTest {
     @Test fun theLinkThePageCalledAnInvisibleLayerIsNotATappedLinkAnyMore() {
         val a = start(); val link = WebView.HitTestResult.SRC_ANCHOR_TYPE
         hit(a, link, AD); assertFalse("before the report: the tapped link opens", nav(a, AD))
-        touch(a); App.bridge(a).tapBlocked(AD); ShadowLooper.idleMainLooper()
+        touch(a); App.bridge(a).tapBlocked(AD, nonce(a)); ShadowLooper.idleMainLooper()
         hit(a, link, AD); assertTrue("after it: the finger was on a layer", nav(a, AD))
         hit(a, link, "https://legit.example/story"); assertFalse("other links are not affected", nav(a, "https://legit.example/story"))
     }
 
-    @Test fun aSubmittedFormOpensItsSiteOnce() {
+    @Test fun aSubmittedFormOpensItsPageOnce() {
         val a = start(); touch(a)
         hit(a, WebView.HitTestResult.UNKNOWN_TYPE)
         assertTrue("before: a script going to the form's site after a tap is refused", nav(a, "https://search.partner.example/results?q=a"))
-        App.bridge(a).tapForm("https://search.partner.example/results")
+        App.bridge(a).tapForm("https://search.partner.example/results", nonce(a))
         assertFalse(nav(a, "https://search.partner.example/results?q=a"))
+        assertTrue("used up by that navigation", nav(a, "https://search.partner.example/results?q=b"))
+        App.bridge(a).tapForm("https://search.partner.example/results", nonce(a))
         assertTrue("another site is not granted", nav(a, AD))
     }
 
-    @Test fun aFormReportNeedsATouchAndAnAddress() {
-        val a = start(); val b = App.bridge(a); hit(a, WebView.HitTestResult.UNKNOWN_TYPE)
-        b.tapForm("https://search.partner.example/results") // no touch yet
-        assertTrue(nav(a, "https://search.partner.example/results?q=a"))
-        touch(a); b.tapForm("https://search.partner.example/" + "a".repeat(2100)); b.tapForm("not an address"); b.tapForm("")
-        assertTrue(nav(a, "https://search.partner.example/results?q=a"))
+    /** Review 1: the soft keyboard's Go key never touches the activity, so a form report may come long after the last touch */
+    @Test fun aFormSubmittedWithTheKeyboardsGoKeyNeedsNoRecentTouch() {
+        val a = start(); touch(a); ShadowLooper.idleMainLooper(20, TimeUnit.SECONDS) // typing the query
+        hit(a, WebView.HitTestResult.EDIT_TEXT_TYPE)
+        App.bridge(a).tapForm("https://www.bing.com/search", nonce(a))
+        assertFalse(nav(a, "https://www.bing.com/search?q=%D9%81%D9%8A%D9%84%D9%85&form=QBLH"))
+    }
+
+    /** Review 2 / 3: any frame can call the bridge; only the page's own guard knows the secret */
+    @Test fun aPageThatDoesNotKnowTheSecretCannotLoosenOrTightenAnything() {
+        val a = start(); val b = App.bridge(a); touch(a)
+        hit(a, WebView.HitTestResult.UNKNOWN_TYPE)
+        for (wrong in listOf("", "x", "0".repeat(32), nonce(a).uppercase(), nonce(a).dropLast(1), nonce(a) + "0")) {
+            b.tapForm(AD, wrong); b.tapLink(AD, wrong); b.tapBlocked("https://legit.example/story", wrong)
+        }
+        assertTrue("no form grant", nav(a, AD)); assertEquals(1, blockedCount(a)) // (this block is the navigation's own)
+        hit(a, WebView.HitTestResult.UNKNOWN_TYPE); assertTrue("no link was named", nav(a, "https://legit.example/story"))
+        assertFalse("and no layer was reported", App.get<com.aib.browser.shield.TapGuard>(a, "tapGuard").isOverlay("https://legit.example/story"))
+    }
+
+    @Test fun theLinkThePagesGuardSawIsTheTappedLink() {
+        val a = start(); val b = App.bridge(a)
+        hit(a, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE, "https://cdn.example/poster.jpg") // a linked picture: the app only has the picture's address
+        assertFalse("the guard says nothing: as before", nav(a, "https://other.example/film"))
+        b.tapLink("https://other.example/film", nonce(a))
+        assertFalse("the picture's own link", nav(a, "https://other.example/film"))
+        assertTrue("any other address is not that link (Review 2: a picture link is no wildcard)", nav(a, AD))
+        b.tapLink("", nonce(a)); hit(a, WebView.HitTestResult.UNKNOWN_TYPE)
+        assertTrue("the finger was on no link", nav(a, "https://other.example/film"))
+    }
+
+    @Test fun enterOrTalkBackActivatingALinkWithoutATouchIsATappedLink() {
+        val a = start(); hit(a, WebView.HitTestResult.UNKNOWN_TYPE)
+        App.bridge(a).tapLink("https://other.example/story", nonce(a))
+        assertFalse(nav(a, "https://other.example/story"))
+    }
+
+    @Test fun whatTheGuardSawAboutTheFingerIsOnlyForTenSeconds() {
+        val a = start(); hit(a, WebView.HitTestResult.UNKNOWN_TYPE)
+        App.bridge(a).tapLink("https://other.example/story", nonce(a)); ShadowLooper.idleMainLooper(11, TimeUnit.SECONDS)
+        assertTrue(nav(a, "https://other.example/story"))
     }
 
     /* ---- the pop-up window path (target=_blank, window.open) ---- */
@@ -132,7 +171,7 @@ class AdClickBridgeTest {
         assertEquals("a tapped target=_blank link", n + 1, tabs.list.size)
 
         val b = start(); val tabsB = App.get<TabManager>(b, "tabs"); val m = tabsB.list.size
-        touch(b); App.bridge(b).tapBlocked(AD); ShadowLooper.idleMainLooper()
+        touch(b); App.bridge(b).tapBlocked(AD, nonce(b)); ShadowLooper.idleMainLooper()
         hit(b, WebView.HitTestResult.SRC_ANCHOR_TYPE, AD)
         val pw2 = popup(b); assertTrue(nav(b, AD, pw2)); ShadowLooper.idleMainLooper()
         assertEquals("the layer's window is dropped", m, tabsB.list.size)

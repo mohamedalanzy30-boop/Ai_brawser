@@ -339,7 +339,8 @@ object Ui {
      * Snackbar: a glass capsule that rises from the bottom of [host] for [ms], with an optional action (open, undo...).
      * One at a time: a new one replaces the one on screen. TalkBack reads it out.
      */
-    fun snack(a: Activity, host: android.widget.FrameLayout, msg: String, action: String? = null, bottomPx: Int = 0, ms: Long = 4_000, onAction: (() -> Unit)? = null) {
+    fun snack(a: Activity, host: android.widget.FrameLayout, msg: String, action: String? = null, bottomPx: Int = 0, ms: Long = 4_000, onAction: (() -> Unit)? = null,
+              action2: String? = null, onAction2: (() -> Unit)? = null) {
         host.findViewWithTag<View>("aib-snack")?.let { host.removeView(it) }
         val bar = LinearLayout(a).apply {
             tag = "aib-snack"; orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -351,10 +352,10 @@ object Ui {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         bar.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
         val hide = Runnable { bar.animate().alpha(0f).translationY(dp(a, 24).toFloat()).setDuration(180).withEndAction { host.removeView(bar) }.start() }
-        if (action != null && onAction != null) bar.addView(text(a, action, 15f, LINK, bold = true).apply {
+        for ((label2, go) in listOf(action to onAction, action2 to onAction2)) if (label2 != null && go != null) bar.addView(text(a, label2, 15f, LINK, bold = true).apply {
             gravity = Gravity.CENTER; setPadding(dp(a, 14), 0, dp(a, 14), 0)
             background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(RIPPLE), null, round(a, Color.WHITE, 18))
-            setOnClickListener { bar.removeCallbacks(hide); hide.run(); ActionLog.run(action) { onAction() } }
+            setOnClickListener { bar.removeCallbacks(hide); hide.run(); ActionLog.run(label2) { go() } }
         }, LinearLayout.LayoutParams(-2, dp(a, 44)))
         host.addView(bar, android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(a, 16), 0, dp(a, 16), bottomPx + dp(a, 12)) })
         bar.alpha = 0f; bar.translationY = dp(a, 24).toFloat()

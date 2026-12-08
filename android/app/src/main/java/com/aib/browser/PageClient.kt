@@ -11,6 +11,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewFeature
 import com.aib.browser.shield.Stealth
+import com.aib.browser.shield.TapGuard
 import com.aib.browser.shield.UrlCleaner
 import java.io.FileNotFoundException
 
@@ -36,7 +37,8 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
             if (a.isAdult(u.host)) { a.blocked++; return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), a.blockedHtml(u.host).byteInputStream()) }
         }
         val ph = a.tabHost(view); val ab = a.adblockFor(ph) // the rule of the page's site (site settings / «الموقع لا يعمل؟»)
-        if (ab) a.awaitAdList() // the first page after a cold start loads while the 320k-host list is still being read: wait for it (here: WebView's network thread, at most 3 s)
+        // the first page after a cold start loads while the 320k-host list is still being read: wait for it (here: WebView's network thread, at most 3 s); the app's own pages never need it
+        if (ab && u.host != ASSET_HOST && (u.scheme == "http" || u.scheme == "https")) a.awaitAdList()
         if (!(ab && a.isAd(u.host))) a.noteMedia(view, request)
         // anti-adblock libraries are often served from the site itself: answer them with a stand-in that says "no blocker"
         if (ab && !request.isForMainFrame && Stealth.isAntiAdblock(u.toString())) return a.fakeResponse(request)
@@ -150,13 +152,17 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         if (req.isForMainFrame && a.tapStops(view, req)) return true
         if (req.isForMainFrame && a.on("protect")) { // tracking parameters off, http -> https: load() does both
             val upgrade = scheme == "http" && !req.isRedirect && req.url.host !in a.noHttps
-            if (upgrade || UrlCleaner.cleanUrl(req.url) != null) { a.load(req.url.toString(), view, upgrade = !req.isRedirect); return true }
+            if (upgrade || UrlCleaner.cleanUrl(req.url) != null) { // (the same navigation again, cleaned: a chain a script began stays that chain)
+                val chain = a.suspectAt[view]; a.load(req.url.toString(), view, upgrade = !req.isRedirect); if (chain != null) a.suspectAt[view] = chain
+                return true
+            }
         }
         if (req.isForMainFrame) { a.applySite(view, req.url.host); if (view === a.web) a.mainTarget = req.url.toString() } // dark mode / cookies / desktop of the site about to open
         return false
     }
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-        val host = Uri.parse(url).host
+        val host = Uri.parse(url).host ?: if (url.startsWith("blob:")) TapGuard.hostOf(url) else null // (a blob: page belongs to the site that made it: it must not look like a new site, which forgets the film and the page)
+        a.docStartAt[view] = android.os.SystemClock.uptimeMillis() // a new document: its own film, its own taps (TapGate.kt)
         if (view === a.web) { a.htmlAsFiles = 0; a.errorPageFor = if (a.errorLoading) url else null; a.errorLoading = false; a.hideFind() }
         a.applySite(view, host)
         if (view !== a.web) { // a background tab: its own videos, nothing on screen changes

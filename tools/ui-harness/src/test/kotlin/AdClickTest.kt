@@ -95,24 +95,38 @@ class AdClickTest {
         hit(a, none); assertFalse(nav(a, "https://dest.example/page", redirect = true, gesture = false))
     }
 
-    @Test fun signInAndPaymentFlowsPass() {
+    @Test fun signInAndPaymentFlowsOfTheKnownServicesPass() {
         val a = start(); hit(a, none) // buttons that run location = provider
         for (u in listOf("https://accounts.google.com/o/oauth2/v2/auth?client_id=1&redirect_uri=https%3A%2F%2Fnews.example%2Fcb&response_type=code",
-            "https://login.partner.example/authorize?client_id=abc&redirect_uri=https%3A%2F%2Fnews.example%2Fcb",
-            "https://sso.company.example/saml/login?SAMLRequest=abc", "https://checkout.stripe.com/c/pay/cs_live_1", "https://www.paypal.com/checkoutnow?token=EC-1"))
+            "https://www.facebook.com/v12.0/dialog/oauth?client_id=1", "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=1",
+            "https://appleid.apple.com/auth/authorize?client_id=1", "https://github.com/login/oauth/authorize?client_id=1",
+            "https://checkout.stripe.com/c/pay/cs_live_1", "https://www.paypal.com/checkoutnow?token=EC-1", "https://fawrypay.com/atfawry/plugin/checkout?token=1"))
             assertFalse(u, nav(a, u))
         // the sign-in page sending the person back to the site that asked
         App.get<TabManager>(a, "tabs").setHost(App.web(a), "accounts.google.com")
         assertFalse(nav(a, "https://news.example/cb?code=1"))
-        App.get<TabManager>(a, "tabs").setHost(App.web(a), "login.partner.example")
-        assertFalse(nav(a, "https://news.example/cb?code=1"))
+        App.get<TabManager>(a, "tabs").setHost(App.web(a), "fawrypay.com")
+        assertFalse(nav(a, "https://news.example/order/1/thanks"))
     }
 
-    @Test fun downloadLinksOfSomeFileHostPass() {
+    @Test fun aSignInLookingAddressOrPageIsNotASignIn() {
         val a = start(); hit(a, none)
+        for (u in listOf("https://login.rotating-ads-4821.example/x", "https://pay.rotating-ads-4821.example/", "https://rotating-ads-4821.example/oauth/ad",
+            "https://rotating-ads-4821.example/?client_id=1")) assertTrue(u, nav(a, u))
+        // a page that says it is a sign-in page: its address is its own to write (history.replaceState), only the host it started from counts
+        App.web(a).loadUrl("https://www.news.example/login/watch?client_id=1&redirect_uri=x")
+        assertTrue(nav(a, AD))
+    }
+
+    @Test fun aFileNameIsNotADownload() {
+        val a = start(); hit(a, none)
+        for (u in listOf("https://rotating-ads-4821.example/landing.jpg", "https://rotating-ads-4821.example/go/ad.png?x=1", "https://rotating-ads-4821.example/click.pdf?id=7",
+            "https://rotating-ads-4821.example/x.mp4", "https://rotating-ads-4821.example/a.txt", "https://cdn.files.example/get/free-app.apk")) assertTrue(u, nav(a, u))
+    }
+
+    @Test fun aTappedLinkToAFileOpensIt() {
+        val a = start(); hit(a, link, "https://cdn.files.example/get/movie-subtitles.zip")
         assertFalse(nav(a, "https://cdn.files.example/get/movie-subtitles.zip"))
-        assertFalse(nav(a, "https://cdn.files.example/get/guide.pdf?token=1"))
-        assertTrue("an installer is never a hand-off nobody tapped", nav(a, "https://cdn.files.example/get/free-app.apk"))
     }
 
     @Test fun headerPagesOfTheAppAreTheirOwnLinks() {
