@@ -1,0 +1,179 @@
+package com.aib.browser
+
+import android.app.Dialog
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+
+/* The page's browser side (WebChromeClient): titles, progress, fullscreen video, camera / microphone / location,
+ * file uploads and new windows (pop-ups, target=_blank links, sign-in windows). */
+
+/** Sign-in pages that must open as a real pop-up window (they talk back to the page that opened them). */
+private val authHosts = setOf("accounts.google.com", "appleid.apple.com", "www.facebook.com", "m.facebook.com", "login.microsoftonline.com",
+    "login.live.com", "github.com", "api.twitter.com", "twitter.com", "x.com", "discord.com", "www.linkedin.com", "accounts.spotify.com")
+
+internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
+    override fun onReceivedTitle(view: WebView, title: String?) { a.tabs.note(view, null, title); if (view === a.web) a.pageTitle = title ?: "" }
+    override fun onProgressChanged(view: WebView, p: Int) {
+        if (view !== a.web) return // a background tab loading
+        a.progress.progress = p; a.progress.visibility = if (p in 1..99) View.VISIBLE else View.GONE
+        if (p == 100) a.refresher.isRefreshing = false
+    }
+    override fun onShowCustomView(view: View, cb: CustomViewCallback) { // fullscreen video
+        a.customView = view; a.customCallback = cb
+        a.content.addView(view, FrameLayout.LayoutParams(-1, -1))
+        a.content.setPadding(0, 0, 0, 0)
+        Ui.immersive(a.window, true)
+        a.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        a.keepScreenOn(true)
+        if (a.on("brightness")) a.window.attributes = a.window.attributes.also { it.screenBrightness = 1f }
+    }
+    override fun onHideCustomView() { a.exitFullscreen() }
+    /**
+     * Camera / microphone: before, every request was refused. Now the site's rule decides (ask by default: an Arabic prompt
+     * with allow once / always / block); other kinds (MIDI, protected media ids) are still refused, as before.
+     */
+    override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
+        val kinds = HashSet<PermissionGate.Kind>()
+        for (r in request.resources) when (r) {
+            android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE -> kinds.add(PermissionGate.Kind.CAMERA)
+            android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE -> kinds.add(PermissionGate.Kind.MIC)
+        }
+        if (kinds.isEmpty()) { request.deny(); return }
+        a.gate.request(request.origin?.host, kinds) { ok ->
+            val res = request.resources.filter {
+                (it == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE && PermissionGate.Kind.CAMERA in ok) ||
+                    (it == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE && PermissionGate.Kind.MIC in ok)
+            }
+            try { if (res.isEmpty()) request.deny() else request.grant(res.toTypedArray()) } catch (e: Exception) { a.addLog("[AIB] permission answer failed: $e") }
+        }
+    }
+    /** Location: before, geolocation was switched off for every page. Now the same per-site rule (ask by default). */
+    override fun onGeolocationPermissionsShowPrompt(origin: String, cb: android.webkit.GeolocationPermissions.Callback) {
+        a.gate.request(Uri.parse(origin).host, setOf(PermissionGate.Kind.LOCATION)) { ok -> cb.invoke(origin, PermissionGate.Kind.LOCATION in ok, false) }
+    }
+    override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+        a.fileCallback?.onReceiveValue(null); a.fileCallback = cb
+        return try { a.startActivityForResult(params.createIntent().apply { if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, FILE_REQ); true }
+        catch (e: Exception) { a.fileCallback = null; false }
+    }
+    override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
+        // Pop-ups: a tap-less pop-up is always an ad. Otherwise catch the first address in a hidden window and decide:
+        // sign-in pages open as a real window, same-site links open here, ads and pop-unders to other sites are dropped.
+        val strict = a.popupsFor(a.tabHost(view))
+        if (strict && !isUserGesture) { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up (no tap)"); return false }
+        // the link the person tapped, if any: a window that opens exactly that address is a target=_blank link, not an ad
+        // (a linked picture: hitTestResult holds the picture's address, the link's comes from the page)
+        val hit = view.hitTestResult
+        var tapped = hit.takeIf { it.type == WebView.HitTestResult.SRC_ANCHOR_TYPE }?.extra
+        if (hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) view.requestFocusNodeHref(Handler(Looper.getMainLooper()) { m -> tapped = m.data.getString("url"); true }.obtainMessage())
+        val pw = WebView(a)
+        pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = a.web.settings.userAgentString; setSupportMultipleWindows(false) }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
+        var decided = false
+        pw.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                if (decided) return false
+                decided = true
+                val host = r.url.host; val u = r.url.toString(); val scheme = r.url.scheme
+                val link = tapped?.takeIf { a.sameLink(it, u) }
+                return when {
+                    // never into the page (javascript: / data: would run in it); a tapped mailto: / tel: / intent: link opens its app
+                    scheme != "http" && scheme != "https" -> {
+                        if (link != null && scheme != null && scheme !in webSchemes) a.openInApp(u, view, gesture = true)
+                        else { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up ($scheme:)") }
+                        a.ui.post { v.destroy() }; true
+                    }
+                    host in authHosts -> { a.showPopup(pw); false }
+                    a.isAd(host) || a.isAdult(host) -> { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up -> $host"); a.ui.post { v.destroy() }; true }
+                    // target=_blank: a new tab, as in Chrome. Not to another site from a page with a video: movie sites lay a
+                    // transparent target=_blank ad link over the player, so a tap on the film "taps" the ad (blocked below, «فتح» offered)
+                    link != null && !(strict && a.site(host) != a.site(a.tabHost(view)) && a.hasVideo(view)) -> { a.ui.post { v.destroy(); if (view === a.web) a.newTab(u) else a.load(u, view) }; true }
+                    strict && a.site(host) != a.site(a.tabHost(view)) -> {
+                        a.popupsBlocked++; a.addLog("[AIB] blocked pop-up -> $host")
+                        // not an ad host: the person may have wanted it (Chrome's "pop-up blocked" bar)
+                        a.ui.post { v.destroy(); if (view === a.web && u.startsWith("http")) a.snack("حُظرت نافذة منبثقة: ${host?.removePrefix("www.") ?: ""}", "فتح") { a.newTab(u) } }
+                        true
+                    }
+                    else -> { a.load(u, view); a.ui.post { v.destroy() }; true }
+                }
+            }
+            // without this a crash of the pop-up's page engine closes the whole browser
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { a.addLog("[CRASH] pop-up renderer gone"); a.ui.post { v.destroy() }; return true }
+        }
+        // a window that never goes anywhere (about:blank pop-unders) is not kept alive
+        a.ui.postDelayed({ if (!decided) { decided = true; a.addLog("[AIB] closed an empty pop-up"); pw.destroy() } }, 15_000)
+        (resultMsg.obj as WebView.WebViewTransport).webView = pw
+        resultMsg.sendToTarget()
+        return true
+    }
+    override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+        val msg = m.message()
+        val noise = msg.startsWith("Permissions policy violation") || msg.contains("VerifyEachNodeIsAssignedToAnEp") || msg.startsWith("ResizeObserver loop")
+        a.htmlInsteadOfFile(msg)
+        if (!noise && (msg.startsWith("[AIB]") || m.messageLevel() == ConsoleMessage.MessageLevel.ERROR)) a.addLog("[${m.messageLevel()}] $msg (${m.sourceId().substringAfterLast('/')}:${m.lineNumber()})")
+        return true
+    }
+}
+
+internal fun MainActivity.sameLink(a: String, b: String) = a.substringBefore('#').trimEnd('/') == b.substringBefore('#').trimEnd('/')
+
+/** a video on the page in [w] (playing on screen, or a stream / file it loaded) */
+internal fun MainActivity.hasVideo(w: WebView) = (w === web && videoPlaying) || mediaOf(w).isNotEmpty()
+
+/** Addresses a page handles itself; every other scheme (intent:, market:, mailto:, tel:, whatsapp: ...) belongs to an app. */
+internal val webSchemes = setOf("http", "https", "about", "data", "blob", "javascript")
+
+/** Opens [url] in its app. An intent: link whose app is not installed carries the site's own web address for it
+ *  (intent:...;S.browser_fallback_url=...;end), as Chrome does: that opens in [w] unless it is an ad host. */
+internal fun MainActivity.openInApp(url: String, w: WebView, gesture: Boolean) {
+    try {
+        val it = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+        it.addCategory(Intent.CATEGORY_BROWSABLE); it.component = null; it.selector = null
+        try { startActivity(it) } catch (e: android.content.ActivityNotFoundException) {
+            val fb = it.getStringExtra("browser_fallback_url")?.takeIf { f -> f.startsWith("https://") || f.startsWith("http://") }
+            if (fb != null && !isAd(Uri.parse(fb).host)) load(fb, w) else if (gesture && w === web) snack("لا يوجد تطبيق على جوالك يفتح هذا الرابط")
+        }
+    } catch (e: Exception) { }
+}
+
+/** A real pop-up window (sign-in with Google/Apple/...): shown as a sheet, closes itself when the page calls window.close(). */
+internal fun MainActivity.showPopup(pw: WebView) {
+    val dlg = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
+    val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.SURFACE) /* full-screen page: opaque */ }
+    // full-screen window on Android 15 is edge-to-edge: keep the header below the status bar
+    col.setOnApplyWindowInsetsListener { v, i -> val b = Ui.bars(i); v.setPadding(b.left, b.top, b.right, b.bottom); Ui.consumed(i) }
+    val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPaddingRelative(dp(16), 0, dp(4), 0) }
+    head.addView(Ui.text(this, "تسجيل الدخول", 17f, bold = true).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START }, LinearLayout.LayoutParams(0, -2, 1f))
+    head.addView(Ui.text(this, "إغلاق", 17f, Ui.BLUE).apply { gravity = Gravity.CENTER; setPadding(dp(12), 0, dp(12), 0); setOnClickListener { dlg.dismiss() } }, LinearLayout.LayoutParams(-2, dp(48)))
+    col.addView(head, LinearLayout.LayoutParams(-1, dp(52)))
+    (pw.parent as? ViewGroup)?.removeView(pw)
+    col.addView(pw, LinearLayout.LayoutParams(-1, 0, 1f))
+    pw.webChromeClient = object : WebChromeClient() { override fun onCloseWindow(w: WebView) { dlg.dismiss() } }
+    pw.webViewClient = object : WebViewClient() { // sign-in pages load as usual; a crash of their page engine closes only this window
+        override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
+            ActionLog.problem(ActionLog.Kind.CRASH, "تسجيل الدخول", "محرك صفحة تسجيل الدخول توقف، أُغلقت النافذة"); ui.post { if (dlg.isShowing) dlg.dismiss() }; return true
+        }
+    }
+    dlg.setOnDismissListener { pw.destroy() }
+    // back steps back inside the sign-in pages first, then closes
+    if (android.os.Build.VERSION.SDK_INT >= 33)
+        dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { if (pw.canGoBack()) pw.goBack() else dlg.dismiss() }
+    else dlg.setOnKeyListener { _, k, e -> if (k == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP && pw.canGoBack()) { pw.goBack(); true } else false }
+    dlg.setContentView(col); dlg.show()
+}

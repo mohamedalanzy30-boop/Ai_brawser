@@ -21,11 +21,7 @@ class Shots {
     private val out = File(System.getProperty("shots")).apply { mkdirs() }
     private val tag = System.getenv("TAG") ?: "after"
 
-    private fun call(a: Activity, name: String, vararg args: Any?) {
-        val m = a.javaClass.declaredMethods.first { it.name == name && it.parameterCount == args.size }
-        m.isAccessible = true; m.invoke(a, *args)
-        ShadowLooper.idleMainLooper()
-    }
+    private fun call(a: Activity, name: String, vararg args: Any?) { App.call(a, name, *args) }
 
     private fun render(v: View, w: Int, h: Int): Bitmap {
         v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
@@ -121,7 +117,7 @@ class Shots {
         call(a, "startEdit")
         shot(a, "${lang}_02_edit")
         call(a, "endEdit")
-        if (a.javaClass.declaredMethods.any { it.name == "setBarCollapsed" }) {
+        if (App.has(a, "setBarCollapsed", 1)) {
             call(a, "setBarCollapsed", true); org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
             shot(a, "${lang}_02b_collapsed")
             call(a, "setBarCollapsed", false); org.robolectric.shadows.ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
@@ -142,7 +138,7 @@ class Shots {
         }
         // phase 5: tabs, bookmarks, site settings, permission prompt, long press on a link
         val web = a.javaClass.getDeclaredField("web").let { it.isAccessible = true; it.get(a) as android.webkit.WebView }
-        call(a, "load", "https://en.wikipedia.org/wiki/Video_super-resolution", web)
+        call(a, "load", "https://en.wikipedia.org/wiki/Video_super-resolution", web, true)
         call(a, "showAddress", "https://en.wikipedia.org/wiki/Video_super-resolution")
         shot(a, "${lang}_11_page_tabs")
         val cb: (Int) -> Unit = { }
@@ -176,7 +172,7 @@ class Shots {
         val noop: () -> Unit = { }
         call(a, "snack", "حُفظت الصفحة، تفتحها بدون إنترنت", "عرض", null, noop)
         ShadowLooper.idleMainLooper(400, java.util.concurrent.TimeUnit.MILLISECONDS); shot(a, "${lang}_25_snack")
-        call(a, "load", com.aib.browser.StartPage.URL, web); call(a, "showAddress", com.aib.browser.StartPage.URL)
+        call(a, "load", com.aib.browser.StartPage.URL, web, true); call(a, "showAddress", com.aib.browser.StartPage.URL)
         shot(a, "${lang}_26_start_bar")
         sheet("27_menu_start") { call(a, "showMenu") }
         if (lang == "ar") {

@@ -681,6 +681,13 @@ void main(){
     // where the film is, so reopening the browser after Android closed it continues from there
     if (v && v.duration >= 120 && NATIVE.position) try { NATIVE.position(v.currentTime, v.duration) } catch (err) { /* ignore */ }
   }, 1500)
+  // [continue watching, app side: AIBNative.position] the film reached its end: the app forgets its position
+  // (reopening must not jump to the credits, «أكمل المشاهدة» drops it). The reports above stop at the end and may miss the
+  // last seconds; same filter as they use.
+  document.addEventListener('ended', (e) => {
+    const v = e.target
+    if (NATIVE && NATIVE.position && v instanceof HTMLVideoElement && v.__aibChosen && v.duration >= 120 && isFinite(v.duration)) try { NATIVE.position(v.duration, v.duration) } catch (err) { /* ignore */ }
+  }, true)
 
   function updateFsButton () {
     if (locked) return

@@ -6,7 +6,7 @@
 # readable stack traces in the problems log / crash reports
 -keepattributes SourceFile,LineNumberTable
 
-# WebView bridge (web.addJavascriptInterface(Bridge(), "AIBNative")): page JavaScript calls these methods by name
+# WebView bridge (Bridge.kt, w.addJavascriptInterface(Bridge(this, w), "AIBNative")): page JavaScript calls these methods by name
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }

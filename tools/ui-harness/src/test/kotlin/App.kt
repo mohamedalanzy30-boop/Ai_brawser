@@ -1,0 +1,66 @@
+import android.content.Intent
+import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.widget.TextView
+import com.aib.browser.Bridge
+import com.aib.browser.MainActivity
+import org.robolectric.Robolectric
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.shadows.ShadowLooper
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.util.concurrent.TimeUnit
+
+/** The real MainActivity under Robolectric, and reflection on its private state (shared by NavTests, ResumeTest, SafetyTest). */
+object App {
+    fun start(intent: Intent? = null): ActivityController<MainActivity> = Robolectric.buildActivity(MainActivity::class.java, intent).also {
+        it.get().setTheme(android.R.style.Theme_DeviceDefault_NoActionBar); it.setup()
+        ShadowLooper.idleMainLooper(2000, TimeUnit.MILLISECONDS) // a real phone has been up for a while (2 s limits on bridge calls)
+    }
+    private fun fieldOf(a: Any, n: String) = a.javaClass.getDeclaredField(n).apply { isAccessible = true }
+    @Suppress("UNCHECKED_CAST") fun <T> get(a: Any, n: String): T = fieldOf(a, n).get(a) as T
+    fun set(a: Any, n: String, v: Any?) = fieldOf(a, n).set(a, v)
+    /** the files MainActivity is split into: their functions are extension functions on it (static methods of FileKt) */
+    private val parts = listOf("AddressBar", "Blocking", "Diagnostics", "Downloads", "HistorySheet", "NativeHandoff", "PageChrome",
+        "PageClient", "Sheets", "TabActions").map { Class.forName("com.aib.browser.${it}Kt") }
+    /** internal members carry the module in their JVM name (name$module), and so do the accessors of internal
+     *  properties: setBarCollapsed$module is the setter of `barCollapsed`, not the function setBarCollapsed. So an exact
+     *  name wins first (private members, then the extension functions, which are top level and never mangled) */
+    private fun mangled(m: Method, name: String) = m.name.startsWith("$name$") && '$' !in m.name.substringAfter("$name$")
+    private fun find(a: Any, name: String, n: Int): Pair<Method, Boolean>? {
+        val own = a.javaClass.declaredMethods.filter { it.parameterCount == n && !Modifier.isStatic(it.modifiers) }
+        return own.firstOrNull { it.name == name }?.let { it to false }
+            ?: parts.flatMap { it.declaredMethods.toList() }
+                .firstOrNull { it.name == name && Modifier.isStatic(it.modifiers) && it.parameterCount == n + 1 && it.parameterTypes[0].isInstance(a) }?.let { it to true }
+            ?: own.firstOrNull { mangled(it, name) }?.let { it to false }
+    }
+    fun has(a: Any, name: String, n: Int = 0) = find(a, name, n) != null
+    /** a method of the activity (private, internal, or an extension in one of its files) by name and argument count
+     *  (Kotlin default arguments: pass them all) */
+    fun call(a: Any, name: String, vararg args: Any?): Any? {
+        val (m, ext) = find(a, name, args.size) ?: throw NoSuchMethodException("$name/${args.size}")
+        m.isAccessible = true
+        return (if (ext) m.invoke(null, a, *args) else m.invoke(a, *args)).also { ShadowLooper.idleMainLooper() }
+    }
+    fun web(a: MainActivity): WebView = get(a, "web")
+    fun bridge(a: MainActivity): Bridge = org.robolectric.Shadows.shadowOf(web(a)).getJavascriptInterface("AIBNative") as Bridge
+    /** the bundled lists load on a thread at start: wait for it, so a test's own lists are not overwritten */
+    fun listsLoaded(a: MainActivity) {
+        val until = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < until && !(call(a, "logText") as String).contains("ad blocker:")) Thread.sleep(20)
+    }
+    fun req(url: String, main: Boolean = true, redirect: Boolean = false) = object : WebResourceRequest {
+        override fun getUrl(): Uri = Uri.parse(url)
+        override fun isForMainFrame() = main
+        override fun isRedirect() = redirect
+        override fun hasGesture() = true
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders(): Map<String, String> = emptyMap()
+    }
+    /** every text on screen (snackbars are views over the page) */
+    fun texts(v: View): List<String> =
+        if (v is ViewGroup) (0 until v.childCount).flatMap { texts(v.getChildAt(it)) } else listOfNotNull((v as? TextView)?.text?.toString())
+}
