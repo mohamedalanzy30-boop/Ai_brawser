@@ -1279,7 +1279,10 @@ class MainActivity : Activity() {
             val strict = popupsFor(tabHost(view))
             if (strict && !isUserGesture) { popupsBlocked++; addLog("[AIB] blocked pop-up (no tap)"); return false }
             // the link the person tapped, if any: a window that opens exactly that address is a target=_blank link, not an ad
-            val tapped = view.hitTestResult.takeIf { it.type == WebView.HitTestResult.SRC_ANCHOR_TYPE }?.extra
+            // (a linked picture: hitTestResult holds the picture's address, the link's comes from the page)
+            val hit = view.hitTestResult
+            var tapped = hit.takeIf { it.type == WebView.HitTestResult.SRC_ANCHOR_TYPE }?.extra
+            if (hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) view.requestFocusNodeHref(Handler(Looper.getMainLooper()) { m -> tapped = m.data.getString("url"); true }.obtainMessage())
             val pw = WebView(this@MainActivity)
             pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = web.settings.userAgentString; setSupportMultipleWindows(false) }
             CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
@@ -1288,12 +1291,20 @@ class MainActivity : Activity() {
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                     if (decided) return false
                     decided = true
-                    val host = r.url.host; val u = r.url.toString()
+                    val host = r.url.host; val u = r.url.toString(); val scheme = r.url.scheme
+                    val link = tapped?.takeIf { sameLink(it, u) }
                     return when {
+                        // never into the page (javascript: / data: would run in it); a tapped mailto: / tel: / intent: link opens its app
+                        scheme != "http" && scheme != "https" -> {
+                            if (link != null && scheme != null && scheme !in webSchemes) openInApp(u, view, gesture = true)
+                            else { popupsBlocked++; addLog("[AIB] blocked pop-up ($scheme:)") }
+                            ui.post { v.destroy() }; true
+                        }
                         host in authHosts -> { showPopup(pw); false }
                         isAd(host) || isAdult(host) -> { popupsBlocked++; addLog("[AIB] blocked pop-up -> $host"); ui.post { v.destroy() }; true }
-                        // target=_blank: a new tab, as in Chrome
-                        tapped != null && sameLink(tapped, u) && (u.startsWith("http")) -> { ui.post { v.destroy(); if (view === web) newTab(u) else load(u, view) }; true }
+                        // target=_blank: a new tab, as in Chrome. Not to another site from a page with a video: movie sites lay a
+                        // transparent target=_blank ad link over the player, so a tap on the film "taps" the ad (blocked below, «فتح» offered)
+                        link != null && !(strict && site(host) != site(tabHost(view)) && hasVideo(view)) -> { ui.post { v.destroy(); if (view === web) newTab(u) else load(u, view) }; true }
                         strict && site(host) != site(tabHost(view)) -> {
                             popupsBlocked++; addLog("[AIB] blocked pop-up -> $host")
                             // not an ad host: the person may have wanted it (Chrome's "pop-up blocked" bar)
@@ -1306,6 +1317,8 @@ class MainActivity : Activity() {
                 // without this a crash of the pop-up's page engine closes the whole browser
                 override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { addLog("[CRASH] pop-up renderer gone"); ui.post { v.destroy() }; return true }
             }
+            // a window that never goes anywhere (about:blank pop-unders) is not kept alive
+            ui.postDelayed({ if (!decided) { decided = true; addLog("[AIB] closed an empty pop-up"); pw.destroy() } }, 15_000)
             (resultMsg.obj as WebView.WebViewTransport).webView = pw
             resultMsg.sendToTarget()
             return true
@@ -1320,6 +1333,22 @@ class MainActivity : Activity() {
     }
 
     private fun sameLink(a: String, b: String) = a.substringBefore('#').trimEnd('/') == b.substringBefore('#').trimEnd('/')
+    /** a video on the page in [w] (playing on screen, or a stream / file it loaded) */
+    private fun hasVideo(w: WebView) = (w === web && videoPlaying) || mediaOf(w).isNotEmpty()
+    /** Addresses a page handles itself; every other scheme (intent:, market:, mailto:, tel:, whatsapp: ...) belongs to an app. */
+    private val webSchemes = setOf("http", "https", "about", "data", "blob", "javascript")
+    /** Opens [url] in its app. An intent: link whose app is not installed carries the site's own web address for it
+     *  (intent:...;S.browser_fallback_url=...;end), as Chrome does: that opens in [w] unless it is an ad host. */
+    private fun openInApp(url: String, w: WebView, gesture: Boolean) {
+        try {
+            val it = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+            it.addCategory(Intent.CATEGORY_BROWSABLE); it.component = null; it.selector = null
+            try { startActivity(it) } catch (e: android.content.ActivityNotFoundException) {
+                val fb = it.getStringExtra("browser_fallback_url")?.takeIf { f -> f.startsWith("https://") || f.startsWith("http://") }
+                if (fb != null && !isAd(Uri.parse(fb).host)) load(fb, w) else if (gesture && w === web) snack("لا يوجد تطبيق على جوالك يفتح هذا الرابط")
+            }
+        } catch (e: Exception) { }
+    }
     /** An address the way both we and WebView write it: host case, a trailing "/" (WebView adds one to "https://a.com") and the
      *  #fragment do not count; the ?query only when asked. */
     private fun docKey(url: String?, query: Boolean = true): String {
@@ -1451,21 +1480,12 @@ class MainActivity : Activity() {
         override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
             val scheme = req.url.scheme ?: ""
             if (req.url.toString() == StartPage.EDIT) { if (view === web && StartPage.isStart(view.url)) startEdit(); return true } // the start page's search capsule
-            if (scheme != "http" && scheme != "https" && scheme != "about" && scheme != "data" && scheme != "blob" && scheme != "javascript") {
+            if (scheme !in webSchemes) {
                 // intent://, market:// ... : ads use these to throw you into Chrome or the Play Store
                 if (popupsFor(tabHost(view)) && (!req.hasGesture() || req.url.toString().contains("package=com.android.chrome"))) {
                     popupsBlocked++; addLog("[AIB] blocked app redirect $scheme://${req.url.host}"); return true
                 }
-                return try {
-                    val it = Intent.parseUri(req.url.toString(), Intent.URI_INTENT_SCHEME)
-                    it.addCategory(Intent.CATEGORY_BROWSABLE); it.component = null; it.selector = null
-                    try { startActivity(it) } catch (e: android.content.ActivityNotFoundException) {
-                        // the app is not installed: the site's own web address for it (intent:...;S.browser_fallback_url=...;end), as Chrome does
-                        val fb = it.getStringExtra("browser_fallback_url")?.takeIf { f -> f.startsWith("https://") || f.startsWith("http://") }
-                        if (fb != null) load(fb, view) else if (req.hasGesture() && view === web) snack("لا يوجد تطبيق على جوالك يفتح هذا الرابط")
-                    }
-                    true
-                } catch (e: Exception) { true }
+                openInApp(req.url.toString(), view, req.hasGesture()); return true
             }
             if (req.isForMainFrame && isAdult(req.url.host)) { blockedPage(req.url.host, view); return true }
             if (req.isForMainFrame && on("protect")) { // tracking parameters off, http -> https: load() does both
