@@ -1,2 +1,13 @@
+# Python bytecode
 __pycache__/
 *.pyc
+# Kotlin 2 session files, next to every Gradle build (android/, tools/ui-harness/); android/.gitignore covers build/ and .gradle/
+.kotlin/
+# app assets the CI build downloads or generates (.github/workflows/android.yml): ONNX Runtime Web, SR models, block lists
+android/app/src/main/assets/ort/
+android/app/src/main/assets/model/
+android/app/src/main/assets/adhosts.txt
+android/app/src/main/assets/adulthosts.txt
+# IDE
+.idea/
+*.iml

@@ -21,8 +21,23 @@
 - `android/app/.../AibApp.kt`: بداية العملية: سجل المشاكل، تقرير الخروج، حارس الانهيار المتكرر (`StartGuard`)، كاشف التجمّد (`Watchdog`).
 - `android/app/.../StartPage.kt` و `History.kt` و `ErrorPage.kt` و `Saver.kt`: صفحة البداية، السجل وصوره المصغّرة، صفحات الخطأ، حفظ ملفات الصفحات.
 - `tools/`: تثبيت أبعاد النموذج وتكميمه للمعالج العصبي وقت البناء، وتدريب سلّم النماذج (`tools/srq/ladder`)، و`tools/brand/make_icons.py` (أيقونات التطبيق من الشعار).
-- `engine-tests/`: اختبارات المحرك في Chromium (Playwright).
+- `engine-tests/`: اختبارات المحرك في Chromium (Playwright)، كل ما تحتاجه داخل المجلد: `cd engine-tests && npm ci && npx playwright install chromium && npm test`.
 - `tools/ui-harness/`: يشغّل واجهة المتصفح الحقيقية (MainActivity و Ui.kt) على Robolectric بدون جهاز ولا Android SDK، ويصوّرها بالعربي (RTL) والإنجليزي: `cd tools/ui-harness && gradle test` ثم الصور في `build/shots/` (`SEED=1` يضيف سجلاً وأفلاماً تجريبية). يتحقق أيضاً من أن الكود يُترجم.
 
 ## البناء
-كل دفع إلى `main` يبني التطبيق ويشغّل اختبارات الوحدة و Android lint للتحقق فقط. نسخة التحميل تُنشر يدوياً: Actions ← Build Android APK ← Run workflow.
+كل دفع إلى `main` يبني التطبيق ويشغّل اختبارات الوحدة و Android lint للتحقق فقط، واختبارات المحرك تعمل وحدها كلما تغيّرت ملفات الصفحة (`android/app/src/main/assets`) أو الاختبارات.
+نسخة التحميل تُنشر يدوياً: Actions ← Build Android APK ← Run workflow. لا تُنشر إلا بعد نجاح اختبارات المحرك وبناء نسخة debug والتحقق من توقيعها (فشل اختبارات الوحدة أو lint لا يوقفها)، والملف يُستبدل في مكانه فلا ينقطع رابط التحميل أثناء التحديث.
+
+ملخص كل بناء (صفحة التشغيل في Actions) يذكر نسخة نموذج رفع الدقة التي نُزّلت (commit و sha256؛ البناء يتوقف إن تغيّر الملف عن النسخة المثبّتة)، وهل بُنيت النماذج المكمّمة أم تُخطّيت، والنماذج التي في الـAPK. قوائم حظر الإعلانات غير مثبّتة عمداً: كل بناء يأخذ أحدثها.
+
+### مستودع التحميل العام
+ليصبح هذا المستودع خاصاً ويبقى التحميل متاحاً للجميع: أنشئ مستودعاً عاماً للتحميل فقط (`mohamedalanzy30-boop/ai-browser-download`، أو غيره في المتغيّر `DOWNLOAD_REPO`) وفيه ملف README واحد على الأقل، ثم أضف السر `RELEASE_TOKEN` (رمز fine-grained بصلاحية Contents: قراءة وكتابة على ذلك المستودع فقط). بعدها تُنشر `latest` و `sr-bench` و `sr-bench-apk` هناك، وتطبيق SR Bench يبحث هناك أولاً. بدون السر يبقى كل شيء كما هو في هذا المستودع.
+
+### مفتاح نسخة release
+نسخة release (‏R8، artifact فقط) تُوقَّع بمفتاحك من أسرار GitHub، وبدونها تبقى غير موقّعة. نسخة التحميل `latest` ما زالت نسخة debug بالمفتاح `android/app/debug.keystore` المكشوف في المستودع؛ الانتقال إلى مفتاحك يحتاج حذف التطبيق من الهاتف مرة واحدة (يضيع السجل والإعدادات).
+1. على حاسوبك (يحتاج Java): `keytool -genkeypair -v -keystore ai-browser.jks -alias aib -keyalg RSA -keysize 4096 -validity 10000`، واحفظ الملف وكلمتي السر خارج المستودع: إن ضاع المفتاح فلن تُثبَّت التحديثات فوق التطبيق.
+2. `base64 -w0 ai-browser.jks > ai-browser.b64`
+3. Settings ← Secrets and variables ← Actions، أضف: `RELEASE_KEYSTORE_BASE64` (محتوى ai-browser.b64)، `RELEASE_KEYSTORE_PASSWORD`، `RELEASE_KEY_ALIAS` (‏`aib` في المثال)، `RELEASE_KEY_PASSWORD`.
+
+## الترخيص
+الكود المصدري: كل الحقوق محفوظة. التطبيق (APK) مجاني للتثبيت والاستعمال الشخصي. التفاصيل في `LICENSE`.
