@@ -433,7 +433,9 @@ class MainActivity : Activity() {
         val selfTest = intent?.getBooleanExtra("aib_selftest", false) == true
         if (selfTest) openSelfTest()
         // adb: am start -n com.aib.browser/.MainActivity --es aib_framebridge <url>  (frame bridge measurement, logcat tag AIBFrameBridge)
-        val bridge = intent?.getStringExtra(FrameBridgeProbe.EXTRA)?.also { startFrameBridge(it) }
+        // only from adb (the shell) or this app: another app must not make the browser load its URL with the measurement bridge on
+        val fromShell = referrer?.host.let { it == "com.android.shell" || it == packageName }
+        val bridge = if (fromShell) intent?.getStringExtra(FrameBridgeProbe.EXTRA)?.also { startFrameBridge(it) } else null
         if (!selfTest && bridge == null) ui.postDelayed({ if (!isFinishing) startNotices(safe, restore != null) }, 700)
     }
 

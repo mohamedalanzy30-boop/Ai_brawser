@@ -24,7 +24,7 @@ internal fun MainActivity.download(url: String, ua: String, disposition: String?
         val name = android.webkit.URLUtil.guessFileName(url, disposition, mime)
         val r = android.app.DownloadManager.Request(Uri.parse(url))
             .addRequestHeader("User-Agent", ua).addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url) ?: "")
-            .addRequestHeader("Referer", web.url ?: "")
+            .addRequestHeader("Referer", originOf(web.url) ?: "") // the page's origin, not its full address
             .setMimeType(mime).setTitle(name)
             .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name)

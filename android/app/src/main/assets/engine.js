@@ -643,8 +643,10 @@ void main(){
 
   // picture-in-picture: the playing video (and the iframes around it) temporarily fill the page
   const pipSaved = []
+  let pipActive = false // an iframe may ask to fill the page only while the app really is in picture-in-picture
   function pipOn (el) { pipSaved.push([el, el.style.cssText]); el.style.cssText += ';position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;z-index:2147483645!important;background:#000!important;object-fit:contain!important;transform:none!important;margin:0!important' }
   window.__aibPip = function (on) {
+    pipActive = !!on
     for (let i = 0; i < window.frames.length; i++) { try { window.frames[i].postMessage({ __aibPip: on }, '*') } catch (e) { /* ignore */ } }
     ctl.style.display = 'none'
     if (!on) { while (pipSaved.length) { const [el, css] = pipSaved.pop(); el.style.cssText = css } return }
@@ -654,7 +656,7 @@ void main(){
   window.addEventListener('message', (e) => {
     if (!e.data) return
     if (e.data.__aibPip !== undefined && e.source === window.parent) window.__aibPip(e.data.__aibPip)
-    if (e.data.__aibPipFrame) {
+    if (e.data.__aibPipFrame && pipActive) {
       const f = Array.from(document.querySelectorAll('iframe')).find(x => x.contentWindow === e.source)
       if (f) { pipOn(f); if (window.parent !== window) window.parent.postMessage({ __aibPipFrame: true }, '*') }
     }

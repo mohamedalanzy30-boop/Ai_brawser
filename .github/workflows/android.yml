@@ -101,9 +101,10 @@ jobs:
             done; } | grep -E '^[a-z0-9.-]+$' | sort -u > adhosts.txt
           test "$(wc -l < adhosts.txt)" -gt 10000
           # optional adult-content filter (off by default in the app): HaGeZi NSFW (GPL-3.0)
-          curl -fsSL https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt \
-            | grep -v '^#' | tr 'A-Z' 'a-z' | grep -E '^[a-z0-9.-]+$' | sort -u > adulthosts.txt \
-            || { echo "::warning::adult list skipped"; : > adulthosts.txt; }
+          # a failed download must stop the build: an empty list would ship an adult filter that blocks nothing, and nobody would see it
+          (set -o pipefail; curl -fsSL https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt \
+            | grep -v '^#' | tr 'A-Z' 'a-z' | grep -E '^[a-z0-9.-]+$' | sort -u > adulthosts.txt)
+          test "$(wc -l < adulthosts.txt)" -gt 1000
           ls -la ort model adhosts.txt adulthosts.txt
       - uses: gradle/actions/setup-gradle@v6
         with: { gradle-version: '9.9.3' } # AGP 9.5 needs Gradle 9

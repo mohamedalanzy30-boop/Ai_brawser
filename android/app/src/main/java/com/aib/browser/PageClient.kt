@@ -75,7 +75,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         val host = req.url.host
         // only when https itself cannot be reached or negotiated: a DNS failure, a timeout or a flaky network says nothing about https
         val httpsMissing = err.errorCode == WebViewClient.ERROR_CONNECT || err.errorCode == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE
-        if (req.isForMainFrame && req.url.scheme == "https" && host != null && host in a.upgraded && httpsMissing) {
+        if (req.isForMainFrame && req.url.scheme == "https" && host != null && host in a.upgraded && httpsMissing && a.upgradedUrl[view]?.let { docKey(it) == docKey(req.url.toString()) } == true) { // only the page WE turned into https
             a.upgraded.remove(host); a.noHttps.add(host)
             a.addLog("[AIB] $host has no https, using http")
             a.load(req.url.buildUpon().scheme("http").build().toString(), view)

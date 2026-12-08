@@ -33,7 +33,7 @@ object HostLists {
     /** True if [host] or one of its parent domains (down to two labels) is in [list]. */
     fun inList(list: Set<String>, host: String?): Boolean {
         if (host == null || list.isEmpty()) return false
-        var h = host.lowercase()
+        var h = host.lowercase().trimEnd('.') // «ads.example.com.» is the same host (a trailing dot must not walk around the list)
         while (true) { // also matches subdomains (x.ads.example.com -> ads.example.com)
             if (h in list) return true
             val i = h.indexOf('.'); if (i < 0 || h.indexOf('.', i + 1) < 0) return false
@@ -41,10 +41,16 @@ object HostLists {
         }
     }
 
+    /** Public suffixes whose subdomains belong to different owners (a site's permissions and relaxed mode must not spread across them). */
+    private val sharedHosting = setOf("github.io", "gitlab.io", "blogspot.com", "herokuapp.com", "vercel.app", "netlify.app", "pages.dev", "workers.dev",
+        "web.app", "firebaseapp.com", "appspot.com", "azurewebsites.net", "onrender.com", "glitch.me", "repl.co", "wordpress.com", "weebly.com",
+        "wixsite.com", "myshopify.com", "cloudfront.net", "amazonaws.com", "fly.dev", "surge.sh", "000webhostapp.com", "ngrok.io", "trycloudflare.com")
+
     /** Registrable domain, good enough to tell "same site" from "another site". */
     fun site(host: String?): String {
         val p = (host ?: "").lowercase().split('.').filter { it.isNotEmpty() }
         if (p.size <= 2) return p.joinToString(".")
+        if (p.takeLast(2).joinToString(".") in sharedHosting) return p.takeLast(3).joinToString(".") // a.github.io and b.github.io are two sites
         val sld = p[p.size - 2]
         val n = if (sld.length <= 3 && sld in setOf("co", "com", "net", "org", "gov", "edu", "ac", "or", "ne")) 3 else 2
         return p.takeLast(n).joinToString(".")
