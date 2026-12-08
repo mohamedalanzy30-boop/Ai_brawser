@@ -63,10 +63,15 @@ jobs:
           [ -s "$RUNNER_TEMP/calib.rgb" ]
           bash tools/srq/build_bench.sh "$RUNNER_TEMP/x4v3.onnx" "$RUNNER_TEMP/calib.rgb" "$RUNNER_TEMP/bench"
           cd "$RUNNER_TEMP/bench" && zip -qr "$RUNNER_TEMP/srq-bench.zip" . && ls -la "$RUNNER_TEMP/srq-bench.zip"
+      # with the RELEASE_TOKEN secret: to the public download-only repo DOWNLOAD_REPO (the SR Bench app looks there first, then
+      # here), so the source repo can be private; without it: this repo, as before
       - name: Publish release sr-bench
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          REPO: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
         run: |
-          gh release delete sr-bench --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
-          gh release create sr-bench "$RUNNER_TEMP/srq-bench.zip" "$RUNNER_TEMP/calib.rgb" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          # --target names a commit of this repository: only when publishing here
+          TARGET=(); if [ "$REPO" = "$GITHUB_REPOSITORY" ]; then TARGET=(--target "$GITHUB_SHA"); fi
+          gh release delete sr-bench --yes --cleanup-tag --repo "$REPO" || true
+          gh release create sr-bench "$RUNNER_TEMP/srq-bench.zip" "$RUNNER_TEMP/calib.rgb" --repo "$REPO" "${TARGET[@]}" \
             --title "SR bench models (phone test)" --notes "Candidate models for the SR Bench app. Not the browser." --prerelease

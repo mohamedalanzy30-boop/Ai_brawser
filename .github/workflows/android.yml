@@ -283,17 +283,22 @@ jobs:
         with:
           name: ai-browser-debug-apk
           path: ${{ runner.temp }}/apk
+      # The source repo can be private: with the RELEASE_TOKEN secret (fine-grained token, Contents: read and write on that repo
+      # only) the APK goes to the public download-only repo DOWNLOAD_REPO (repository variable, default below); without the
+      # secret it goes to this repo's own release, as before.
       - name: Publish APK as a release (direct download from the phone)
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          REPO: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
         run: |
           APK="$RUNNER_TEMP/apk/ai-browser-debug.apk"
+          # the built commit exists only in this repository: in the download repo the tag stays on that repo's own commit
+          TARGET=(); if [ "$REPO" = "$GITHUB_REPOSITORY" ]; then TARGET=(--target "$GITHUB_SHA"); fi
           TITLE="AI Browser (debug APK)"
           # the release keeps its date now that it is no longer re-created, so the notes say which build is the download
           NOTES="Debug build for Android. Install and allow unknown sources. Run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA."
           if ! gh release view latest --repo "$REPO" > /dev/null 2>&1; then
-            gh release create latest "$APK" --repo "$REPO" --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" --prerelease
+            gh release create latest "$APK" --repo "$REPO" "${TARGET[@]}" --title "$TITLE" --notes "$NOTES" --prerelease
             echo "APK: https://github.com/$REPO/releases/download/latest/ai-browser-debug.apk"; exit 0
           fi
           # swap the APK without a moment when the phone's download link is dead (deleting and re-creating the release left no
@@ -315,7 +320,9 @@ jobs:
           if [ -n "$OLD" ]; then gh api -X DELETE "repos/$REPO/releases/assets/$OLD"; fi
           # the tag still pointed at the commit of the first release: move it to the commit this APK was built from
           # (a warning only: the new APK is already the download)
-          gh api -X PATCH "repos/$REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
-            || echo "::warning::could not move tag latest to $GITHUB_SHA"
+          if [ ${#TARGET[@]} -gt 0 ]; then
+            gh api -X PATCH "repos/$REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
+              || echo "::warning::could not move tag latest to $GITHUB_SHA"
+          fi
           gh release edit latest --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease
           echo "APK: https://github.com/$REPO/releases/download/latest/ai-browser-debug.apk"
