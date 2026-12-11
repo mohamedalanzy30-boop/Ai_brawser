@@ -106,7 +106,7 @@ class MainActivity : Activity() {
     private val defaults = mapOf(
         "enabled" to true, "neural" to true, "tone" to true, "images" to true,
         "autoNative" to true, "gestures" to false, "brightness" to false,
-        "adblock" to true, "popups" to true, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
+        "adblock" to true, "popups" to true, "blockNotice" to false, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
         "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false
     )
     /** search engines: Google keeps the old behaviour; DuckDuckGo and Startpage do not build a profile of your searches */
@@ -143,6 +143,20 @@ class MainActivity : Activity() {
     /** Open once the adult list is in memory: the first page after a cold start (restored page, link from another app) is
      *  already loading by then and must not slip through an empty list (shouldInterceptRequest waits for it). */
     internal val adultReady = java.util.concurrent.CountDownLatch(1)
+    /** Same for the ad list (320k hosts, read after the adult one): requests of a page with ad blocking on wait for it (awaitAdList, at most 3 s from [adListUntil]). */
+    internal val adsReady = java.util.concurrent.CountDownLatch(1)
+    @Volatile internal var adListUntil = 0L // System.nanoTime() after which nobody waits for the ad list any more
+    /** Click-hijack rules and what pages reported (TapGuard / TapGate.kt). */
+    internal val tapGuard = com.aib.browser.shield.TapGuard { android.os.SystemClock.uptimeMillis() }
+    /** The secret of assets/tapguard.js: put into the script text at registration and sent back with every report (Bridge.tap*), so a page cannot speak for the guard. */
+    internal val tapNonce: String = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    internal fun tapNonceOk(n: String) = java.security.MessageDigest.isEqual(n.toByteArray(), tapNonce.toByteArray())
+    /** Per tab (UI thread): when its current document started (uptime ms), and when a script after a tap that was not on a link started the chain it is in (TapGate.kt). */
+    internal val docStartAt = java.util.WeakHashMap<WebView, Long>()
+    internal val suspectAt = java.util.WeakHashMap<WebView, Long>()
+    /** When each tab last loaded a film (a playlist or video file: noteMedia, any thread), and when the page on screen last said a film plays. */
+    internal val mediaAt = java.util.concurrent.ConcurrentHashMap<WebView, Long>()
+    @Volatile internal var playingAt = 0L
     /* ---- list updates: the same public lists the build uses, fetched weekly on Wi-Fi (plain downloads, nothing about you is sent) ---- */
     internal val updatedList by lazy { java.io.File(filesDir, "adhosts.txt") }
     @Volatile internal var updating = false
@@ -219,6 +233,8 @@ class MainActivity : Activity() {
     /** When a finger last touched the screen: a page's script cannot fake it, so the bridge asks it before it opens the player. */
     @Volatile private var lastTouchAt = -1_000_000L
     internal fun touchedWithin(ms: Long) = android.os.SystemClock.uptimeMillis() - lastTouchAt <= ms
+    /** The finger touched the screen at or after [t] (uptime ms). */
+    internal fun touchedSince(t: Long) = lastTouchAt >= t
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN || ev.actionMasked == android.view.MotionEvent.ACTION_UP) lastTouchAt = android.os.SystemClock.uptimeMillis()
         return super.dispatchTouchEvent(ev)
@@ -280,6 +296,7 @@ class MainActivity : Activity() {
             if (upgrade && c.scheme == "http" && host != null && host !in noHttps) { upgraded.add(host); c = c.buildUpon().scheme("https").build(); upgradedUrl[w] = c.toString() }
             if (c !== p) u = c.toString() // unchanged addresses load exactly as given
         }
+        suspectAt.remove(w) // an address the app opens (typed, history, bookmark, a link from another app) starts a trusted chain
         applySite(w, Uri.parse(u).host); if (w === web) mainTarget = u; w.loadUrl(u, privacyHeaders())
     }
 
@@ -326,13 +343,16 @@ class MainActivity : Activity() {
     /* ======================= in-page engine ======================= */
     private fun asset(path: String): String = assets.open(path).bufferedReader().use { it.readText() }
     private val cookieJs by lazy { asset("cookies.js") }
+    /** assets/tapguard.js (click-hijack guard, every frame) with the global pop-up setting in it; its own site switch is __aibOn('pp'). */
+    private val tapAsset by lazy { try { asset("tapguard.js") } catch (e: Exception) { addLog("[AIB] tapguard.js missing: $e"); "" } }
+    private fun tapJs() = tapAsset.replace("true /*AIB_POPUPS*/", on("popups").toString()).replace("'AIB_NONCE'", "'$tapNonce'")
     private val bundle by lazy { asset("ort/ort.webgpu.min.js") + "\n;" + asset("engine.js") }
     /** Engine + ONNX Runtime injected at document start into EVERY frame (also embedded players in iframes). */
     internal fun registerScript() { for (w in liveViews()) registerScript(w) }
     internal fun registerScript(w: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         scriptHandlers.remove(w)?.remove()
-        val extra = "\n;if(__aibOn('ck',${on("cookies")})){\n" + cookieJs + "\n}\n;" + PULL_JS + "\n;" + privacyJs() + "\n;" + SHARE_JS
+        val extra = "\n;if(__aibOn('ck',${on("cookies")})){\n" + cookieJs + "\n}\n;" + PULL_JS + "\n;" + privacyJs() + "\n;" + SHARE_JS + "\n;" + tapJs()
         scriptHandlers[w] = WebViewCompat.addDocumentStartJavaScript(w, siteJs() + "\nwindow.__minCfg0=${config()};__minCfg0.enabled=__aibOn('en',__minCfg0.enabled);\n$bundle$extra", setOf("*"))
     }
     /**
@@ -462,7 +482,7 @@ class MainActivity : Activity() {
     private fun disposeWebView(w: WebView) {
         proxy.dropGuard(w)
         scriptHandlers.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
-        mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w)
+        mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); mediaAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)
         (w.parent as? ViewGroup)?.removeView(w)
         try { w.stopLoading(); w.destroy() } catch (e: Exception) { }
     }
@@ -732,6 +752,21 @@ class MainActivity : Activity() {
         snack("أكمل من ${(t / 60).toInt()}:${"%02d".format((t % 60).toInt())}")
     }
 
+    /**
+     * Android asks the app to give memory back (while it is on screen: RUNNING_LOW / CRITICAL; cached in the background: BACKGROUND and worse; the newest
+     * Android versions send little more than UI_HIDDEN, which is no shortage and is ignored). The pages that are not on screen go to sleep (state saved, they
+     * reopen when picked), and the event is written down: a kill for lack of memory leaves nothing else behind (ExitReport).
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
+        if (!::tabs.isInitialized) return
+        val before = tabs.liveViews().size
+        val mi = android.app.ActivityManager.MemoryInfo().also { (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }
+        try { val keep = tabs.limit; tabs.limit = 1; try { tabs.enforceLimit(); tabs.persist() } finally { tabs.limit = keep } } catch (e: Exception) { addLog("[AIB] trim: $e") }
+        val line = "trim level $level: free ${mi.availMem shr 20} of ${mi.totalMem shr 20} MB (low=${mi.lowMemory}), live pages $before -> ${tabs.liveViews().size}, ${if (resumed) "on screen" else "in background"}"
+        addLog("[AIB] $line"); ExitReport.noteMemory(line)
+    }
     override fun onResume() { super.onResume(); resumed = true }
     override fun onPause() { resumed = false; ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();

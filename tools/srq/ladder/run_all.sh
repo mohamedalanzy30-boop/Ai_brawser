@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phase 4 on a GPU machine: distil -> export (float + W8A8) -> QAT -> desktop check -> ladder-pack.zip for SR Bench.
 #   bash run_all.sh VIDEOS_OR_FOLDERS...        (Linux, macOS, or Git Bash on Windows)
-# env: PRESET (strong | quick), DISTILL_ARGS (extra distill.py options), MODELS ("unshuf720 lite"), STEPS (60000), QAT_STEPS (2000), BATCH (16), MAX_GB (6, RAM for frames),
+# env: PRESET (strong | quick | low), DISTILL_ARGS (extra distill.py options), MODELS ("unshuf720 lite"), STEPS (60000), QAT_STEPS (2000), BATCH (16), MAX_GB (6, RAM for frames),
 #      IMAGES (side-by-side pictures, >= 2560x1440 best), PY (python), OUT (tools/srq/ladder/out)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -22,6 +22,14 @@ if [ "${PRESET:-}" = quick ]; then
   MODELS=${MODELS:-lite_s lite}; STEPS=${STEPS:-40000}; QAT_STEPS=${QAT_STEPS:-6000}; export QAT_LR=${QAT_LR:-5e-5}
   DISTILL_ARGS=${DISTILL_ARGS:---teacher-arch x4plus --jpeg 0.7 --jpeg-q 30,90 --fft 0.05 --rep --max-reuse 8}
 fi
+# PRESET=low: the quick recipe for sources of 360p and below (what web video mostly is): the training frames are 360p plus smaller
+#   copies (288p, 240p, 180p, 144p), and the pack holds the models at 640x360, 426x240 and 256x144 (the screen stays 2560x1440; sizes
+#   below 360p get the app's resize tail). One training serves all sizes. Another folder is used for the results (out-low) by the notebook.
+if [ "${PRESET:-}" = low ]; then
+  MODELS=${MODELS:-lite_s lite}; STEPS=${STEPS:-40000}; QAT_STEPS=${QAT_STEPS:-6000}; export QAT_LR=${QAT_LR:-5e-5}
+  HEIGHTS=${HEIGHTS:-360,288,240,180,144}; SIZES=${SIZES:-640x360,426x240,256x144}; CALIB_H=${CALIB_H:-360}
+  DISTILL_ARGS=${DISTILL_ARGS:---teacher-arch x4plus --jpeg 0.7 --jpeg-q 30,90 --fft 0.05 --rep --max-reuse 8 --heights $HEIGHTS}
+fi
 MODELS=${MODELS:-unshuf720 lite}; STEPS=${STEPS:-60000}; QAT_STEPS=${QAT_STEPS:-2000}; BATCH=${BATCH:-16}
 EVERY=${EVERY:-15} # every N-th video frame; long films: 60-120, so the frames come from the whole film, not its first minutes
 [ $# -ge 1 ] || { echo "usage: bash run_all.sh VIDEOS_OR_FOLDERS..."; exit 1; }
@@ -30,9 +38,9 @@ for M in $MODELS; do
   echo "=== $M: distillation ($STEPS steps; resumes if stopped) ==="
   "$PY" "$HERE/distill.py" --arch "$M" --data "$@" --out "$OUT/$M" --steps "$STEPS" --batch "$BATCH" --every "$EVERY" --resume ${DISTILL_ARGS:-}
   echo "=== $M: export float + W8A8 MinMax ==="
-  "$PY" "$HERE/export.py" --ckpt "$OUT/$M/best.pt" --name "$M" --data "$@" --pack "$OUT/pack" --every "$EVERY" --float-timing
+  "$PY" "$HERE/export.py" --ckpt "$OUT/$M/best.pt" --name "$M" --data "$@" --pack "$OUT/pack" --every "$EVERY" --float-timing ${SIZES:+--sizes $SIZES} ${CALIB_H:+--height $CALIB_H}
   echo "=== $M: QAT ($QAT_STEPS steps) ==="
-  "$PY" "$HERE/qat_ladder.py" --pack "$OUT/pack" --name "$M" --data "$@" --steps "$QAT_STEPS"
+  "$PY" "$HERE/qat_ladder.py" --pack "$OUT/pack" --name "$M" --data "$@" --steps "$QAT_STEPS" ${CALIB_H:+--height $CALIB_H}
   touch "$OUT/$M/.done"
 done
 echo "=== desktop check (prediction; the phone decides) ==="

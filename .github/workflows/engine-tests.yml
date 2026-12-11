@@ -1,12 +1,13 @@
 name: Engine tests
 # The page scripts (android/app/src/main/assets/engine.js, framebridge.js) in headless Chromium (Playwright), see engine-tests/.
+# glsl-output10.js also compiles and measures the player's 10-bit output shaders (GlPresenter.kt) in the same Chromium.
 # Runs on its own for changes to those files, and is called by android.yml before a manual release (the publish job waits for it).
 on:
   push:
     branches: [main]
-    paths: ['android/app/src/main/assets/**', 'engine-tests/**', '.github/workflows/engine-tests.yml']
+    paths: ['android/app/src/main/assets/**', 'android/media-engine/src/main/java/com/aib/media/GlPresenter.kt', 'engine-tests/**', '.github/workflows/engine-tests.yml']
   pull_request:
-    paths: ['android/app/src/main/assets/**', 'engine-tests/**', '.github/workflows/engine-tests.yml']
+    paths: ['android/app/src/main/assets/**', 'android/media-engine/src/main/java/com/aib/media/GlPresenter.kt', 'engine-tests/**', '.github/workflows/engine-tests.yml']
   workflow_call:
 permissions:
   contents: read

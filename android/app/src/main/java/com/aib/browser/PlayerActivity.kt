@@ -280,7 +280,21 @@ class PlayerActivity : Activity() {
             override fun surfaceCreated(h: SurfaceHolder) {
                 if (hdrDirect) return
                 val mode = com.aib.media.Governor.Mode.of(getSharedPreferences("enhance", Context.MODE_PRIVATE).getInt(MediaGlue.PREF_MODE, 0))
-                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode) { s -> ui.post { status.text = s } }.also { r ->
+                val prefs = getSharedPreferences("enhance", Context.MODE_PRIVATE)
+                // a 10-bit surface is a driver path nobody has seen run on a phone: the mark is written (commit: before any native code can kill us) and removed
+                // when the attempt ended well; found still set, the last attempt died, and the 10-bit output goes off by itself
+                val out10 = when (com.aib.media.OutputFormat.guard(prefs.getBoolean(MediaGlue.PREF_OUT10, MediaGlue.OUT10_DEFAULT), prefs.getBoolean(MediaGlue.PREF_OUT10_TRY, false), prefs.getBoolean(MediaGlue.PREF_OUT10_OFF, false))) {
+                    com.aib.media.OutputFormat.Guard.TRY -> { prefs.edit().putBoolean(MediaGlue.PREF_OUT10_TRY, true).commit(); true }
+                    com.aib.media.OutputFormat.Guard.DISABLE_AFTER_CRASH -> {
+                        prefs.edit().putBoolean(MediaGlue.PREF_OUT10_OFF, true).putBoolean(MediaGlue.PREF_OUT10_TRY, false).commit()
+                        addLog("[player] 10-bit output switched off: the app closed during the last 10-bit start")
+                        ActionLog.problem(ActionLog.Kind.FALLBACK, "10bit", "أُطفئ إخراج 10bit تلقائياً: أُغلق التطبيق أثناء آخر تشغيل به (الإعدادات > ألوان المشغّل لإعادة تشغيله)")
+                        false
+                    }
+                    com.aib.media.OutputFormat.Guard.OFF -> false
+                }
+                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode, out10) { s -> ui.post { status.text = s } }.also { r ->
+                    if (out10) r.onSettled = { prefs.edit().putBoolean(MediaGlue.PREF_OUT10_TRY, false).apply() }
                     r.aiWanted = aiWanted; r.pip = isInPictureInPictureMode && !selfTest
                     if (selfTest) startSelfTest(r)
                     // only while this pipeline is still the current one: a surface destroyed meanwhile released the decoder's surface
@@ -528,6 +542,7 @@ class PlayerActivity : Activity() {
             notes.add("model ${b.width}x${b.height}: ${b.state}" + (if (b.testMs > 0) ", load test ${b.testMs} ms" else "") + (if (b.backend.isNotEmpty()) " (${b.backend})" else ""))
         }
         if (renderer?.enhancer?.available == false) notes.add("NPU runtime not available on this device: GPU path")
+        renderer?.outputNote?.takeIf { it.isNotEmpty() }?.let { notes.add("output: $it") }
         synchronized(log) { log.filter { it.startsWith("[player] SR ") }.takeLast(8) }.forEach { notes.add(it) }
         val text = (stats ?: SelfTestStats()).report(header, notes)
         try { java.io.File(filesDir, "selftest.txt").writeText(text) } catch (e: Exception) { }

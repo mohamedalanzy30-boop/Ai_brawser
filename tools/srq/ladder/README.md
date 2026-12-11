@@ -74,3 +74,20 @@ PRESET=strong bash run_all.sh /path/to/videos/
 1. الزمن على S25 Ultra ≤ 41.7 ms (24 fps) من SR Bench.
 2. سعة النمط ≤ 1.0 وPSNR ≥ 37 dB على الجوال (`_qat`).
 3. أوضح بوضوح من مسار GPU الحالي: صور `out/eval/sbs_*.png` (عمود «GPU path» = نسخة numpy من shader التطبيق) ثم تجربة بالعين في التطبيق.
+
+## التدريب على 360p وما دونه (`PRESET=low`)
+
+```bash
+PRESET=low bash run_all.sh /path/to/videos/
+```
+نفس وصفة `quick` (معلّم x4plus، دخل مضغوط، FFT، RepConv، 40000 خطوة، QAT 6000) لكن الإطارات 360p ومعها نسخ أصغر (288p و240p و180p و144p بمتوسط المساحة: `--heights`)، فالنموذج يرى جودة فيديو الإنترنت الحقيقية. التصدير بأحجام `640x360,426x240,256x144` (الشاشة تبقى 2560x1440؛ ما دون 360p يأخذ ذيل التكبير الثابت)، والمعايرة وQAT على إطارات 360p (`CALIB_H`). تدريب واحد يخدم الأحجام الثلاثة. في Colab هو الافتراضي والنتيجة في `out-low`. إن كان عندك نقطة حفظ من `quick` انسخ `out/<نموذج>/last.pt` إلى `out-low/<نموذج>/last.pt`: يكمل منها، وأفضل نتيجة تُصفَّر لأن مجموعة التحقق تغيّرت. تقدير الزمن للأحجام ما دون 360p يُستنتج من قياس 360p (تقريب أخشن)، والقياس الحقيقي من SR Bench.
+
+## مقارنة نماذج جاهزة (EfRLFN) بدل تدريب طالب جديد
+
+`efrlfn.py` = نموذج **EfRLFN** (ICLR 2026، MIT، 503,894 معامل، ~116 GMAC لإطار 640x360 مقابل ~279 لـ x4v3؛ بأسماء طبقات الكود الرسمي نفسها، والاختبار يثبّت أن مخرجه يطابق الكود الرسمي ويقرأ نسخة MLX من Hugging Face). `compare_models.py` يقارنه مع النموذج الحالي و4xLSDIRCompactC3 على إطارات أفلامك (دخل 640x360 نظيف ومضغوط، PSNR وSSIM ودرجة الحدّة وصور جنب بعض بحجم المخرج الحقيقي):
+
+```bash
+python compare_models.py --data clips/ --out out/compare --model x4v3=realesr-general-x4v3.pth --model efrlfn=EfRLFN-4x-model.pt --model lsdir=4xLSDIRCompactC3.safetensors
+```
+
+في Colab: `colab/compare.ipynb` (Run all؛ بلا تدريب). **غير معروف حتى الآن:** جودة EfRLFN مقابل x4v3 على أفلامنا، وهل يقبل HTP نحو 18 tanh و6 كتل ECA بدقة W8A8 وبأي زمن. إن فاز في الصور: `python efrlfn.py export --weights EfRLFN-4x-model.pt --size 640x360 --out efrlfn-640x360.onnx` ثم تكميم W8A8 (معايرة/QAT كما في `qat_ladder.py`) وقياس في SR Bench على S25 Ultra وSD888؛ لا يدخل التطبيق قبل قياس الهاتف.

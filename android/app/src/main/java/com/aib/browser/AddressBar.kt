@@ -218,6 +218,12 @@ internal fun MainActivity.snack(msg: String, action: String? = null, over: Dialo
     Ui.snack(this, content, msg, action, bottomPx = bar + insetBottom, ms = if (action != null) 5_000 else 3_000, onAction = onAction)
 }
 
+/** A snackbar with two actions (a block with «فتح» and «السماح لهذا الموقع»); [action2] null = only the first. */
+internal fun MainActivity.snackTwo(msg: String, action: String, onAction: () -> Unit, action2: String?, onAction2: () -> Unit) {
+    val bar = if (bottomBar.visibility == View.VISIBLE && !barCollapsed) bottomBar.height + dp(8) else dp(46)
+    Ui.snack(this, content, msg, action, bottomPx = bar + insetBottom, ms = 6_000, onAction = onAction, action2 = action2, onAction2 = if (action2 != null) onAction2 else null)
+}
+
 internal fun MainActivity.hideSuggestions() { suggestBox?.let { content.removeView(it) }; suggestBox = null }
 
 internal fun MainActivity.placeSuggestions() {

@@ -35,6 +35,7 @@ internal fun MainActivity.noteMedia(view: WebView, req: WebResourceRequest) {
     }
     val hls = path.endsWith(".m3u8", true) || path.endsWith(".m3u", true)
     if (!hls && !mediaExt.containsMatchIn(path)) return
+    mediaAt[view] = android.os.SystemClock.uptimeMillis() // (the click-hijack guard asks whether the page it is on has loaded a film: TapGate.kt)
     val s = u.toString()
     if (media.none { it.url == s }) { media.add(Media(s, req.requestHeaders["Referer"], hls)); while (media.size > 30) media.removeAt(0) }
 }

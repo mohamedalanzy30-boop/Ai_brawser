@@ -61,7 +61,7 @@ object BrowseSheets {
     }
 
     /** What the toggles show when a site has no rule of its own: the global settings. */
-    data class Globals(val adblock: Boolean, val enhance: Boolean, val dark: Boolean)
+    data class Globals(val adblock: Boolean, val enhance: Boolean, val dark: Boolean, val popups: Boolean = true)
 
     /**
      * Site settings (shield button in the address bar): the four switches for this site, camera / microphone / location,
@@ -73,6 +73,7 @@ object BrowseSheets {
             val p = get()
             Ui.Group(a, col, "هذا الموقع فقط", "التغيير هنا لا يمس باقي المواقع.").apply {
                 toggle("حظر الإعلانات والمتتبعات", p.adblock ?: g.adblock) { onChange(get().copy(adblock = it), true) }
+                toggle("منع النوافذ المنبثقة والتحويلات", p.popups ?: g.popups) { onChange(get().copy(popups = it), true) } // (a tap that sends the page to another site, windows nobody asked for)
                 toggle("تحسين الفيديو والصور بالذكاء الاصطناعي", p.enhance ?: g.enhance) { onChange(get().copy(enhance = it), true) }
                 toggle("الوضع الداكن", p.dark ?: g.dark) { onChange(get().copy(dark = it), true) }
                 toggle("السماح بكوكيز الطرف الثالث", p.thirdPartyCookies ?: true) { onChange(get().copy(thirdPartyCookies = it), true) }

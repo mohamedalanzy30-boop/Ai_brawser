@@ -9,9 +9,10 @@ import android.view.Surface
  * FrameSource -> Enhancer -> Presenter on one render thread: what PlayerActivity.Renderer did, in parts.
  * Frames the NPU cannot finish in time are simply replaced by newer ones, so audio is never disturbed.
  * @param out the window surface to draw into
+ * @param out10 10-bit window surface (R10G10B10A2) and the 10-bit GPU shader when the phone supports it, else the 8-bit output of before (Settings)
  * @param onStatus status line for the player (posted about twice a second)
  */
-class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, mode: Governor.Mode = Governor.Mode.BEST, private val onStatus: (String) -> Unit) {
+class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, mode: Governor.Mode = Governor.Mode.BEST, out10: Boolean = true, private val onStatus: (String) -> Unit) {
     @Volatile var aiWanted = true
     /** Picture-in-picture: a small window gains nothing from 2560x1440 NPU frames, the GPU path draws it (a loaded model stays ready). */
     @Volatile var pip = false
@@ -23,13 +24,19 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     private val thread = HandlerThread("ai-render").apply { start() }
     private val h = Handler(thread.looper)
     private val source = SurfaceTextureSource()
-    private val presenter = GlPresenter(out, log)
+    private val presenter = GlPresenter(out, log, out10)
     // the application, not the activity: a model can compile for minutes after the player closed, and the heat receiver is
     // unregistered on the render thread after the activity may be gone
     private val app = ctx.applicationContext
     val enhancer = NpuEnhancer(app, h, log)
     private val thermal = ThermalWatch(app, h)
     private var lastNeural: Boolean? = null
+    /** Called once on the render thread: a second of frames was shown, or the pipeline was stopped normally (the 10-bit crash guard clears its mark here). */
+    @Volatile var onSettled: (() -> Unit)? = null
+    private var settled = false
+    private fun settle() { if (settled) return; settled = true; try { onSettled?.invoke() } catch (e: Throwable) { log("[player] settle: ${e.message}") } }
+    /** What the window surface turned out to be: 10-bit, or the 8-bit fallback and why (empty until [start] ran on the render thread). */
+    val outputNote: String get() = presenter.outputNote
     @Volatile private var vidW = 0; @Volatile private var vidH = 0; @Volatile private var par = 1f
     private val stMatrix = FloatArray(16)
     private val outPix: java.nio.ByteBuffer = java.nio.ByteBuffer.allocateDirect(enhancer.outWidth * enhancer.outHeight * 4).order(java.nio.ByteOrder.nativeOrder())
@@ -54,6 +61,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     fun stop() {
         h.post {
             try { thermal.stop(); enhancer.close(); source.release(); presenter.release() } catch (e: Throwable) { log("[player] render stop: ${e.message}") }
+            settle()
             thread.quitSafely()
         }
     }
@@ -116,5 +124,8 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
         if (frames % 15 == 0) onStatus(SrPolicy.statusText(vw, vh, aiWanted, b?.let { it.width to it.height }, b?.state, b?.label ?: "", enhancer.anySlow, gate.emaMs,
             note = gov?.takeIf { !it.neural }?.note ?: enhancer.unavailableNote))
         frames++
+        if (frames == SETTLED_FRAMES) settle()
     }
+
+    private companion object { const val SETTLED_FRAMES = 48 }
 }

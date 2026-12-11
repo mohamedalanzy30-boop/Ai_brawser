@@ -155,7 +155,7 @@ internal fun MainActivity.showBookmarks() {
 internal fun MainActivity.showSiteSettings() {
     val host = Uri.parse(web.url ?: "").host
     if (host == null || !isWebPage(web.url)) { snack("افتح موقعاً أولاً"); return }
-    BrowseSheets.siteSettings(this, host.removePrefix("www."), get = { policy(host) }, g = BrowseSheets.Globals(adblockOn, on("enabled"), on("dark"))) { p, reload ->
+    BrowseSheets.siteSettings(this, host.removePrefix("www."), get = { policy(host) }, g = BrowseSheets.Globals(adblockOn, on("enabled"), on("dark"), on("popups"))) { p, reload ->
         setPolicy(host, p)
         if (reload) web.reload()
     }.show()
