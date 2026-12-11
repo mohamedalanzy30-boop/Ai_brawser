@@ -752,6 +752,21 @@ class MainActivity : Activity() {
         snack("أكمل من ${(t / 60).toInt()}:${"%02d".format((t % 60).toInt())}")
     }
 
+    /**
+     * Android asks the app to give memory back (while it is on screen: RUNNING_LOW / CRITICAL; cached in the background: BACKGROUND and worse; the newest
+     * Android versions send little more than UI_HIDDEN, which is no shortage and is ignored). The pages that are not on screen go to sleep (state saved, they
+     * reopen when picked), and the event is written down: a kill for lack of memory leaves nothing else behind (ExitReport).
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
+        if (!::tabs.isInitialized) return
+        val before = tabs.liveViews().size
+        val mi = android.app.ActivityManager.MemoryInfo().also { (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }
+        try { val keep = tabs.limit; tabs.limit = 1; try { tabs.enforceLimit(); tabs.persist() } finally { tabs.limit = keep } } catch (e: Exception) { addLog("[AIB] trim: $e") }
+        val line = "trim level $level: free ${mi.availMem shr 20} of ${mi.totalMem shr 20} MB (low=${mi.lowMemory}), live pages $before -> ${tabs.liveViews().size}, ${if (resumed) "on screen" else "in background"}"
+        addLog("[AIB] $line"); ExitReport.noteMemory(line)
+    }
     override fun onResume() { super.onResume(); resumed = true }
     override fun onPause() { resumed = false; ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
