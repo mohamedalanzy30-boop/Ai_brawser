@@ -58,6 +58,18 @@ def check_dihedral():
     print('dihedral: 8 distinct OK')
 
 
+def check_mix_heights():
+    import numpy as np, data
+    f = [np.zeros((360, 640, 3), np.uint8), np.zeros((240, 426, 3), np.uint8)]
+    out = data.mix_heights(f, [360, 288, 240, 144])
+    shapes = sorted(x.shape[:2] for x in out)
+    assert shapes.count((360, 640)) == 1                                           # nothing at or above a frame's own height
+    assert shapes.count((288, 512)) == 1 and shapes.count((144, 256)) == 2         # 288p only from the 360p frame, 144p from both
+    assert shapes.count((240, 426)) == 2                                           # the 240p frame itself + the 360p frame at 240p
+    assert all(h % 2 == 0 and w % 2 == 0 for h, w in shapes)
+    print('mix_heights: sizes OK', len(out), 'frames')
+
+
 def check_efrlfn():
     import tempfile
     import efrlfn, compare_models
@@ -108,5 +120,5 @@ def check_efrlfn():
 
 
 if __name__ == '__main__':
-    check_rep(); check_dihedral(); check_x4plus(); check_efrlfn()
+    check_rep(); check_dihedral(); check_x4plus(); check_mix_heights(); check_efrlfn()
     print('all OK')
