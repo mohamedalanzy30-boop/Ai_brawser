@@ -40,6 +40,7 @@ Reply to Basil in Arabic. **لا تبنِ ولا تنشر التطبيق (releas
 
 ## سلّم النماذج (Phase 4)
 - **`PRESET=strong` (2026-12-02):** معلّم Real-ESRGAN x4plus (`net.RRDBNet`، على GPU الثاني عبر `distill.TeacherFeed`، إعادة استعمال ≤8 مع dihedral)، 70% مدخلات JPEG q30-90 (والمعلّم يرى نفسها)، FFT L1 ‏0.05، فروع RepConv (`models.RepConv`، تُدمج في `from_checkpoint`؛ `test_ladder.py` يتحقق)، 150k خطوة، QAT ‏6000 @ 5e-5. مُختبر على CPU (لعبة) فقط.
+- **EfRLFN (2026-12-11، اقتراح باسل بعد بحث عن نموذج أقوى/أسرع؛ لم يُجرَّب):** `tools/srq/ladder/efrlfn.py` (503,894 معامل، ~116 GMAC عند 640x360 مقابل ~279 لـ x4v3؛ مخرجه مطابق للكود الرسمي) + `compare_models.py` + `colab/compare.ipynb` (مقارنة مع x4v3 و4xLSDIRCompactC3؛ باسل يشغّله، أوزان EfRLFN على Google Drive للمؤلفين فقط ولا تُنزَّل من هنا). جودته مقابل x4v3 وقبول HTP له (tanh وECA) غير معروفين؛ لا يدخل التطبيق قبل SR Bench على الهاتف.
 - **Kaggle متروك:** لا GPU ولا إنترنت دون توثيق رقم الهاتف، وباسل يرفض التوثيق (2026-12-03)؛ `ladder/kaggle/` حُذف 2026-12-07.
 - **Colab (اختيار باسل 2026-12-03):** `tools/srq/ladder/colab/train.ipynb` (T4، PRESET=strong، النقاط والحزمة في Drive `MyDrive/aib-ladder/out`، Run all مجدداً = استئناف؛ `run_all.sh` يتخطى ما فيه `$OUT/<m>/.done`). باسل يشغّله؛ Claude لا يستطيع. HF Jobs (حساب Basil287282، ليس Pro) مدفوع: عُرض ولم يُختر.
 - 2026-12-07: أول تشغيل Colab بلا أفلام (Google gtv-videos-bucket ‏"Access denied") ← الدفتر ينزّل أفلام Blender من download.blender.org + مقاطع test-videos.co.uk/samplelib ويتوقف إن لم يجد شيئاً؛ `BRANCH = ccr-7a282fa1-73rfr9`.

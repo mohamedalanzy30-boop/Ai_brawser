@@ -4,6 +4,8 @@
 2. A RepConv made from a conv starts as exactly that conv (teacher init is not disturbed).
 3. The x4plus teacher class matches the official weight layout (when RealESRGAN_x4plus.pth is next to this file or in out/).
 4. dihedral(): the 8 turns / flips are all different and self-consistent for input and target.
+5. EfRLFN: 503,894 parameters (the paper's 503.9K), official layer names, MLX-layout weights (what mlx-community/EfRLFN-x4 stores)
+   load to the same output, ONNX export == torch output; compare_models.load_model reads the layer count of a compact model.
 """
 import os, sys
 import torch
@@ -56,6 +58,55 @@ def check_dihedral():
     print('dihedral: 8 distinct OK')
 
 
+def check_efrlfn():
+    import tempfile
+    import efrlfn, compare_models
+    torch.manual_seed(0)
+    m = efrlfn.EfRLFN().eval()
+    assert models.count_params(m) == 503894, models.count_params(m)
+    names = set(m.state_dict())
+    assert {'conv_1.weight', 'block_1.c1_r.weight', 'block_6.c5.bias', 'block_3.eca.conv.weight', 'conv_2.weight', 'upsampler.0.weight'} <= names
+    assert not any(k.startswith('block_7') for k in names)
+    for p in m.parameters():
+        p.data.normal_(0, 0.1)
+    x = torch.rand(1, 3, 24, 40)
+    with torch.no_grad():
+        ref = m(x)
+    assert ref.shape == (1, 3, 96, 160)
+    # MLX layout: conv (out,kh,kw,in), Conv1d (out,k,in)
+    mlx = {k: (v.permute(0, 2, 3, 1) if v.dim() == 4 else v.permute(0, 2, 1) if v.dim() == 3 else v).contiguous() for k, v in m.state_dict().items()}
+    with torch.no_grad():
+        assert torch.equal(efrlfn.from_state(dict(mlx))(x), ref), 'MLX layout weights give another picture'
+        assert torch.equal(efrlfn.from_state(m.state_dict())(x), ref)
+    with tempfile.TemporaryDirectory() as d:
+        pt = os.path.join(d, 'a.ckpt')  # lightning checkpoint with the "network." prefix
+        torch.save({'state_dict': {'network.' + k: v for k, v in m.state_dict().items()} | {'loss.w': torch.ones(1)}}, pt)
+        with torch.no_grad():
+            assert torch.equal(efrlfn.load(pt)(x), ref)
+            assert torch.equal(compare_models.load_model(pt)[0](x), ref)
+        try:
+            from safetensors.torch import save_file
+            st = os.path.join(d, 'a.safetensors'); save_file(mlx, st)
+            with torch.no_grad():
+                assert torch.equal(efrlfn.load(st)(x), ref)
+        except ImportError:
+            print('safetensors not installed: skipped the .safetensors check')
+        import net
+        v = net.SRVGGNetCompact(num_feat=64, num_conv=16).eval()
+        pv = os.path.join(d, 'v.pth'); torch.save({'params': v.state_dict()}, pv)
+        mv, desc = compare_models.load_model(pv)
+        assert '64ch x 16 convs' in desc and torch.equal(mv(x[:, :, :8, :8]), v(x[:, :, :8, :8]))
+        try:
+            import onnxruntime as ort
+            ox = os.path.join(d, 'e.onnx'); efrlfn.export_onnx(m, 40, 24, ox)
+            got = ort.InferenceSession(ox, providers=['CPUExecutionProvider']).run(None, {'input': x.numpy()})[0]
+            err = float(abs(got - ref.numpy()).max())
+            assert err < 1e-4, f'ONNX differs by {err}'
+        except ImportError:
+            print('onnxruntime not installed: skipped the ONNX check')
+    print('efrlfn: 503,894 params, official names, MLX layout, ckpt/safetensors, ONNX OK')
+
+
 if __name__ == '__main__':
-    check_rep(); check_dihedral(); check_x4plus()
+    check_rep(); check_dihedral(); check_x4plus(); check_efrlfn()
     print('all OK')
