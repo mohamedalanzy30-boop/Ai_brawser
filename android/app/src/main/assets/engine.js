@@ -1,4 +1,6 @@
 /* On-device video/image enhancement engine (runs inside the page, no network needed).
+   The browser app sets video:false: films are enhanced in the native player (NPU/GPU, same denoise and tone), and this engine
+   then only upscales page images and adds the AI player button. video:true (the default) keeps the in-page video path below.
    Pipeline per video frame, all on the GPU (WebGL2):
      [optional] neural 4x super-resolution (Real-ESRGAN general-x4v3 via ONNX Runtime Web, WebGPU)
      Catmull-Rom resample -> denoise/deblock -> contrast-adaptive sharpen -> adaptive tone mapping.
@@ -8,7 +10,7 @@
   const HOST = 'https://appassets.min.local/'
   const cfg = {
     enabled: true, target: 1440, sharpness: 0.6, neural: true, denoise: 0.35,
-    tone: true, images: true, gestures: false, autoNative: true
+    tone: true, images: true, gestures: false, autoNative: true, video: true
   }
   Object.assign(cfg, window.__minCfg0 || {})
   /* Read-ahead for site players: hls.js and video.js normally fetch only ~30 s ahead; the video the user chose
@@ -755,7 +757,7 @@ void main(){
     v.__aibChosen = true
     log('video chosen', v.videoWidth + 'x' + v.videoHeight, v.muted ? 'muted' : 'sound', 'frame=' + (window.top === window ? 'TOP' : 'FRAME'))
     boostBuffer(v)
-    if (cfg.enabled) attach(v)
+    if (cfg.enabled && cfg.video) attach(v)
     autoNative(v)
   }
   document.addEventListener('play', (e) => { if (e.target instanceof HTMLVideoElement) e.target.__aibPlayAt = performance.now() }, true)
@@ -769,7 +771,7 @@ void main(){
   function scan () {
     state.videos.forEach((_, v) => { if (!v.isConnected) detach(v) }) // removed players: free their WebGL contexts
     if (!cfg.enabled) return
-    document.querySelectorAll('video').forEach(v => { if (v.__aibChosen) attach(v); else check(v) })
+    document.querySelectorAll('video').forEach(v => { if (v.__aibChosen) { if (cfg.video) attach(v) } else check(v) })
     if (cfg.images) document.querySelectorAll('img').forEach(i => { if (!imgQueue.includes(i)) imgQueue.push(i) })
     pumpImages()
   }
@@ -788,7 +790,7 @@ void main(){
   let timer = null
   new window.MutationObserver(() => { clearTimeout(timer); timer = setTimeout(scan, 400) }).observe(document, { childList: true, subtree: true })
   document.addEventListener('visibilitychange', () => { if (!document.hidden) state.videos.forEach((_, v) => loop(v)) })
-  const CFG_KEYS = ['enabled', 'target', 'sharpness', 'neural', 'denoise', 'tone', 'images', 'gestures', 'autoNative']
+  const CFG_KEYS = ['enabled', 'target', 'sharpness', 'neural', 'denoise', 'tone', 'images', 'gestures', 'autoNative', 'video']
   function forward (c) { // push the config into every child frame (players live in iframes)
     for (let i = 0; i < window.frames.length; i++) { try { window.frames[i].postMessage({ __aibCfg: c }, '*') } catch (e) { /* ignore */ } }
   }
@@ -800,7 +802,8 @@ void main(){
   window.__minEnhanceSet = function (c) {
     if (c && c.neural === true) { guard.noNeural = false; guard.off = false; guard.strikes = 0 }
     Object.assign(cfg, c || {}); forward(c || {})
-    if (cfg.enabled) { scan(); state.videos.forEach((_, v) => loop(v)) } else Array.from(state.videos.keys()).forEach(detach)
+    if (!cfg.enabled || !cfg.video) Array.from(state.videos.keys()).forEach(detach) // the page's own video is shown again
+    if (cfg.enabled) { scan(); state.videos.forEach((_, v) => loop(v)) }
   }
   window.__minEnhance = { cfg, state }
   log('init', window.top === window ? 'TOP' : 'FRAME', location.host, 'enabled=' + cfg.enabled, 'neural=' + cfg.neural, 'target=' + (cfg.target || 'auto'))

@@ -20,6 +20,9 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     @Volatile var governorOn = true
     /** Self-test only: wait for the GPU before timing a frame, so both paths are timed the same way. */
     @Volatile var measureGpu = false
+    /** Denoise and scene tone on every picture (Settings of the browser); set before [start]. Default: none, so SR Bench is unchanged. */
+    var finish: Finish = Finish()
+        set(v) { field = v; presenter.setFinish(v) }
     private val thread = HandlerThread("ai-render").apply { start() }
     private val h = Handler(thread.looper)
     private val source = SurfaceTextureSource()
@@ -82,6 +85,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
         val b = if (neural) enhancer.select(vw * par, vh.toFloat()) else { enhancer.clearSelection(); null }
         if (b !== cur) { cur = b; gate.reset() }
         val t0 = System.nanoTime()
+        if (finish.tone && frames % 3 == 0) presenter.sampleTone(source, stMatrix, now / 1_000_000) // every 3rd frame: scene cuts still snap within ~0.1 s
         var ms: Double
         // an NPU error mid-film (driver reset, out of memory...) used to throw here on every frame before the buffer swap: frozen
         // picture, sound going on. Now that model is dropped and the GPU path draws this frame and the next ones
