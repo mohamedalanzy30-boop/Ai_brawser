@@ -51,7 +51,7 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit) :
         drawOes(progTone, source, matrix, flipY = false)
         GLES30.glReadPixels(0, 0, TONE_W, TONE_H, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, tonePix.rewind())
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        tone.update(tonePix.rewind(), TONE_W * TONE_H, nowMs)
+        tonePix.rewind(); tone.update(tonePix, TONE_W * TONE_H, nowMs)
     }
 
     /** Denoise and tone uniforms of [p] (the program is current); [dnScale] weakens the denoise for the neural picture, which is already clean. */
