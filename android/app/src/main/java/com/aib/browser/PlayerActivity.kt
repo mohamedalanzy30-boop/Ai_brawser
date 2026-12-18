@@ -297,6 +297,9 @@ class PlayerActivity : Activity() {
                 }
                 renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode, out10) { s -> ui.post { status.text = s } }.also { r ->
                     if (out10) r.onSettled = { prefs.edit().putBoolean(MediaGlue.PREF_OUT10_TRY, false).apply() }
+                    // one line per run for the phone report (files/films.txt, last 50), written on the render thread as it stops
+                    val films = java.io.File(filesDir, "films.txt"); val tag = if (selfTest) "selftest " else ""
+                    r.onRunEnd = { line -> try { com.aib.media.FilmStats.append(films, tag + line) } catch (e: Exception) { } }
                     // the browser's settings: denoise and per-scene tone, which the page used to apply to videos itself
                     r.finish = com.aib.media.Finish(prefs.getFloat("denoise", 0.35f).coerceIn(0f, 0.6f), prefs.getBoolean("tone", true))
                     r.aiWanted = aiWanted; r.pip = isInPictureInPictureMode && !selfTest

@@ -59,6 +59,7 @@ internal fun MainActivity.phoneReport(): String {
         PhoneReport.Section("آخر اختبار ذاتي", file("selftest.txt")),
         PhoneReport.Section("سجل المشاكل (الأحدث أولاً)", ActionLog.text(ActionLog.list()), newestFirst = true),
         PhoneReport.Section(if (player != null) "المشغّل (هذه الجلسة)" else "المشغّل (آخر تشغيل)", player ?: file("player-last.txt")),
+        PhoneReport.Section("آخر التشغيلات (الأحدث آخراً)", file("films.txt")),
         PhoneReport.Section("الذاكرة", file("mem-last.txt")),
         PhoneReport.Section("السجل التقني", synchronized(logLines) { logLines.joinToString("\n") }),
     ))

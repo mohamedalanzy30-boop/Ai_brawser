@@ -48,6 +48,10 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     private val fps = SrPolicy.FpsMeter()
     private val stage = DoubleArray(4); private var stageN = 0
     private var frames = 0
+    /** One line for this run when the pipeline stops ([FilmStats]: stage times, neural share, heat), on the render thread. Null: not kept (SR Bench). */
+    @Volatile var onRunEnd: ((String) -> Unit)? = null
+    private val film = FilmStats()
+    private var filmBucket: NpuEnhancer.Bucket? = null; private var filmModel = "" // the model's name, built when it changes, not per frame
     /** Optional listener for every shown frame (self-test): path label ("GPU" or the NPU label), frame ms, model size or null. */
     @Volatile var onFrameTimed: ((path: String, ms: Double, slot: Enhancer.Slot?, settled: Boolean) -> Unit)? = null
 
@@ -64,6 +68,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     fun stop() {
         h.post {
             try { thermal.stop(); enhancer.close(); source.release(); presenter.release() } catch (e: Throwable) { log("[player] render stop: ${e.message}") }
+            onRunEnd?.let { end -> try { film.summary("${vidW}x$vidH", fps.fps, "mode ${governor.mode}")?.let(end) } catch (e: Throwable) { log("[player] run summary: ${e.message}") } }
             settle()
             thread.quitSafely()
         }
@@ -95,6 +100,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
         val t0 = System.nanoTime()
         if (finish.tone && frames % 3 == 0) presenter.sampleTone(source, stMatrix, now / 1_000_000) // every 3rd frame: scene cuts still snap within ~0.1 s
         var ms: Double
+        var sRead = 0.0; var sIn = 0.0; var sNpu = 0.0; var sOut = 0.0
         // an NPU error mid-film (driver reset, out of memory...) used to throw here on every frame before the buffer swap: frozen
         // picture, sound going on. Now that model is dropped and the GPU path draws this frame and the next ones
         val enhanced = b != null && b.ready && try {
@@ -106,25 +112,30 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
             if (measureGpu) presenter.finish()
             val t4 = System.nanoTime()
             val st = enhancer.lastStages
-            stage[0] += (t1 - t0) / 1e6 + st[0]; stage[1] += st[1]; stage[2] += st[2]; stage[3] += st[3] + (t4 - t3) / 1e6
+            sRead = (t1 - t0) / 1e6 + st[0]; sIn = st[1]; sNpu = st[2]; sOut = st[3] + (t4 - t3) / 1e6
+            stage[0] += sRead; stage[1] += sIn; stage[2] += sNpu; stage[3] += sOut
             if (++stageN == 120) { log("[player] SR ${b.width}x${b.height} per frame: read ${"%.1f".format(stage[0] / 120)}ms, in ${"%.1f".format(stage[1] / 120)}ms, NPU ${"%.1f".format(stage[2] / 120)}ms, out ${"%.1f".format(stage[3] / 120)}ms"); stage.fill(0.0); stageN = 0 }
             true
         } catch (x: Throwable) { enhancer.dropFailed(b, x); stage.fill(0.0); stageN = 0; false }
+        val budget = 1000.0 / Math.max(fps.fps, 1.0)
         if (b != null && enhanced) {
             ms = (System.nanoTime() - t0) / 1e6
             // too slow for this video's frame rate for 1 s -> this size is marked slow: a smaller model (if the picture
             // fits it) or the GPU shader takes over, so playback never stutters
-            val budget = 1000.0 / Math.max(fps.fps, 1.0)
             if (gate.feed(ms, budget, now)) enhancer.dropSlow(b, gate.emaMs, budget)
+            if (b !== filmBucket) { filmBucket = b; filmModel = "${b.width}x${b.height} ${b.label}" }
+            film.neuralFrame(sRead, sIn, sNpu, sOut, ms, budget, filmModel)
             onFrameTimed?.invoke(b.label, ms, b, true)
         } else {
             presenter.showDirect(source, dispAspect, vw, vh, stMatrix)
             if (measureGpu) presenter.finish()
             ms = (System.nanoTime() - t0) / 1e6
+            film.gpuFrame(ms, budget)
             // settled = no model is still being prepared for this picture
             onFrameTimed?.invoke("GPU", ms, b, b == null || b.state == SrPolicy.State.SLOW || b.state == SrPolicy.State.FAILED)
         }
         presenter.swap()
+        film.heat(thermal.status)
         if (frames % 15 == 0) onStatus(SrPolicy.statusText(vw, vh, aiWanted, b?.let { it.width to it.height }, b?.state, b?.label ?: "", enhancer.anySlow, gate.emaMs,
             note = gov?.takeIf { !it.neural }?.note ?: enhancer.unavailableNote))
         frames++

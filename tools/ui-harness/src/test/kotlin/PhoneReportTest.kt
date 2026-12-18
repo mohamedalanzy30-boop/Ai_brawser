@@ -48,12 +48,13 @@ class PhoneReportTest {
         ActionLog.problem(ActionLog.Kind.FAIL, "example.com", "الموقع ردّ بخطأ 403")
         java.io.File(a.filesDir, "selftest.txt").writeText("AIBSelfTest PASS: npu 25 ms")
         java.io.File(a.filesDir, "player-last.txt").writeText("12:00:01 [player] SR 640x360 npu")
+        java.io.File(a.filesDir, "films.txt").writeText("2026-12-18 12:00 640x360 @24.0fps, 2400 frames: neural 97.0% (640x360 NPU)\n")
         java.io.File(a.filesDir, "mem-last.txt").writeText("12:00:02 trim 15, app java 40, native 300, graphics 120, pss 610 MB")
         val r = App.call(a, "phoneReport") as String
-        val titles = listOf("الجهاز", "الذكاء الاصطناعي", "المتصفح", "آخر اختبار ذاتي", "سجل المشاكل (الأحدث أولاً)", "المشغّل (آخر تشغيل)", "الذاكرة", "السجل التقني")
+        val titles = listOf("الجهاز", "الذكاء الاصطناعي", "المتصفح", "آخر اختبار ذاتي", "سجل المشاكل (الأحدث أولاً)", "المشغّل (آخر تشغيل)", "آخر التشغيلات (الأحدث آخراً)", "الذاكرة", "السجل التقني")
         assertEquals("every section, in order", titles, Regex("== (.+) ==").findAll(r).map { it.groupValues[1] }.toList())
         for (part in listOf("Android 14 (API 34)", "soc=test htp=0", "config={", "الوسيط: إيقاف", "AIBSelfTest PASS", "FAIL  example.com\nالموقع ردّ بخطأ 403",
-            "[player] SR 640x360", "graphics 120"))
+            "[player] SR 640x360", "2400 frames: neural 97.0%", "graphics 120"))
             assertTrue(part, r.contains(part))
         assertFalse("no address of the page in view", r.contains("url="))
 
