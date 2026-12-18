@@ -138,6 +138,6 @@ run('webrtc guard shape: native look, one wrapper per realm, real constructors u
   check(kids.length === 4 && rows.every(r => r.policy === 'relay/0' && r.routes === 0 && r.hits === 0), '(e) 4 child frames (script-created about:blank, srcdoc, sandboxed srcdoc, cross-origin): each one is guarded and its real constructor is unreachable', rows)
   const wk = await page.evaluate(() => new Promise(r => { const w = new Worker(URL.createObjectURL(new Blob(['postMessage(typeof RTCPeerConnection + "," + typeof webkitRTCPeerConnection)']))); w.onmessage = e => r(e.data); setTimeout(() => r('timeout'), 3000) }))
   check(wk === 'undefined,undefined', '(e) a dedicated worker has no RTCPeerConnection in this Chromium (no realm there that the guard would have to cover)', wk)
-  console.log('   still possible (not tested here / not covered): a window.open() popup is its own top-level page (the app registers the script per WebView, so a popup WebView needs it too); whether the WebView injects the document-start script into script-created about:blank and srcdoc frames was measured only with Playwright\'s injection, not on a phone')
+  console.log('   not here: Playwright injects into script-created about:blank frames, WebView does not (CI emulator, plan 1.5): the guard covers those itself, tested in realms.js with an injection that skips them')
   await page.close()
 }, RTC_MDNS)

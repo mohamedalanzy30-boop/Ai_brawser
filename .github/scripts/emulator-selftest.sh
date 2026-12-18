@@ -47,8 +47,10 @@ else echo "self-test passed (path: GPU)"; fi
 
 # ---------------- WebView test (plan 1.5) ----------------
 # The page (assets/webtest.html, debug builds only) reports one line per frame kind: "<frame> tap=yes|no rtc=yes|no
-# policy=relay|all". tap / rtc = the click-hijack / WebRTC guard ran in that frame, policy = what WebRTC would do there (the
-# test makes the WebRTC guard act as with a proxy). One real tap on its button opens the pop-up (pop-ups need a gesture).
+# policy=relay|all inj=...". tap / rtc = the click-hijack / WebRTC guard's mark on that window (injected there, or covered by the
+# page's guard: WebView does not inject into an empty first document), policy = what WebRTC would do there (the test makes the
+# WebRTC guard act as with a proxy), inj = which injected scripts ran in that document themselves (information). One real tap
+# on its button opens the pop-up (pop-ups need a gesture).
 webtest() { # <label> [more am arguments]
   local label=$1; shift
   local lines="$OUT/webtest-$label.txt" size w h
@@ -70,15 +72,18 @@ webtest guards
 webtest noguard --ez aib_webtest_noguard true
 G="$OUT/webtest-guards.txt"; N="$OUT/webtest-noguard.txt"
 wfail() { echo "::error::WebView test: $1"; status=1; }
-for f in page blank-now blank-later srcdoc blob; do
-  grep -qx "$f tap=yes rtc=yes policy=relay" "$G" || wfail "$f did not get both guards: $(grep "^$f " "$G" || echo 'no line')"
+FRAMES="page blank-now blank-index nested blank-later srcdoc blob popup-now popup-frame popup-later"
+for f in $FRAMES; do
+  grep -qE "^$f tap=yes rtc=yes policy=relay( |\$)" "$G" || wfail "$f did not get both guards: $(grep "^$f " "$G" || echo 'no line')"
 done
-# the app keeps a pop-up as a hidden window with the WebRTC guard only (PageChrome.onCreateWindow): no page is shown in it to tap
-for f in popup-now popup-later; do
-  grep -q "^$f .*rtc=yes policy=relay" "$G" || wfail "$f without the WebRTC guard: $(grep "^$f " "$G" || echo 'no line')"
-done
+grep -qE "^page .* inj=tap\+rtc\$" "$G" || wfail "the injection itself did not run in the page: $(grep '^page ' "$G" || echo 'no line')"
 grep -qx "ad blocked" "$G" || wfail "the ad request was not blocked: $(grep '^ad ' "$G" || echo 'no line')"
-# with the guards left out the same page must see them missing, or the lines above prove nothing
-grep -qx "page tap=no rtc=no policy=all" "$N" || wfail "with the guards left out the page did not notice: $(grep '^page ' "$N" || echo 'no line')"
+# with the guards left out the same page must see them missing in every frame, or the lines above prove nothing
+for f in $FRAMES; do
+  grep -qE "^$f tap=no rtc=no policy=all( |\$)" "$N" || wfail "with the guards left out, $f did not show them missing: $(grep "^$f " "$N" || echo 'no line')"
+done
+# information, not a check: did WebView inject into srcdoc / blob documents whose empty first window the page's guard had already
+# covered (Chromium can keep that window object for the new document)? Each guard covers these windows either way.
+echo "::notice::WebView test: injection in kept windows: $(grep -E '^(srcdoc|blob) ' "$G" | sed 's/ tap=.* inj=/ inj=/' | tr '\n' ' ')"
 [ "$status" = 0 ] && echo "WebView test passed"
 exit "$status"
