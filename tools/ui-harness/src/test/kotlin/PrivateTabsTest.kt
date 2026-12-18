@@ -79,7 +79,7 @@ class PrivateTabsTest {
         finished(w, secret)
         assertTrue("an ordinary visit is kept", a.hist.pages().any { it.url.startsWith("https://open.example") })
         assertFalse("a private one is not", a.hist.pages().any { it.url.contains("secret") })
-        App.bridge(a).position(600.0, 3600.0) // the page player reports where the film is
+        App.bridge(a).position(600.0, 3600.0, a.tapNonce) // the page player reports where the film is
         assertEquals("its film is not remembered", 0L, Resume.position(app, secret))
         assertTrue(Resume.list(app).isEmpty())
 

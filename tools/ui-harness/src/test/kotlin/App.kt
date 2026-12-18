@@ -19,12 +19,12 @@ object App {
     /**
      * [scripts]: the WebView supports document-start scripts (a proxy needs that for its WebRTC guard). The app then reads its page
      * scripts from assets, which Robolectric does not serve here (the ONNX Runtime file is not even in the repository), so
-     * their lazy holders get stand-in text before onCreate.
+     * their lazy holders get stand-in text before onCreate ([engine]: the engine's).
      */
-    fun start(intent: Intent? = null, scripts: Boolean = false): ActivityController<MainActivity> = Robolectric.buildActivity(MainActivity::class.java, intent).also {
+    fun start(intent: Intent? = null, scripts: Boolean = false, engine: String = "/* engine */"): ActivityController<MainActivity> = Robolectric.buildActivity(MainActivity::class.java, intent).also {
         val a = it.get(); a.setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
         if (scripts) {
-            set(a, "cookieJs\$delegate", lazyOf("/* cookies */")); set(a, "bundle\$delegate", lazyOf("/* engine */"))
+            set(a, "cookieJs\$delegate", lazyOf("/* cookies */")); set(a, "bundle\$delegate", lazyOf(engine))
             set(a, "tapAsset\$delegate", lazyOf(java.io.File(System.getProperty("repo"), "android/app/src/main/assets/tapguard.js").readText())) // the real click-hijack guard
         }
         it.setup()

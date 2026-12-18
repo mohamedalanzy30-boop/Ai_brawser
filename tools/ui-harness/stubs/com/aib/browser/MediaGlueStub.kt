@@ -7,7 +7,9 @@ object MediaGlue {
     const val PREF_OUT10_OFF = "out10Off"
     const val PREF_OUT_GPU = "outGpu"
     fun init(ctx: android.content.Context) {}
-    fun webGpu(ctx: android.content.Context, ok: Boolean) {}
+    /** the last WebGPU report the page engine made through the bridge (BridgeTest) */
+    @Volatile var gpu: Boolean? = null
+    fun webGpu(ctx: android.content.Context, ok: Boolean) { gpu = ok }
     fun realtime360(ctx: android.content.Context): Boolean = false
     fun profileText(ctx: android.content.Context): String = "soc=test htp=0"
     fun settings(a: android.app.Activity, col: android.widget.LinearLayout) {}

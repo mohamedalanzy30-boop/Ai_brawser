@@ -165,7 +165,8 @@ class MainActivity : Activity() {
     @Volatile internal var adListUntil = 0L // System.nanoTime() after which nobody waits for the ad list any more
     /** Click-hijack rules and what pages reported (TapGuard / TapGate.kt). */
     internal val tapGuard = com.aib.browser.shield.TapGuard { android.os.SystemClock.uptimeMillis() }
-    /** The secret of assets/tapguard.js: put into the script text at registration and sent back with every report (Bridge.tap*), so a page cannot speak for the guard. */
+    /** The secret of the app's own page scripts (engine.js, tapguard.js, PULL_JS, SHARE_JS): put into their text at registration and sent
+     *  back with every bridge call (Bridge, plan 5.4), so a page or a frame of another site cannot speak for them. */
     internal val tapNonce: String = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     internal fun tapNonceOk(n: String) = java.security.MessageDigest.isEqual(n.toByteArray(), tapNonce.toByteArray())
     /** Per tab (UI thread): when its current document started (uptime ms), and when a script after a tap that was not on a link started the chain it is in (TapGate.kt). */
@@ -364,6 +365,8 @@ class MainActivity : Activity() {
     private val tapAsset by lazy { try { asset("tapguard.js") } catch (e: Exception) { addLog("[AIB] tapguard.js missing: $e"); "" } }
     private fun tapJs() = tapAsset.replace("true /*AIB_POPUPS*/", on("popups").toString()).replace("'AIB_NONCE'", "'$tapNonce'")
     private val bundle by lazy { asset("ort/ort.webgpu.min.js") + "\n;" + asset("engine.js") }
+    /** the engine as registered at document start, with the bridge's secret (the late fallback injection gets none: Bridge) */
+    private val engineJs by lazy { bundle.replace("'AIB_NONCE'", "'$tapNonce'") }
     /** Engine + ONNX Runtime injected at document start into EVERY frame (also embedded players in iframes). */
     internal fun registerScript() { for (w in liveViews()) registerScript(w) }
     internal fun registerScript(w: WebView) {
@@ -371,7 +374,7 @@ class MainActivity : Activity() {
         scriptHandlers.remove(w)?.remove()
         val extra = "\n;if(__aibOn('ck',${on("cookies")})){\n" + cookieJs + "\n}\n;" + PULL_JS + "\n;" + privacyJs() + "\n;" + SHARE_JS +
             (if (webTest == 2) "" else "\n;" + tapJs()) + (if (webTest == 1) "\n;window.__aibTapRan=(window.__aibTapRan|0)+1;" else "")
-        scriptHandlers[w] = WebViewCompat.addDocumentStartJavaScript(w, siteJs() + "\nwindow.__minCfg0=${config()};__minCfg0.enabled=__aibOn('en',__minCfg0.enabled);\n$bundle$extra", setOf("*"))
+        scriptHandlers[w] = WebViewCompat.addDocumentStartJavaScript(w, siteJs() + "\nwindow.__minCfg0=${config()};__minCfg0.enabled=__aibOn('en',__minCfg0.enabled);\n$engineJs$extra", setOf("*"))
     }
     /**
      * Defines __aibOn(key, global) for the rest of the script: the switch set for the site of the TOP page (frames such as
@@ -384,18 +387,20 @@ class MainActivity : Activity() {
     /** config() with the enhancement switch of the site of [host] */
     private fun configFor(host: String?): JSONObject = config().put("enabled", enhanceFor(host))
     /** Tells the app on every touch whether the touched content is scrolled to its top (inner scroll areas too), so pull-to-refresh never fires mid-page. */
-    private val PULL_JS = """(function(){if(window.__aibPull)return;window.__aibPull=1;addEventListener('touchstart',function(e){var n=window.AIBNative;if(!n||!n.pullOk)return;var ok=(document.scrollingElement||document.documentElement).scrollTop<=0;for(var el=e.target;ok&&el&&el.nodeType===1;el=el.parentElement){if(el.scrollTop>0)ok=false}try{n.pullOk(ok)}catch(x){}},{passive:true,capture:true});window.__aibResume=function(t,play,fresh){var vs=[].slice.call(document.querySelectorAll('video')).filter(function(v){return v.duration>0});vs.sort(function(a,b){return b.duration-a.duration});var v=vs[0];if(v){if(t>1&&!(fresh&&v.currentTime>2))v.currentTime=t;if(play)v.play().catch(function(){})}for(var i=0;i<frames.length;i++)try{frames[i].postMessage({__aibResume:[t,play,fresh]},'*')}catch(x){}};addEventListener('message',function(e){if(e.data&&e.data.__aibResume&&e.source===parent)window.__aibResume(e.data.__aibResume[0],e.data.__aibResume[1],e.data.__aibResume[2])})})();"""
+    private val PULL_JS = """(function(){if(window.__aibPull)return;window.__aibPull=1;var N=window.AIBNative,F=N&&N.pullOk,A=Reflect.apply,K='$tapNonce';addEventListener('touchstart',function(e){if(typeof F!=='function')return;var ok=(document.scrollingElement||document.documentElement).scrollTop<=0;for(var el=e.target;ok&&el&&el.nodeType===1;el=el.parentElement){if(el.scrollTop>0)ok=false}try{A(F,N,[ok,K])}catch(x){}},{passive:true,capture:true});window.__aibResume=function(t,play,fresh){var vs=[].slice.call(document.querySelectorAll('video')).filter(function(v){return v.duration>0});vs.sort(function(a,b){return b.duration-a.duration});var v=vs[0];if(v){if(t>1&&!(fresh&&v.currentTime>2))v.currentTime=t;if(play)v.play().catch(function(){})}for(var i=0;i<frames.length;i++)try{frames[i].postMessage({__aibResume:[t,play,fresh]},'*')}catch(x){}};addEventListener('message',function(e){if(e.data&&e.data.__aibResume&&e.source===parent)window.__aibResume(e.data.__aibResume[0],e.data.__aibResume[1],e.data.__aibResume[2])})})();"""
     @Volatile internal var pullOk = true
     /**
      * navigator.share() (WebView has none, so "share" buttons on sites did nothing): only after a tap in the page, through the
      * phone's share sheet where the person picks or cancels. Files are not shared (canShare says so).
      */
-    private val SHARE_JS = """(function(){try{if(navigator.share||window.top!==window||!window.AIBNative)return;var N=window.AIBNative;navigator.share=function(d){d=d||{};var a=navigator.userActivation;if(a&&!a.isActive)return Promise.reject(new DOMException('Must be handling a user gesture','NotAllowedError'));if(d.files&&d.files.length)return Promise.reject(new DOMException('Files are not supported','NotAllowedError'));var u='';try{u=d.url?new URL(d.url,location.href).href:''}catch(e){return Promise.reject(new TypeError('Invalid URL'))}N.share(String(d.title||''),String(d.text||''),u);return Promise.resolve()};navigator.canShare=function(d){return !!d&&!(d.files&&d.files.length)&&(d.url!==undefined||d.text!==undefined||d.title!==undefined)}}catch(e){}})();"""
+    private val SHARE_JS = """(function(){try{if(navigator.share||window.top!==window||!window.AIBNative)return;var N=window.AIBNative,F=N.share,A=Reflect.apply,K='$tapNonce',U=navigator.userActivation,G=U&&Object.getOwnPropertyDescriptor(Object.getPrototypeOf(U),'isActive'),H=G&&G.get;if(typeof F!=='function')return;navigator.share=function(d){d=d||{};if(H&&!A(H,U,[]))return Promise.reject(new DOMException('Must be handling a user gesture','NotAllowedError'));if(d.files&&d.files.length)return Promise.reject(new DOMException('Files are not supported','NotAllowedError'));var u='';try{u=d.url?new URL(d.url,location.href).href:''}catch(e){return Promise.reject(new TypeError('Invalid URL'))}A(F,N,[String(d.title||''),String(d.text||''),u,K]);return Promise.resolve()};navigator.canShare=function(d){return !!d&&!(d.files&&d.files.length)&&(d.url!==undefined||d.text!==undefined||d.title!==undefined)}}catch(e){}})();"""
     internal fun applyConfig() {
         registerScript()
         for (w in liveViews()) w.evaluateJavascript("window.__minEnhanceSet&&window.__minEnhanceSet(${configFor(tabHost(w))})", null)
     }
-    internal fun injectFallback(w: WebView = web) { // main frame only, used if document-start scripts are unsupported
+    // main frame only, used if document-start scripts are unsupported. Without the bridge's secret: it runs after the page's
+    // scripts, which may have replaced the bridge by then (the player buttons do nothing there)
+    internal fun injectFallback(w: WebView = web) {
         w.evaluateJavascript("if(!window.__minEnhance){window.__minCfg0=${configFor(tabHost(w))};$bundle\n}", null)
     }
 

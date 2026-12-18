@@ -4,56 +4,62 @@ import android.content.Context
 import android.webkit.WebView
 
 /**
- * Small bridge for the in-page player controls. Every frame of every site (ads in iframes too) can call it, so each method
- * is harmless if a page calls it, and limited to what the engine needs.
+ * Small bridge for the in-page player controls (plan 5.4). Every frame of every site (ads in iframes too) can reach this
+ * object, so every call but the blob: download's (keyed per download) carries the secret the app put into its own scripts
+ * (MainActivity.tapNonce: engine.js, tapguard.js, the pull and share snippets) and a call without it is ignored. Those
+ * scripts take the bridge and its functions at document start, before any page script, so a page that replaces them later
+ * never gets the secret. Embedded players live in frames of other sites: the engine there calls with the secret too.
+ * Each method stays limited to what the engine needs.
  */
 class Bridge(private val a: MainActivity, private val owner: WebView) {
     /** pages in background tabs cannot open the player, keep the screen on or enter PiP */
     private fun front() = owner === a.web
-    @android.webkit.JavascriptInterface fun openNative(src: String, pos: Double, dur: Double) {
+    /** the call came from the app's own script */
+    private fun ours(nonce: String) = a.tapNonceOk(nonce)
+    @android.webkit.JavascriptInterface fun openNative(src: String, pos: Double, dur: Double, nonce: String) {
         // a tap in the last 4 s: the engine's button was pressed; a frame's script alone (an ad) cannot open the player
-        if (front() && a.touchedWithin(4_000) && a.nativeAllowed()) a.ui.post { if (front()) a.openNative(src, pos, dur) }
+        if (ours(nonce) && front() && a.touchedWithin(4_000) && a.nativeAllowed()) a.ui.post { if (front()) a.openNative(src, pos, dur) }
     }
     /** auto mode: only switches when a real video address is known; otherwise the page keeps playing */
-    @android.webkit.JavascriptInterface fun autoNative(src: String, pos: Double, dur: Double): Boolean {
-        if (!front() || !a.touchedWithin(30_000) || !a.on("autoNative") || a.pageHost in a.noNative) return false // the tap that started the film
+    @android.webkit.JavascriptInterface fun autoNative(src: String, pos: Double, dur: Double, nonce: String): Boolean {
+        if (!ours(nonce) || !front() || !a.touchedWithin(30_000) || !a.on("autoNative") || a.pageHost in a.noNative) return false // the tap that started the film
         if (!src.startsWith("http") && a.media.isEmpty()) return false
         if (!a.nativeAllowed()) return false
         a.ui.post { a.openNative(src, pos, dur) }
         return true
     }
     /** true when openNative would find a real address for this video (an http source, or a stream the page loaded) */
-    @android.webkit.JavascriptInterface fun canNative(src: String): Boolean = src.startsWith("http") || a.mediaOf(owner).isNotEmpty()
-    /** page engine: WebView has (or lacks) a WebGPU adapter -> device profile */
-    @android.webkit.JavascriptInterface fun webgpu(ok: Boolean) { MediaGlue.webGpu(a, ok) }
-    @android.webkit.JavascriptInterface fun playing(playing: Boolean, w: Int, h: Int) {
-        if (!front()) return
+    @android.webkit.JavascriptInterface fun canNative(src: String, nonce: String): Boolean = ours(nonce) && (src.startsWith("http") || a.mediaOf(owner).isNotEmpty())
+    /** page engine (top frame): WebView has (or lacks) a WebGPU adapter -> device profile */
+    @android.webkit.JavascriptInterface fun webgpu(ok: Boolean, nonce: String) { if (ours(nonce)) MediaGlue.webGpu(a, ok) }
+    @android.webkit.JavascriptInterface fun playing(playing: Boolean, w: Int, h: Int, nonce: String) {
+        if (!ours(nonce) || !front()) return
         a.videoPlaying = playing; if (playing) a.playingAt = android.os.SystemClock.uptimeMillis()
         if (w > 0 && h > 0) { val r = w.toDouble() / h; a.videoAspect = if (r > 2.39) android.util.Rational(239, 100) else if (r < 0.42) android.util.Rational(42, 100) else android.util.Rational(w, h) }
         a.ui.post { a.keepScreenOn(playing); a.updatePipParams(); if (playing) a.setBarCollapsed(true) } // the bar steps aside for the film
     }
     /*
-     * assets/tapguard.js, the three calls below. Every frame of every site can reach this object, so each call carries the secret the app put into
-     * its own script (MainActivity.tapNonce); a page cannot read it (it lives in that script's closure) and a call without it is ignored. They come
-     * from the tab on screen only. The script reports what it saw on TRUSTED events (a real finger, a real key), nothing a page script made up.
+     * assets/tapguard.js, the three calls below: from the tab on screen only. The script reports what it saw on TRUSTED events (a real finger,
+     * a real key), nothing a page script made up.
      */
     /** A tap landed on an invisible link / window: a NOTICE («حُظر انتقال إلى …» with «فتح»), and that address stops counting as a tapped link for a few seconds. Needs a real touch in the last 3 s. */
     @android.webkit.JavascriptInterface fun tapBlocked(url: String, nonce: String) {
-        if (a.tapNonceOk(nonce) && front() && a.touchedWithin(3_000)) a.tapNotice(owner, url)
+        if (ours(nonce) && front() && a.touchedWithin(3_000)) a.tapNotice(owner, url)
     }
     /** The person submitted a GET form (a trusted submit after a tap on its button / Enter, the soft keyboard's Go key included): that form's site may be opened by the one navigation that follows, for 5 s. */
     @android.webkit.JavascriptInterface fun tapForm(action: String, nonce: String) {
-        if (a.tapNonceOk(nonce) && front() && action.length <= 2000) a.tapGuard.noteForm(action)
+        if (ours(nonce) && front() && action.length <= 2000) a.tapGuard.noteForm(action)
     }
     /** The finger (or Enter / TalkBack's double tap) was on this link, or on no link (""): what the hit test cannot tell for a linked picture. */
     @android.webkit.JavascriptInterface fun tapLink(href: String, nonce: String) {
-        if (a.tapNonceOk(nonce) && front() && href.length <= 4000) a.tapGuard.noteLink(href)
+        if (ours(nonce) && front() && href.length <= 4000) a.tapGuard.noteLink(href)
     }
     /** brightness / volume belong to the swipe gestures of the extra player tools: nothing happens unless those are on, a
      *  film plays in the tab on screen and the browser is in front; one call moves at most [MAX_STEP] */
     private fun gestureOk() = a.resumed && front() && a.videoPlaying && a.on("gestures")
     private val MAX_STEP = 0.2f
-    @android.webkit.JavascriptInterface fun brightness(delta: Float): Float {
+    @android.webkit.JavascriptInterface fun brightness(delta: Float, nonce: String): Float {
+        if (!ours(nonce)) return 0f // (not even the current value)
         val lp = a.window.attributes
         val cur = if (lp.screenBrightness < 0) try { android.provider.Settings.System.getInt(a.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f } catch (e: Exception) { 0.5f } else lp.screenBrightness
         if (!gestureOk() || delta.isNaN()) return cur
@@ -61,7 +67,8 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
         a.ui.post { a.window.attributes = a.window.attributes.also { it.screenBrightness = v } }
         return v
     }
-    @android.webkit.JavascriptInterface fun volume(delta: Float): Float {
+    @android.webkit.JavascriptInterface fun volume(delta: Float, nonce: String): Float {
+        if (!ours(nonce)) return 0f
         val am = a.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
         val cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
@@ -71,8 +78,8 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
         if (next != cur) am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, next, 0)
         return next.toFloat() / max
     }
-    @android.webkit.JavascriptInterface fun pip() { if (!a.resumed || !front()) return; a.ui.post { if (front() && a.resumed) a.enterPip() } } // only while the browser is in front
-    @android.webkit.JavascriptInterface fun pullOk(ok: Boolean) { a.pullOk = ok }
+    @android.webkit.JavascriptInterface fun pip(nonce: String) { if (!ours(nonce) || !a.resumed || !front()) return; a.ui.post { if (front() && a.resumed) a.enterPip() } } // only while the browser is in front
+    @android.webkit.JavascriptInterface fun pullOk(ok: Boolean, nonce: String) { if (ours(nonce)) a.pullOk = ok }
     /* blob: downloads (saveBlob): only with the one-time key the app gave the page for a download the person started */
     @android.webkit.JavascriptInterface fun blobStart(key: String, size: Double, type: String) {
         val j = a.blobJobs[key] ?: return
@@ -91,10 +98,11 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
         val uri = Saver.finish(a, tg, true)
         a.ui.post { a.saved(tg, uri) }
     }
-    /** navigator.share() for sites (WebView has none): the phone's share sheet, where the person picks or cancels. */
-    @android.webkit.JavascriptInterface fun share(title: String, text: String, url: String) {
+    /** navigator.share() for sites (WebView has none): the phone's share sheet, where the person picks or cancels. The
+     *  app's stand-in (SHARE_JS) calls only during a user gesture, read with the getter it took at document start. */
+    @android.webkit.JavascriptInterface fun share(title: String, text: String, url: String, nonce: String) {
         val now = android.os.SystemClock.uptimeMillis()
-        if (!front() || now - a.lastShare < 2_000) return // one sheet at a time; background tabs cannot pop it up
+        if (!ours(nonce) || !front() || now - a.lastShare < 2_000) return // one sheet at a time; background tabs cannot pop it up
         a.lastShare = now
         a.ui.post { a.shareText(title, listOf(text, url).filter { it.isNotBlank() }.joinToString("\n")) }
     }
@@ -105,8 +113,8 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
      * longest video of the page is the film: a shorter ad or widget clip cannot overwrite or end it. The last 20 s clear
      * both: reopening must not jump to the credits.
      */
-    @android.webkit.JavascriptInterface fun position(t: Double, dur: Double) {
-        if (!front() || a.isPrivate(owner)) return // a private tab's films are not remembered (PrivateTabs)
+    @android.webkit.JavascriptInterface fun position(t: Double, dur: Double, nonce: String) {
+        if (!ours(nonce) || !front() || a.isPrivate(owner)) return // a private tab's films are not remembered (PrivateTabs)
         val page = a.pageUrl?.takeIf { it.startsWith("http") } ?: return
         if (!t.isFinite() || !dur.isFinite() || dur <= 0) return // live streams
         if (page != a.trackPage) { a.trackPage = page; a.trackDur = 0.0 }
