@@ -73,7 +73,8 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     fun stop() {
         h.post {
             try { thermal.stop(); enhancer.close(); source.release(); presenter.release() } catch (e: Throwable) { log("[player] render stop: ${e.message}") }
-            onRunEnd?.let { end -> try { film.summary("${vidW}x$vidH", fps.fps, "mode ${governor.mode}")?.let(end) } catch (e: Throwable) { log("[player] run summary: ${e.message}") } }
+            // the app's memory as the film ends, the model kept for the next film included (plan 2.7: it must not grow film after film)
+            onRunEnd?.let { end -> try { film.summary("${vidW}x$vidH", fps.fps, "mode ${governor.mode}, memory ${android.os.Debug.getPss() / 1024} MB")?.let(end) } catch (e: Throwable) { log("[player] run summary: ${e.message}") } }
             settle()
             thread.quitSafely()
         }
