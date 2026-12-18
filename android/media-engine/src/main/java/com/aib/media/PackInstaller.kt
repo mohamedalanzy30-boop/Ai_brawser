@@ -9,12 +9,20 @@ import java.util.zip.ZipInputStream
 
 /**
  * NPU packs: one zip per HTP version (68, 69, 73, 75, 79) with the Qualcomm HTP libraries (lib/) and the x4v3 video
- * models (model/). Only in builds made with -Ppacks=true; the normal build keeps both inside the APK.
+ * models (model/). Only in builds made with -Ppacks=true; the normal build keeps both inside the APK, and can have a model pack
+ * ([Pack.modelsOnly]: the model ladder's students only, the same file for every HTP version).
  * The list of packs (size + SHA-256 of each zip) is built into the app at build time; a download that does not match it
  * is thrown away. Pure JVM (no Android), unit-tested.
  */
 object PackCatalog {
-    data class Pack(val htp: Int, val size: Long, val sha256: String, val file: String)
+    data class Pack(val htp: Int, val size: Long, val sha256: String, val file: String) {
+        /**
+         * The normal APK's model pack (build_packs.py --models-only, plan 3.6): the model ladder's students only. The APK keeps the
+         * HTP libraries and x4v3 640x360, so without this pack the NPU still works at 360p.
+         */
+        val modelsOnly get() = file.startsWith(MODELS_PREFIX)
+    }
+    const val MODELS_PREFIX = "aib-npu-models-"
 
     /** Lines "htp size sha256 file" (tools/packs/build_packs.py writes them); blank lines and # comments are skipped. */
     fun parse(text: String?): List<Pack> = text.orEmpty().lines().mapNotNull { l ->

@@ -62,6 +62,15 @@ class PackInstallerTest {
         assertEquals(listOf("libQnnSystem.so", "libQnnHtpPrepare.so", "libQnnHtpV79Stub.so", "libQnnHtp.so", "libQnnHtpV79Skel.so"), PackCatalog.libsFor(79))
     }
 
+    /** Plan 3.6: the normal APK's model pack, one file listed for every HTP version (build_packs.py --models-only). */
+    @Test fun modelPackForEveryHtp() {
+        val sha = "b".repeat(64); val f = "aib-npu-models-${sha.take(12)}.zip"
+        val list = PackCatalog.parse((listOf(68, 69, 73, 75, 79)).joinToString("") { "$it 2097152 $sha $f\n" })
+        assertEquals(listOf(68, 69, 73, 75, 79), list.map { it.htp })
+        assertTrue(list.all { it.modelsOnly && it.file == f })
+        assertFalse(PackCatalog.Pack(79, 1, sha, "aib-npu-pack-v79.zip").modelsOnly) // the lean build's full pack
+    }
+
     @Test fun resumePoint() {
         assertEquals(0, PackInstaller.resumeFrom(0, 100)); assertEquals(40, PackInstaller.resumeFrom(40, 100))
         assertEquals(0, PackInstaller.resumeFrom(100, 100)); assertEquals(0, PackInstaller.resumeFrom(150, 100))

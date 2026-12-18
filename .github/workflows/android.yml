@@ -29,6 +29,8 @@ jobs:
     # APK was built, verified and uploaded (that upload's outcome)
     outputs:
       apk: ${{ steps.apk-upload.outcome }}
+      # "yes" when this build made the model pack of the ladder's students (tools/packs/students.txt): the release publishes it
+      model-pack: ${{ steps.model-pack.outputs.list && 'yes' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
@@ -118,6 +120,37 @@ jobs:
             | grep -v '^#' | tr 'A-Z' 'a-z' | grep -E '^[a-z0-9.-]+$' | sort -u > adulthosts.txt)
           test "$(wc -l < adulthosts.txt)" -gt 1000
           ls -la ort model adhosts.txt adulthosts.txt
+      # The model ladder's students for the phones (plan 3.6): only those listed in tools/packs/students.txt, after SR Bench passed
+      # them on the phone. They become one model pack (build_packs.py --models-only) that the APK lists as an optional download
+      # (Wi-Fi) and the release job publishes next to it; the APK keeps the HTP libraries and x4v3 640x360. No student listed (as
+      # now): this step does nothing and the APK has no pack list, as before.
+      - name: Model pack (ladder students)
+        id: model-pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/packs/test_build_packs.py
+          LIST=$(grep -vE '^[[:space:]]*(#|$)' tools/packs/students.txt || true)
+          if [ -z "$LIST" ]; then echo "no student in tools/packs/students.txt: no model pack"; exit 0; fi
+          D="$RUNNER_TEMP/students"; mkdir -p "$D/release" "$D/model"
+          gh release download sr-ladder --repo "$GITHUB_REPOSITORY" --pattern ladder-pack.zip --dir "$D/release"
+          unzip -q "$D/release/ladder-pack.zip" 'time/*' -d "$D/release"
+          # each student is the very file SR Bench measured: a release that now holds another file stops the build here
+          (cd "$D/release/time" && echo "$LIST" | sha256sum --strict -c -)
+          while read -r F; do
+            cp "$D/release/time/$F" "$D/model/$F"
+            # the 8-bit output the player hands to the GPU as it is (plan 2.1); a student that does not take it keeps a float output
+            python3 tools/srq/u8_output.py "$D/model/$F" > /dev/null || echo "::warning::$F keeps its float output"
+          done < <(echo "$LIST" | awk '{print $2}')
+          python3 tools/packs/build_packs.py --models-only --extra "$D/model" --out "$RUNNER_TEMP/model-pack"
+          echo "list=$RUNNER_TEMP/model-pack/packs.txt" >> "$GITHUB_OUTPUT"
+          { echo "### Model pack (ladder students)"; echo '```'; ls -l "$RUNNER_TEMP"/model-pack/*.zip; cat "$RUNNER_TEMP/model-pack/packs.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ steps.model-pack.outputs.list != '' }}
+        with:
+          name: npu-model-pack
+          path: ${{ runner.temp }}/model-pack/
+          retention-days: 14
       # Gradle itself comes from the wrapper (android/gradlew: version and SHA-256 pinned in gradle/wrapper/gradle-wrapper.properties);
       # setup-gradle caches downloads and checks the wrapper jar against the checksums Gradle publishes
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
@@ -134,7 +167,9 @@ jobs:
           test -n "$PIN" && test "$PIN" = "$PUB"
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew --no-daemon assembleDebug -Pvc=${{ github.run_number }}
+        env:
+          PACKS_LIST: ${{ steps.model-pack.outputs.list }}
+        run: ./gradlew --no-daemon assembleDebug -Pvc=${{ github.run_number }} ${PACKS_LIST:+"-PpacksList=$PACKS_LIST"}
       - name: Stage APK (outside the workspace; its path contains '..')
         run: |
           mkdir -p "$RUNNER_TEMP/apk"
@@ -171,6 +206,7 @@ jobs:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          PACKS_LIST: ${{ steps.model-pack.outputs.list }}
         run: |
           set -e
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_KEYSTORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
@@ -183,7 +219,7 @@ jobs:
             unset RELEASE_KEYSTORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD
           fi
           unset RELEASE_KEYSTORE_BASE64
-          status=0; ./gradlew --no-daemon :browser-core:assembleRelease -Pvc=${{ github.run_number }} || status=$?
+          status=0; ./gradlew --no-daemon :browser-core:assembleRelease -Pvc=${{ github.run_number }} ${PACKS_LIST:+"-PpacksList=$PACKS_LIST"} || status=$?
           rm -f "$RUNNER_TEMP/release.keystore"
           exit $status
       - name: Stage release APK
@@ -207,7 +243,8 @@ jobs:
           set -e
           AAR=$(find ~/.gradle/caches/modules-2/files-2.1/com.qualcomm.qti/qnn-runtime -name 'qnn-runtime-*.aar' | sort | tail -1)
           test -n "$AAR"
-          python3 tools/packs/build_packs.py --aar "$AAR" --models android/app/src/main/assets/model --out "$RUNNER_TEMP/packs"
+          # the ladder's students, when the step above fetched any, ride in these packs too
+          python3 tools/packs/build_packs.py --aar "$AAR" --models android/app/src/main/assets/model --extra "$RUNNER_TEMP/students/model" --out "$RUNNER_TEMP/packs"
           (cd android && ./gradlew --no-daemon :browser-core:assembleDebug -Ppacks=true -PpacksList="$RUNNER_TEMP/packs/packs.txt" -Pvc=${{ github.run_number }})
           mkdir -p "$RUNNER_TEMP/apk-lean"
           cp android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk"
@@ -321,6 +358,29 @@ jobs:
           sparse-checkout: tools/release_notes.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      # The model pack the APK lists (plan 3.6) must be downloadable before the APK is published: release npu-packs-<run> of THIS
+      # repository, the folder the app downloads it from (NPU_PACK_URL in android/app/build.gradle.kts). Only when the build made one
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ needs.build.outputs.model-pack == 'yes' }}
+        with:
+          name: npu-model-pack
+          path: ${{ runner.temp }}/model-pack
+      - name: Publish the model pack (npu-packs-<run>)
+        if: ${{ needs.build.outputs.model-pack == 'yes' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="npu-packs-$GITHUB_RUN_NUMBER"
+          ZIP=$(find "$RUNNER_TEMP/model-pack" -name 'aib-npu-models-*.zip' | head -n 1)
+          test -n "$ZIP"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$ZIP" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "NPU model pack (run $GITHUB_RUN_NUMBER)" --notes "Model ladder students for the APK of run $GITHUB_RUN_NUMBER (tools/packs/students.txt). The app downloads this file itself."
+          fi
+          # the address the app downloads: it must answer before the APK that points at it becomes the download
+          curl -fsSLI -o /dev/null "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$(basename "$ZIP")"
       # The source repo can be private: with the RELEASE_TOKEN secret (fine-grained token, Contents: read and write on that repo
       # only) the APK goes to the public download-only repo DOWNLOAD_REPO (repository variable, default below); without the
       # secret it goes to this repo's own release, as before.
