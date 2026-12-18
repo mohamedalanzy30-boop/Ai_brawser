@@ -259,6 +259,8 @@ jobs:
         run: |
           mkdir -p android/app/src/main/assets/ort
           : > android/app/src/main/assets/ort/ort.webgpu.min.js
+          # the WebView test's ad request goes to this host (the full list is in the build job only; the app may also fetch it)
+          printf 'doubleclick.net\nad.doubleclick.net\n' > android/app/src/main/assets/adhosts.txt
       - name: Build x86_64 debug APK
         working-directory: android
         run: ./gradlew --no-daemon :browser-core:assembleDebug -Pabi=x86_64 -Pvc=${{ github.run_number }}

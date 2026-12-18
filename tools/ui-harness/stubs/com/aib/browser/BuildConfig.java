@@ -3,6 +3,7 @@
 // Add a field here when a buildConfigField that the harness's sources read is added.
 package com.aib.browser;
 public final class BuildConfig {
+  public static final boolean DEBUG = true;
   public static final int RUN = 1234;
   public static final String CHANNEL = "ci";
   public static final String COMMIT = "0123456789abcdef0123456789abcdef01234567";
