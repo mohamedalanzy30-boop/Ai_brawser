@@ -217,6 +217,7 @@ internal fun MainActivity.showSettings() {
                     .setPrimaryClip(android.content.ClipData.newPlainText("AI Browser build", "AI Browser $version (${buildTag()})"))
                 snack("نُسخ رقم البناء", over = dlg)
             }
+            link("تراخيص المصادر المفتوحة") { dlg.dismiss(); newTab(Licenses.URL, true, false) }
         }
     }.show()
 }

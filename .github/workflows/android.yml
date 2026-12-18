@@ -238,6 +238,13 @@ jobs:
       # qnn-runtime AAR + the video models built above, and a lean APK (-Ppacks=true) without them that downloads its pack.
       # Workflow artifacts only: never a release, never `latest`. The app looks for the packs in release npu-packs-<run number>,
       # which only exists if someone creates it from these artifacts.
+      # Settings > حول > «تراخيص المصادر المفتوحة» (plan 6.1) shows the Qualcomm notices: they must be the NOTICE.txt of the AAR the APK took
+      - name: Licenses page has the QNN AAR's notices
+        run: |
+          AAR=$(find ~/.gradle/caches/modules-2/files-2.1/com.qualcomm.qti/qnn-runtime -name 'qnn-runtime-*.aar' | sort | tail -1)
+          test -n "$AAR"
+          unzip -p "$AAR" NOTICE.txt | cmp - android/app/src/main/assets/licenses/qualcomm-notice.txt ||
+            { echo "::error::android/app/src/main/assets/licenses/qualcomm-notice.txt is not the NOTICE.txt of $(basename "$AAR"): copy it from there"; exit 1; }
       - name: Build NPU packs + lean APK (-Ppacks=true)
         run: |
           set -e

@@ -93,6 +93,8 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         } catch (e: java.io.IOException) { WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), "".byteInputStream()) }
         // the WebRTC leak test (plan 5.1; release builds too): the page learns the proxy's state from the app
         if (path == "rtcleak" && request.isForMainFrame) return rtcLeakPage { a.assets.open("rtcleak.html") }
+        // the open-source licenses (plan 6.1): the list and each full text, as pages of their own
+        if ((path == "licenses" || path.startsWith("licenses/")) && request.isForMainFrame) return Licenses.response(path) { a.assets.open("licenses/$it") }
         if (path.startsWith("thumb/")) {
             val f = java.io.File(a.hist.thumbDir, path.substringAfter("thumb/"))
             val fromStart = request.requestHeaders["Referer"]?.let { StartPage.isStart(it) } == true
