@@ -527,9 +527,11 @@ class MainActivity : Activity() {
         val bridge = if (fromShell) intent?.getStringExtra(FrameBridgeProbe.EXTRA)?.also { startFrameBridge(it) } else null
         // CI / adb, debug builds only (.github/scripts/emulator-selftest.sh): the native player on a stream for a few seconds, its log
         // in logcat AIBPlayTest: am start -n com.aib.browser/.ShellStart --es aib_playtest <url> [--es aib_playtest_audio <language>]
+        // [--es aib_playtest_sub <subtitle file> --ei aib_playtest_subshift <ms>: subtitle timing, played to the end]
         val playTest = if (BuildConfig.DEBUG && fromShell) intent?.getStringExtra("aib_playtest") else null
         if (playTest != null) startActivity(Intent(this, PlayerActivity::class.java).putExtra("url", playTest).putExtra("dash", isDashUrl(playTest))
-            .putExtra(PlayerActivity.EXTRA_PLAYTEST, true).putExtra(PlayerActivity.EXTRA_PLAYTEST_AUDIO, intent.getStringExtra("aib_playtest_audio")))
+            .putExtra(PlayerActivity.EXTRA_PLAYTEST, true).putExtra(PlayerActivity.EXTRA_PLAYTEST_AUDIO, intent.getStringExtra("aib_playtest_audio"))
+            .apply { intent.getStringExtra("aib_playtest_sub")?.let { putStringArrayListExtra("subs", arrayListOf(it)).putExtra(PlayerActivity.EXTRA_PLAYTEST_SUBSHIFT, intent.getIntExtra("aib_playtest_subshift", 0)) } })
         if (!selfTest && bridge == null && webTest == 0 && playTest == null) ui.postDelayed({ if (!isFinishing) startNotices(safe, restore != null) }, 700)
     }
 

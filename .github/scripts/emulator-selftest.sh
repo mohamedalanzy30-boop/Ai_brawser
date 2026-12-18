@@ -4,8 +4,8 @@
 # prints the report and fails unless the player used its GPU path (no NPU on an x86_64 emulator).
 # Then the WebView test (plan 1.5, debug builds): a real page whose frames of every kind must carry both guards (WebRTC and
 # click-hijack), whose ad request must be blocked, and which must notice when the guards are left out.
-# Then the player test (plan 4, debug builds), when a DASH film is given: DASH playback, the audio track switch, and the HTTP status
-# of a missing address in the player's log.
+# Then the player test (plan 4, debug builds), when a DASH film is given: DASH playback, the audio track switch, the HTTP status
+# of a missing address in the player's log, and the subtitle timing.
 # Usage: emulator-selftest.sh <apk> <output dir> [DASH film dir: clip.mpd and its pieces]
 set -u
 APK="$1"; OUT="$2"; DASH="${3:-}"; PKG=com.aib.browser; TIMEOUT=180
@@ -178,6 +178,24 @@ if [ -n "$DASH" ] && [ -f "$DASH/clip.mpd" ]; then
   M="$OUT/playtest-missing.txt"
   grep -qE '^\[player\] error ERROR_CODE_IO_BAD_HTTP_STATUS HTTP 404 from 127\.0\.0\.1 ' "$M" || pfail "the HTTP status is not in the error line: $(grep '^\[player\] error' "$M")"
   grep -q 'gave up before the first frame: ERROR_CODE_IO_BAD_HTTP_STATUS HTTP 404$' "$M" || pfail "the player did not give up with the status"
+  # Subtitle timing (CC > «التوقيت»): lines at 3-5 s and 6.5-7.2 s, and one from 7.5 s to past the 8 s film's end. One second
+  # earlier, the first shows near 2 s and the film still ends at 8 s (the last line is cut there); two seconds later, it shows
+  # near 5 s, the other two never, and the film does not wait for them.
+  printf 'WEBVTT\n\n00:00:03.000 --> 00:00:05.000\nAIB CUE\n\n00:00:06.500 --> 00:00:07.200\nAIB LATE\n\n00:00:07.500 --> 00:00:15.000\nAIB TAIL\n' > "$DASH/cues.vtt"
+  cue_on() { sed -nE "s/^\[playtest\] cue \"$2\" at ([0-9]+)ms$/\1/p" "$1" | head -1; }
+  cue_off() { awk -v t="$2" 'index($0, "[playtest] cue \"" t "\" at ") == 1 { on = 1; next } on && /^\[playtest\] cue "" at / { sub(/^.* at /, ""); sub(/ms$/, ""); print; exit }' "$1"; }
+  near() { [ -n "$1" ] && [ "$1" -ge $(($2 - 500)) ] && [ "$1" -le $(($2 + 500)) ]; }
+  for run in "early 1000 2000 4000" "late -2000 5000 7000"; do
+    read -r name ms on_at off_at <<< "$run"
+    playtest "sub$name" "http://127.0.0.1:$PORT/clip.mpd" --es aib_playtest_sub "http://127.0.0.1:$PORT/cues.vtt" --ei aib_playtest_subshift "$ms"
+    T="$OUT/playtest-sub$name.txt"; on=$(cue_on "$T" "AIB CUE"); off=$(cue_off "$T" "AIB CUE")
+    end=$(sed -nE 's/^\[playtest\] ended at ([0-9]+)ms$/\1/p' "$T" | head -1)
+    near "$on" "$on_at" || pfail "subtitles at $ms ms: the line showed at ${on:-no time} ms, not near $on_at"
+    near "$off" "$off_at" || pfail "subtitles at $ms ms: the line went at ${off:-no time} ms, not near $off_at"
+    { [ -n "$end" ] && [ "$end" -le 8800 ]; } || pfail "subtitles at $ms ms: the film did not end at 8 s: $(grep -E '^\[playtest\] (not )?ended' "$T")"
+  done
+  grep -q '^\[playtest\] cue "AIB TAIL" at ' "$OUT/playtest-subearly.txt" || pfail "subtitles 1 s earlier: the line before the film's end was not shown"
+  grep -qE '^\[playtest\] cue "AIB (LATE|TAIL)" at ' "$OUT/playtest-sublate.txt" && pfail "subtitles 2 s later: a line that falls after the film's end was shown"
   kill "$SERVER" 2> /dev/null || true
   grep -q 'PLAYTEST DONE' "$M" && grep -q 'PLAYTEST DONE' "$P" && [ "$status" = 0 ] && echo "player test passed"
 else echo "::notice::player test skipped: no DASH film given"; fi
