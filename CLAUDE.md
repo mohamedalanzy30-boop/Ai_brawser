@@ -65,6 +65,7 @@ Reply to Basil in Arabic. **لا تبنِ ولا تنشر التطبيق (releas
 - HTP v79 يدمج Conv+PReLU (v68 لا) — نموذج الطالب QAT يجب أن يُنمذج الاثنين.
 - محاكي HTP على الحاسوب: `pip install onnxruntime-qnn` (+`htp_arch=79`)؛ المعايرة بـ`--crop 3` (الهيستوغرام يستنزف الذاكرة)؛ QAT محلياً `QAT_CROP=64`.
 - sandbox: Hugging Face CDN وBig Buck Bunny محجوبة؛ `repo1.maven.org` محدود (استعمل مرآة googleapis).
+- ترويسة `X-Requested-With: com.aib.browser` تصل كل موقع (تحقّق 2026-12-18 من وثائق androidx.webkit، لا من الهاتف): Google ألغت حذفها (webkit 1.15.0) و`setRequestedWithHeaderOriginAllowList` مُهمَلة «لا تفعل شيئاً»، فلا تُعِد إضافتها (حذفها `caf3d93` بحجة أنها لا تُرسل، وهذا لم يعد صحيحاً). إزالتها تعني إعادة إرسال كل طلب من التطبيق نفسه = تغيير معماري يقرّره باسل.
 - حُذف 2026-12-07 (مرفوض أو مستبدَل؛ المحتوى في `caf3d93^`): `bias_correct.py`، `bias_apply.py`، `htp_bias.py`، `adaround.py`، `texture_eval.py`، `phone/` (Termux)، `ladder/kaggle/`، workflows `sr-qat-sweep.yml`/`sr-qat-report.yml`؛ أرقام النسخة الكاملة ما زالت تذكرها.
 
 ## قواعد البحث

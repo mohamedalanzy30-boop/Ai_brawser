@@ -7,7 +7,9 @@ import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.webkit.SslErrorHandler
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import com.aib.browser.ActionLog
 import com.aib.browser.MainActivity
 import com.aib.browser.TabManager
 import org.junit.Assert.assertEquals
@@ -170,5 +172,20 @@ class NavTests {
         window(a, "mailto:someone@example.com", tapped = "mailto:someone@example.com")
         assertEquals("mailto:someone@example.com", shadowOf(a).nextStartedActivity?.dataString)
         assertEquals(before, shadowOf(App.web(a)).lastLoadedUrl)
+    }
+
+    /** a site's error is logged under the site (www. dropped), the button pressed just before is in the detail; a page failing on its own still is not logged */
+    @Test fun aSitesErrorIsLoggedUnderTheSite() {
+        val a = App.start().get(); ActionLog.clear() // no init: the log is one object for every test, init would point ActionLogTest's file at this test's folder
+        val w = App.web(a); val client = shadowOf(w).webViewClient
+        fun error(url: String, status: Int) = client.onReceivedHttpError(w, App.req(url), WebResourceResponse("text/html", "utf-8", status, "x", emptyMap(), "".byteInputStream()))
+        ActionLog.run("إغلاق التبويب") { }
+        error("https://www.Example.com/watch?v=1", 403)
+        val e = ActionLog.list().last()
+        assertEquals("example.com", e.action)
+        assertTrue(e.detail, e.detail.contains("403") && e.detail.contains("بعد «إغلاق التبويب»"))
+        ShadowLooper.idleMainLooper(11, TimeUnit.SECONDS)
+        error("https://other.example/", 500)
+        assertEquals("no button within 10 s: not logged", 1, ActionLog.count())
     }
 }
