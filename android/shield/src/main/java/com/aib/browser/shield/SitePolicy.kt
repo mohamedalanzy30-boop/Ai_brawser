@@ -81,14 +81,14 @@ class SitePolicies(val map: Map<String, SitePolicy> = emptyMap()) {
 
     /**
      * What the document-start script needs to decide per page (it runs in every frame, before the site's scripts):
-     * {"site":{"ab":0|1,"fp":0|1,"ck":0|1,"en":0|1}} with only the switches set by hand. Sites without one are left out.
+     * {"site":{"ab":0|1,"fp":0|1,"ck":0|1,"en":0|1,"pp":0|1}} with only the switches set by hand. Sites without one are left out.
      */
     fun jsMap(): String {
         val o = JSONObject()
         for ((k, p) in map) {
             val e = JSONObject()
             fun b(n: String, v: Boolean?) { if (v != null) e.put(n, if (v) 1 else 0) }
-            b("ab", p.adblock); b("fp", p.antiFp); b("ck", p.cookieBanner); b("en", p.enhance)
+            b("ab", p.adblock); b("fp", p.antiFp); b("ck", p.cookieBanner); b("en", p.enhance); b("pp", p.popups)
             if (e.length() > 0) o.put(k, e)
         }
         return o.toString()

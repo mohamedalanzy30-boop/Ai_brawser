@@ -23,7 +23,10 @@ object App {
      */
     fun start(intent: Intent? = null, scripts: Boolean = false): ActivityController<MainActivity> = Robolectric.buildActivity(MainActivity::class.java, intent).also {
         val a = it.get(); a.setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
-        if (scripts) { set(a, "cookieJs\$delegate", lazyOf("/* cookies */")); set(a, "bundle\$delegate", lazyOf("/* engine */")) }
+        if (scripts) {
+            set(a, "cookieJs\$delegate", lazyOf("/* cookies */")); set(a, "bundle\$delegate", lazyOf("/* engine */"))
+            set(a, "tapAsset\$delegate", lazyOf(java.io.File(System.getProperty("repo"), "android/app/src/main/assets/tapguard.js").readText())) // the real click-hijack guard
+        }
         it.setup()
         ShadowLooper.idleMainLooper(2000, TimeUnit.MILLISECONDS) // a real phone has been up for a while (2 s limits on bridge calls)
     }
@@ -32,7 +35,7 @@ object App {
     fun set(a: Any, n: String, v: Any?) = fieldOf(a, n).set(a, v)
     /** the files MainActivity is split into: their functions are extension functions on it (static methods of FileKt) */
     private val parts = listOf("AddressBar", "Blocking", "Diagnostics", "Downloads", "HistorySheet", "NativeHandoff", "PageChrome",
-        "PageClient", "ProxySheet", "Sheets", "TabActions").map { Class.forName("com.aib.browser.${it}Kt") }
+        "PageClient", "ProxySheet", "Sheets", "TabActions", "TapGate").map { Class.forName("com.aib.browser.${it}Kt") }
     /** internal members carry the module in their JVM name (name$module), and so do the accessors of internal
      *  properties: setBarCollapsed$module is the setter of `barCollapsed`, not the function setBarCollapsed. So an exact
      *  name wins first (private members, then the extension functions, which are top level and never mangled) */
@@ -59,12 +62,12 @@ object App {
         val until = System.currentTimeMillis() + 10_000
         while (System.currentTimeMillis() < until && !(call(a, "logText") as String).contains("ad blocker:")) Thread.sleep(20)
     }
-    fun req(url: String, main: Boolean = true, redirect: Boolean = false) = object : WebResourceRequest {
+    fun req(url: String, main: Boolean = true, redirect: Boolean = false, gesture: Boolean = true, method: String = "GET") = object : WebResourceRequest {
         override fun getUrl(): Uri = Uri.parse(url)
         override fun isForMainFrame() = main
         override fun isRedirect() = redirect
-        override fun hasGesture() = true
-        override fun getMethod() = "GET"
+        override fun hasGesture() = gesture
+        override fun getMethod() = method
         override fun getRequestHeaders(): Map<String, String> = emptyMap()
     }
     /** every text on screen (snackbars are views over the page) */

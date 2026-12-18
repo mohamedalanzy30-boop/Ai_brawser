@@ -264,4 +264,37 @@ async function rtcProbe (o) {
   return out
 }
 
-module.exports = { chromium, fs, path, ENGINE, ENGINE_PATH, FRAMEBRIDGE, ORT_DIR, ortJs, OUT, GL_ARGS, fixture, check, run, serveMedia, newPage, routeAssets, engine, nnReady, nnShown, canvasVideo, chooseVideo, ortStub, noGuard, overlay, countGl, makePng, px, WEBRTC_GUARD_PATH, guardScript, RTC_RAW, RTC_MDNS, udpSink, tcpSink, turnServer, ipsIn, rawIp, rtcProbe }
+/* ---- click-hijack guard (assets/tapguard.js): helpers of engine-tests/tapguard-*.js ---- */
+// TAPGUARD_JS=<file> runs the tests against another script (an empty file = the app before the guard: every hostile page must then win)
+const TAPGUARD_PATH = process.env.TAPGUARD_JS ? path.resolve(process.env.TAPGUARD_JS) : path.join(ASSETS, 'tapguard.js')
+const TAP_NONCE = 'test-secret-7f3a91'
+/** the guard as the app injects it: its markers replaced by the global pop-up setting and the app's secret; `site` = the site's own switch (the app's __aibOn('pp', ...)) */
+const tapScript = (popups = true, site) => (site === undefined ? '' : 'window.__aibOn = function (k, g) { return k === "pp" ? ' + site + ' : g };\n') +
+  fs.readFileSync(TAPGUARD_PATH, 'utf8').replace('true /*AIB_POPUPS*/', String(popups)).replace("'AIB_NONCE'", "'" + TAP_NONCE + "'")
+/** stand-in for the app's bridge in every frame: what the page's guard said, only when it came with the secret (window.__tb notices, __tf form grants, __tl links under the finger, __bad calls without it) */
+function tapBridge (nonce) {
+  window.__tb = []; window.__tf = []; window.__tl = []; window.__bad = []
+  var rec = function (list) { return function (u, n) { (n === nonce ? list : window.__bad).push(u) } }
+  window.AIBNative = { tapBlocked: rec(window.__tb), tapForm: rec(window.__tf), tapLink: rec(window.__tl) }
+}
+/** a page on https://test.local/ with a touch screen (like the phone), the guard injected as the app does (every frame, document start);
+ *  every address of https://ads.example/** answers (a pop-up or a navigation there shows in page.context() pages / page.url()) */
+async function tapPage (browser, html, o) {
+  o = Object.assign({ popups: true, site: undefined, viewport: { width: 400, height: 800 } }, o)
+  const ctx = await browser.newContext({ viewport: o.viewport, hasTouch: true })
+  const page = await ctx.newPage(); page.opened = []
+  page.on('pageerror', e => console.log('   [pageerror]', e.message))
+  if (process.env.VERBOSE) page.on('console', m => { if (m.text().includes('[AIB]')) console.log('   ', m.text().slice(0, 200)) })
+  ctx.on('page', p => page.opened.push(p.url()))
+  await ctx.route('https://ads.example/**', r => r.fulfill({ contentType: 'text/html', body: '<title>an ad</title>ad' }))
+  await ctx.route('https://other.example/**', r => r.fulfill({ contentType: 'text/html', body: '<title>another site</title>other' }))
+  await ctx.route('https://test.local/**', r => r.fulfill({ contentType: 'text/html', body: r.request().url() === 'https://test.local/' ? html : '<title>same site</title>same' }))
+  await page.addInitScript(tapBridge, TAP_NONCE)
+  await page.addInitScript({ content: tapScript(o.popups, o.site) })
+  await page.goto('https://test.local/')
+  return page
+}
+/** a tap with the finger at (x, y), then a moment for popups and navigations to show */
+async function tapAt (page, x, y, wait) { await page.touchscreen.tap(x, y); await page.waitForTimeout(wait || 500) }
+
+module.exports = { TAPGUARD_PATH, TAP_NONCE, tapScript, tapBridge, tapPage, tapAt, chromium, fs, path, ENGINE, ENGINE_PATH, FRAMEBRIDGE, ORT_DIR, ortJs, OUT, GL_ARGS, fixture, check, run, serveMedia, newPage, routeAssets, engine, nnReady, nnShown, canvasVideo, chooseVideo, ortStub, noGuard, overlay, countGl, makePng, px, WEBRTC_GUARD_PATH, guardScript, RTC_RAW, RTC_MDNS, udpSink, tcpSink, turnServer, ipsIn, rawIp, rtcProbe }

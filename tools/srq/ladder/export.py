@@ -115,6 +115,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--ckpt', required=True); ap.add_argument('--name', required=True, help='short id, e.g. unshuf720 / lite')
     ap.add_argument('--pack', required=True)
+    ap.add_argument('--height', type=int, help='calibration frame height (default 720 unshuffle, 540 lite)')
     ap.add_argument('--sizes', help='video input sizes, e.g. 854x480,960x540 (default: the preset sizes)')
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument('--frames', help='calibration frames raw rgb24, path.rgb:WxH (frame size = what the student sees)')
@@ -142,7 +143,7 @@ def main():
                'est_ms': {f'{w}x{h}': round(models.estimate_ms(model, w, h) or -1, 1) for w, h in sizes}},
               open(os.path.join(a.pack, 'meta', a.name + '.json'), 'w'), indent=1)
     if not a.no_quant:
-        spec = calib_frames(a, 720 if unshuf else 540, tmp)
+        spec = calib_frames(a, a.height or (720 if unshuf else 540), tmp)
         cw, ch = map(int, spec.rpartition(':')[2].split('x'))
         assert not unshuf or (cw % 2 == 0 and ch % 2 == 0), 'unshuffle calibration frames need an even width and height'
         fcal = export_fixed(model, cw, ch, os.path.join(tmp, 'fcal.onnx'))

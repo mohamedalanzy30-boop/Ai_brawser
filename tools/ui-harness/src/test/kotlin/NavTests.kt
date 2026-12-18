@@ -136,6 +136,7 @@ class NavTests {
 
     @Test fun tappedLinksOpenAndPopUndersStayBlocked() {
         val a = App.start().get(); App.listsLoaded(a)
+        a.getSharedPreferences("enhance", android.content.Context.MODE_PRIVATE).edit().putBoolean("blockNotice", true).commit() // (the notice is off by default)
         val tabs: TabManager = App.get(a, "tabs")
         App.set(a, "adHosts", setOf("ads.example"))
         tabs.setHost(App.web(a), "www.news.example")

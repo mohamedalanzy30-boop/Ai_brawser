@@ -123,6 +123,7 @@ def main():
     ap.add_argument('--feat', type=int, help='override num_feat'); ap.add_argument('--conv', type=int, help='override num_conv')
     ap.add_argument('--data', nargs='+', required=True, help='video files, image files, folders, or raw.rgb:WxH')
     ap.add_argument('--height', type=int, help='source frame height the student sees (default 720 unshuffle, 540 lite)')
+    ap.add_argument('--heights', help='mix of source heights, e.g. 360,288,240,180,144: frames at the tallest, plus smaller copies (run_all.sh PRESET=low); replaces --height')
     ap.add_argument('--every', type=int, default=15, help='take every N-th video frame'); ap.add_argument('--per-video', type=int, default=200)
     ap.add_argument('--teacher', default='', help='teacher weights .pth (downloaded if missing)')
     ap.add_argument('--teacher-arch', default='x4v3', choices=['x4v3', 'x4plus'], help='x4plus = Real-ESRGAN x4plus, stronger')
@@ -179,7 +180,13 @@ def main():
     teacher.to(tdev); student.to(dev)
     ema = torch.optim.swa_utils.AveragedModel(student, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(a.ema)) if a.ema > 0 else None
 
-    frames = data.load(a.data, height, a.every, a.per_video)
+    if a.heights:
+        hs = sorted({int(v) for v in a.heights.split(',')}, reverse=True)
+        height = hs[0]
+        # the smaller copies add 1.5x of the tallest frames' memory (360,288,240,180,144 = 2.5x in all): load fewer frames to stay under MAX_GB
+        frames = data.mix_heights(data.load(a.data, height, a.every, a.per_video, max_gb=float(os.environ.get('MAX_GB', 6)) / 2.5), hs[1:])
+    else:
+        frames = data.load(a.data, height, a.every, a.per_video)
     rng = np.random.default_rng(a.seed + 1)
     idx = rng.permutation(len(frames))
     nval = max(1, min(len(frames) // 10, 32)) if len(frames) > 1 else 0
@@ -244,6 +251,10 @@ def main():
         if ema is not None and ck.get('ema_full'): ema.load_state_dict(ck['ema_full'])
         start, best = ck['step'], ck.get('best', -1.0)
         say(f'resumed at step {start}')
+        old = ck.get('args') or {}
+        if (old.get('heights'), old.get('height')) != (a.heights, a.height):
+            best = -1.0  # another validation set now: the old best PSNR is not comparable, or best.pt would stay the old one
+            say('source heights differ from the checkpoint\'s: best validation PSNR reset')
 
     def save(path, step):
         torch.save({'arch': a.arch, 'cls': cls, 'cfg': cfg, 'rep': a.rep, 'teacher_arch': a.teacher_arch, 'step': step, 'best': best,
