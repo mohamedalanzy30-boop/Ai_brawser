@@ -189,6 +189,7 @@ internal fun MainActivity.showSettings() {
             link("السجل") { dlg.dismiss(); showHistory() }
         }
         Ui.Group(this, col, "التشخيص", "كل ما هنا محفوظ على جوالك فقط، وأنت من يقرر نسخه أو مشاركته.").apply {
+            link("مشاركة تقرير الهاتف") { dlg.dismiss(); sharePhoneReport() }
             link("سجل المشاكل", ActionLog.count().let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showProblems() }
             link("سجل الأخطاء (للنسخ)") { dlg.dismiss(); showLog() }
             link("اختبار الذكاء الاصطناعي") { dlg.dismiss(); openSelfTest() }
