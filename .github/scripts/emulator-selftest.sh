@@ -44,6 +44,12 @@ elif ! grep -qE '(^|[[:space:]])path: GPU([[:space:]]|$)' "$REPORT"; then
   echo "::error::self-test report does not contain 'path: GPU'"
   status=1
 else echo "self-test passed (path: GPU)"; fi
+# plan 2.1: the 8-bit planes shader passed its start-up check on this GPU (GlPresenter.checkPlanes: 1536 values against the CPU's
+# conversion). The emulator has no NPU, so only the check runs here; a failed check means the phone would convert on the CPU as before
+if [ "$done" = 1 ]; then
+  if grep -qE '^8-bit model output: GPU \(check: 1536 values, max diff [01]\)$' "$REPORT"; then echo "8-bit planes check passed: $(grep '^8-bit model output' "$REPORT")"
+  else echo "::error::the 8-bit planes check did not pass on the emulator's GPU: $(grep '^8-bit model output' "$REPORT" || echo 'no line in the report')"; status=1; fi
+fi
 
 # ---------------- WebView test (plan 1.5) ----------------
 # The page (assets/webtest.html, debug builds only) reports one line per frame kind: "<frame> tap=yes|no rtc=yes|no

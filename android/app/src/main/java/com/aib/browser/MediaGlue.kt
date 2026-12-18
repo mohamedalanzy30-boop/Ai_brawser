@@ -31,6 +31,8 @@ object MediaGlue {
     const val PREF_OUT10_TRY = "out10Try"
     /** The 10-bit output was switched off after such an attempt; the setting's switch turns it on again. */
     const val PREF_OUT10_OFF = "out10Off"
+    /** A model's 8-bit output turned into pixels by the GPU (plan 2.1; on by default, checked at every film start), false = by the CPU as before. */
+    const val PREF_OUT_GPU = "outGpu"
     private val modeLabels = arrayOf("أفضل جودة", "متوازن", "توفير")
     @Volatile private var started = false
     private val ui = Handler(Looper.getMainLooper())
@@ -64,6 +66,9 @@ object MediaGlue {
         Ui.Group(a, col, "ألوان المشغّل",
             "تجريبي، مطفأ افتراضياً: يُخرج الفيديو بدقة 10bit ويُنعّم التدرّجات اللونية (سماء مظلمة، تلاشي) بدل الأشرطة، في مسار GPU ومسار المعالج العصبي. لا يضيف تفاصيل ولا حدّة. يعود تلقائياً إلى 8bit إن لم يدعمه الجوال، ويطفئ نفسه إن أغلق التطبيق أثناء تشغيله. يسري من الفيلم القادم.")
             .toggle("ألوان 10bit بلا أشرطة", prefs.getBoolean(PREF_OUT10, OUT10_DEFAULT) && !prefs.getBoolean(PREF_OUT10_OFF, false)) { prefs.edit().putBoolean(PREF_OUT10, it).putBoolean(PREF_OUT10_OFF, false).putBoolean(PREF_OUT10_TRY, false).apply() }
+        Ui.Group(a, col, "تحويل ناتج المعالج العصبي",
+            "كرت الشاشة يحوّل ناتج النموذج إلى صورة بدل المعالج، فلا يحوّل المعالج 11 مليون رقم في كل إطار. الصورة نفسها: يُفحص التحويل عند فتح كل فيلم، ويعود للمعالج وحده إن لم يطابق. أطفئه للمقارنة فقط. يسري من الفيلم القادم.")
+            .toggle("التحويل على كرت الشاشة", prefs.getBoolean(PREF_OUT_GPU, true)) { prefs.edit().putBoolean(PREF_OUT_GPU, it).apply() }
         val prof = DeviceProfiles.current(a)
         Ui.Group(a, col, "المعالج العصبي").apply {
             link("قدرات الجهاز", if (prof.npu) "NPU V${prof.htp}" else "بدون NPU") { showProfile(a) }

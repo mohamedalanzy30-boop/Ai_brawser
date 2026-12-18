@@ -295,7 +295,7 @@ class PlayerActivity : Activity() {
                     }
                     com.aib.media.OutputFormat.Guard.OFF -> false
                 }
-                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode, out10) { s -> ui.post { status.text = s } }.also { r ->
+                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode, out10, gpuPlanes = prefs.getBoolean(MediaGlue.PREF_OUT_GPU, true)) { s -> ui.post { status.text = s } }.also { r ->
                     if (out10) r.onSettled = { prefs.edit().putBoolean(MediaGlue.PREF_OUT10_TRY, false).apply() }
                     // one line per run for the phone report (files/films.txt, last 50), written on the render thread as it stops
                     val films = java.io.File(filesDir, "films.txt"); val tag = if (selfTest) "selftest " else ""
@@ -550,6 +550,7 @@ class PlayerActivity : Activity() {
         }
         if (renderer?.enhancer?.available == false) notes.add("NPU runtime not available on this device: GPU path")
         renderer?.outputNote?.takeIf { it.isNotEmpty() }?.let { notes.add("output: $it") }
+        renderer?.planesNote?.takeIf { it.isNotEmpty() }?.let { notes.add("8-bit model output: $it") }
         synchronized(log) { log.filter { it.startsWith("[player] SR ") }.takeLast(8) }.forEach { notes.add(it) }
         val text = (stats ?: SelfTestStats()).report(header, notes)
         try { java.io.File(filesDir, "selftest.txt").writeText(text) } catch (e: Exception) { }

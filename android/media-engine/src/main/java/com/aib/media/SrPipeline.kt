@@ -10,9 +10,11 @@ import android.view.Surface
  * Frames the NPU cannot finish in time are simply replaced by newer ones, so audio is never disturbed.
  * @param out the window surface to draw into
  * @param out10 10-bit window surface (R10G10B10A2) and the 10-bit GPU shader when the phone supports it, else the 8-bit output of before (Settings)
+ * @param gpuPlanes a model's 8-bit output is turned into pixels by the GPU when its start-up check passes, else by the CPU (Settings)
  * @param onStatus status line for the player (posted about twice a second)
  */
-class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, mode: Governor.Mode = Governor.Mode.BEST, out10: Boolean = true, private val onStatus: (String) -> Unit) {
+class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, mode: Governor.Mode = Governor.Mode.BEST, out10: Boolean = true,
+                 private val gpuPlanes: Boolean = true, private val onStatus: (String) -> Unit) {
     @Volatile var aiWanted = true
     /** Picture-in-picture: a small window gains nothing from 2560x1440 NPU frames, the GPU path draws it (a loaded model stays ready). */
     @Volatile var pip = false
@@ -40,6 +42,8 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     private fun settle() { if (settled) return; settled = true; try { onSettled?.invoke() } catch (e: Throwable) { log("[player] settle: ${e.message}") } }
     /** What the window surface turned out to be: 10-bit, or the 8-bit fallback and why (empty until [start] ran on the render thread). */
     val outputNote: String get() = presenter.outputNote
+    /** Where a model's 8-bit output becomes pixels: GPU, or CPU and why (empty until [start] ran on the render thread). */
+    val planesNote: String get() = if (gpuPlanes) presenter.planesNote else "CPU (off in Settings)"
     @Volatile private var vidW = 0; @Volatile private var vidH = 0; @Volatile private var par = 1f
     private val stMatrix = FloatArray(16)
     private val outPix: java.nio.ByteBuffer = java.nio.ByteBuffer.allocateDirect(enhancer.outWidth * enhancer.outHeight * 4).order(java.nio.ByteOrder.nativeOrder())
@@ -61,6 +65,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
         // thread, which would end the whole app; the next surface gets a new pipeline
         try { presenter.start() } catch (e: Throwable) { log("[player] render start failed: ${e.message}"); onFail(); return@post }
         try { thermal.start() } catch (e: Throwable) { log("[player] thermal watch failed: ${e.message}") }
+        enhancer.gpuPlanes = gpuPlanes && presenter.canShowPlanes
         source.attach(h) { onFrameAvailable() }
         onSurface(source.surface!!)
         enhancer.prepare()
@@ -106,9 +111,14 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
         val enhanced = b != null && b.ready && try {
             val input = presenter.readInput(source, b.width, b.height, dispAspect, stMatrix)
             val t1 = System.nanoTime()
-            enhancer.run(b, input, outPix)
+            val planes = enhancer.run(b, input, outPix)
             val t3 = System.nanoTime()
-            presenter.showEnhanced(outPix, dispAspect)
+            if (planes == null) presenter.showEnhanced(outPix, dispAspect)
+            else try { presenter.showPlanes(planes, dispAspect) } catch (x: Throwable) {
+                // the GPU could not hold the planes (no memory for the texture): the CPU converts them, this frame and the next ones
+                enhancer.gpuPlanes = false; log("[player] 8-bit model output on the GPU failed, CPU from now: ${x.message?.take(120)}")
+                enhancer.toRgba(planes, outPix); presenter.showEnhanced(outPix, dispAspect)
+            }
             if (measureGpu) presenter.finish()
             val t4 = System.nanoTime()
             val st = enhancer.lastStages

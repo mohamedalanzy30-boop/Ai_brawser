@@ -86,7 +86,12 @@ jobs:
           ( pip install --quiet --only-binary=:all: onnxruntime==1.29.0 numpy && [ -s "$RUNNER_TEMP/calib.rgb" ] &&
             for S in $SIZES; do
               python3 "$GITHUB_WORKSPACE/tools/srq/quantize.py" --act 8 --frames "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S.onnx:"$RUNNER_TEMP/w8-$S.onnx" &&
-              python3 "$GITHUB_WORKSPACE/tools/srq/transplant.py" "$GITHUB_WORKSPACE/tools/srq/models/x4v3-w8a8-qat-64.onnx" "$RUNNER_TEMP/w8-$S.onnx" model/realesr-x4v3-$S-w8a8qat.onnx || exit 1; done
+              python3 "$GITHUB_WORKSPACE/tools/srq/transplant.py" "$GITHUB_WORKSPACE/tools/srq/models/x4v3-w8a8-qat-64.onnx" "$RUNNER_TEMP/w8-$S.onnx" model/realesr-x4v3-$S-w8a8qat.onnx || exit 1
+              # plan 2.1: the model hands back its 8-bit output as it is (the GPU turns it into pixels, the CPU no longer converts 11 million
+              # floats a frame). Same integers on the NPU; a model this cannot change keeps its float output, which the app reads too
+              if python3 "$GITHUB_WORKSPACE/tools/srq/u8_output.py" "model/realesr-x4v3-$S-w8a8qat.onnx" > "$RUNNER_TEMP/u8.txt"; then
+                echo "- W8A8 $S: 8-bit output ($(sed 's/.*uint8 output, //' "$RUNNER_TEMP/u8.txt"))" >> "$GITHUB_STEP_SUMMARY"
+              else echo "::warning::W8A8 $S keeps its float output (u8_output.py failed)"; fi; done
           ) || { echo "::warning::W8A8 QAT models skipped"; rm -f model/*-w8a8qat.onnx
                  echo "- **W8A8 QAT NPU models: skipped** (calibration frames, quantization or transplant failed)" >> "$GITHUB_STEP_SUMMARY"; }
           # the float (fp16) copy was only the input of the two steps above: on the NPU it takes 73-79 ms at 360p (S25 Ultra),
