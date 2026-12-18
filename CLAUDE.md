@@ -10,7 +10,7 @@ Reply to Basil in Arabic. **لا تبنِ ولا تنشر التطبيق (releas
 - **اختبار ذاتي:** الإعدادات > التشخيص > «اختبار الذكاء الاصطناعي» (PlayerActivity بـ`selftest` على `assets/selftest/clip360.mp4`)؛ logcat `AIBSelfTest`، `files/selftest.txt`؛ CI `selftest-emulator` (بلا ORT ← مسار GPU).
 - **جسر الإطارات (قياس فقط):** الإعدادات > التشخيص > «قياس جسر الإطارات (تجريبي)»؛ `assets/framebridge.js` → `AIBFrameBridge` → `FrameBridgeProbe.kt`؛ التوثيق `tools/framebridge/README.md`؛ لم يُقَس على هاتف.
 - **سلّم النماذج:** `tools/srq/ladder/` (لا يستعمله التطبيق بعد)؛ الحزم `tools/packs/build_packs.py` بـ`-Ppacks=true -PpacksList=packs.txt`؛ الإصدار موقَّع من الأسرار الأربعة `RELEASE_KEY*` (مفتاح جديد؛ `latest` يبقى debug حتى يطلب، والتحويل يتطلب إزالة التطبيق مرة).
-- **البناء المحلي** يحتاج dl.google.com وGoogle Maven (نجح 2026-12-01: SDK في `/home/user/sdk`، Gradle 9.9.3؛ محجوبان 2026-12-08) ← بدونهما: UI harness محلياً والباقي في CI.
+- **البناء المحلي** نجح 2026-12-18 (يُعاد تجهيزه في كل حاوية جديدة، نحو 3 دقائق): Java 21 الموجود، Gradle 9.9.3 من services.gradle.org (`/opt/gradle` قديم 8.14)، SDK في `/home/user/sdk` من dl.google.com (`platforms;android-37.0` و`build-tools;37.0.0`)، و`~/.gradle/init.d/mirror.gradle` يحذف Maven Central وبوابة الإضافات (ردّا 429) ويضع مرآة `maven-central.storage-download.googleapis.com/maven2`. ثم `ANDROID_HOME=/home/user/sdk gradle -p android <المهام>`.
 - **UI harness:** `SEED=1 TAG=x gradle test` في `tools/ui-harness` (Robolectric، Java 21)؛ لا يبني media-engine ويتخطى PlayerActivity/MediaGlue/FrameBridgeProbe/AibApp (بدائل في `stubs/`)، وكل drawable جديد يحتاج سطراً في `stubs/com/aib/browser/R.java`.
 
 ## واجهة التطبيق وكشف الأعطال (2026-12-07، PR #26؛ لم يُجرَّب على هاتف)
