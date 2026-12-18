@@ -11,10 +11,11 @@ const PLACES = ['page', 'blank', 'srcdoc', 'blob', 'popup']
 run('rtcleak page: a leak shows in every place without the guard, nothing with it, and the verdicts say so', async (browser) => {
   const stun = await udpSink(REFLEX)
   /** one run of the page: guard = undefined (none), true (relay only: the proxy is on), false (the guard without a proxy) */
-  const test = async (guard, state) => {
+  const test = async (guard, state, extra) => {
     const ctx = await browser.newContext({ viewport: { width: 400, height: 800 } })
     await ctx.addInitScript('window.__aibRtcLeakStun = "stun:127.0.0.1:' + stun.port + '";')
     if (guard !== undefined) await ctx.addInitScript(guardScript(guard)) // pages and pop-ups, as WebView's document-start script
+    if (extra) await ctx.addInitScript(extra)
     const page = await ctx.newPage(); const lines = []
     page.on('pageerror', e => console.log('   [pageerror]', e.message))
     page.on('console', m => { const t = m.text(); if (t.startsWith('[AIB] rtcleak ')) lines.push(t.slice(14)) })
@@ -52,6 +53,13 @@ run('rtcleak page: a leak shows in every place without the guard, nothing with i
   // ---- the proxy wanted but the page left unguarded in one way only: strict because of the state, not the page's own policy
   const w = await test(undefined, 'applying')
   check(w.result.startsWith('result proxy=applying strict=true protected=0/5'), 'proxy applying, no guard: strict from the state alone', w.result)
+
+  // ---- one place where WebRTC never answers (createOffer stuck in the page itself): told as stuck, the others and the result still come
+  const st = await test(undefined, 'off', 'if (window.top === window && !window.opener) RTCPeerConnection.prototype.createOffer = function () { return new Promise(() => {}) }')
+  console.log('   stuck:', st.lines.join(' | '))
+  check(st.at('page') === 'page policy=all open=0 real=- err=stuck-offer' && PLACES.slice(1).every(k => / policy=all open=[1-9]\d* /.test(st.at(k))) &&
+    st.result === 'result proxy=off strict=false protected=0/5 leaks=4' && st.ui.rows[0].includes('لم ينتهِ الفحص هنا في وقته'),
+  'a stuck place: said as stuck-offer in its row, the four others and the result still come', [st.lines, st.ui.rows[0]])
 
   // ---- the parser on candidate lines (an mDNS name is no address; raddr and the SDP c= line count)
   const ctx = await browser.newContext(); const p = await ctx.newPage()

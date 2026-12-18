@@ -94,7 +94,7 @@ h2{position:relative;font-size:13px;font-weight:500;color:var(--sec);margin:28px
                 val host = Uri.parse(f.page).host?.removePrefix("www.") ?: ""
                 val left = ((f.durMs - f.posMs) / 60000).coerceAtLeast(1)
                 val pct = if (f.durMs > 0) (f.posMs * 100 / f.durMs).coerceIn(2, 98) else 0
-                sb.append("<a class='row' href='${esc(f.page)}'><i>▶</i><div><b>${esc(f.title.ifBlank { host })}</b><small>$host · باقي $left د</small>" +
+                sb.append("<a class='row' href='${esc(f.page)}'><i>▶</i><div><b>${esc(f.title.ifBlank { host })}</b><small>${esc(host)} · باقي $left د</small>" +
                     "<div class='bar'><u style='width:$pct%'></u></div></div></a>")
             }
             sb.append("</div>")

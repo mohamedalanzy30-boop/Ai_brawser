@@ -117,6 +117,11 @@ rtcleak() { # <label> [more am arguments]
   adb exec-out screencap -p > "$OUT/rtcleak-$label.png" || true
   adb logcat -d -v time > "$OUT/rtcleak-$label-logcat.txt" || true
   echo "----- WebRTC leak test page, $label -----"; cat "$lines"
+  if ! grep -q '^result ' "$lines"; then # the page stopped: what WebView and the app said (the artifact has the whole log)
+    echo "::group::logcat of the WebRTC leak test page, $label (no result)"
+    grep -E 'chromium|cr_|AndroidRuntime|libc|DEBUG|ActivityManager|ActivityTaskManager|AIB' "$OUT/rtcleak-$label-logcat.txt" | tail -n 150
+    echo "::endgroup::"
+  fi
   { echo "## WebRTC leak test page, $label"; echo '```'; cat "$lines"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 before=$status

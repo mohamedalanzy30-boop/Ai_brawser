@@ -58,6 +58,21 @@ class BackupTest {
         assertTrue(c.resume.isEmpty())
     }
 
+    /** (plan 5.9) a host as WebView writes one: android.net.Uri decodes %-escapes there, so a file could put markup in a host */
+    @Test fun aHostMustBeOneWebViewWouldWrite() {
+        val bad = listOf("https://%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E/film", "https://ok.example%3E/", "https://<b>.example/", "https://x\"y.example/",
+            "https://[::1%25eth0]/", "https://ok.example:80x/", "https:///path")
+        val good = listOf("https://ok.example/", "https://ok.example:8443/v?q=%3Cb%3E#x", "http://[2001:db8::1]/", "http://192.0.2.1/", "https://u@ok.example/")
+        val c = ok(file {
+            put("bookmarks", JSONArray().apply { for (u in bad + good) put(JSONObject().put("u", u).put("t", "x").put("d", 1)) })
+            put("history", JSONArray().apply { for (u in bad + good) put(visit(u, "x", 5)) })
+            put("resume", JSONObject().apply { for (u in bad) put(u, JSONObject().put("p", 60_000).put("d", 600_000).put("ts", 3)) })
+        })
+        assertEquals(good.toSet(), c.bookmarks.map { it.url }.toSet())
+        assertEquals(good.toSet(), c.history.map { it.url }.toSet())
+        assertTrue(c.resume.isEmpty())
+    }
+
     @Test fun importingAddsBookmarksAndTheNewerOneWins() {
         val phone = BookmarkList().add("https://a.example/", "A on the phone", now = 5).add("https://b.example/", "B", now = 6)
         val merged = Backup.merge(phone, listOf(Bookmark("https://a.example/#top", "A from the file", 7), Bookmark("https://b.example", "older B", 1), Bookmark("https://c.example/", "C", 3)))

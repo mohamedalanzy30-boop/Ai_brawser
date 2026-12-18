@@ -116,6 +116,20 @@ class DataBackupTest {
         assertEquals(2, Bookmarks.load(a).items.size); assertEquals(pages, a.hist.pages()); assertEquals(1, Resume.list(a).size)
     }
 
+    /** (plan 5.9) android.net.Uri decodes %-escapes in a host: a film whose host hides markup shows it as text on the start page */
+    @Test fun aFilmsHostIsTextOnTheStartPage() {
+        val a = App.start().get(); wipe(a)
+        val evil = "https://%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E/film"
+        val f = tmp.newFile("evil.json").apply { writeText(JSONObject().put("format", Backup.FORMAT).put("version", 1)
+            .put("resume", JSONObject().put(evil, JSONObject().put("p", 40 * min).put("d", 100 * min).put("t", "فيلم").put("ts", 9_999_999_999_999L))).toString()) }
+        App.call(a, "applyBackup", (Backup.read(f.readText()) as Backup.Read.Ok).contents)
+        assertTrue("a file cannot bring that address in", Resume.list(a).isEmpty())
+        Resume.save(a, evil, "فيلم", 40 * min, 100 * min) // (were it on the phone another way)
+        val html = com.aib.browser.StartPage.html(a, a.hist, 0, "google")
+        assertTrue(html.contains("أكمل المشاهدة") && html.contains("&lt;img src=x onerror=alert(1)&gt;"))
+        assertFalse("no markup from the address: " + html.substringAfter("أكمل المشاهدة").take(400), html.contains("<img src=x"))
+    }
+
     @Test fun importingKeepsWhatIsOnThePhone() {
         val a = App.start().get()
         Bookmarks.save(a, BookmarkList().add("https://mine.example/", "mine", now = 5_000))

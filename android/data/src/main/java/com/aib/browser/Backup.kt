@@ -122,10 +122,17 @@ object Backup {
 
     private fun objects(a: JSONArray?): List<JSONObject> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }
 
-    /** an http or https address without spaces or control characters, else null */
+    /**
+     * an http or https address without spaces or control characters, else null. Its host must be one WebView would write: a
+     * host name or IPv4 address, or an IPv6 address in brackets, with an optional port. No %-escapes there: android.net.Uri
+     * decodes them, and a decoded host could carry markup into a page the app builds (the start page's «أكمل المشاهدة»).
+     */
     internal fun web(u: String?): String? = u?.trim()?.takeIf { s ->
-        s.length in 8..URL_MAX && (s.startsWith("https://", true) || s.startsWith("http://", true)) && s.none { it.isWhitespace() || it.isISOControl() }
+        s.length in 8..URL_MAX && (s.startsWith("https://", true) || s.startsWith("http://", true)) && s.none { it.isWhitespace() || it.isISOControl() } &&
+            AUTHORITY.matches(s.substringAfter("://").takeWhile { it !in "/\\?#" }) // where android.net.Uri ends the authority
     }
+    /** [user@]host[:port], the host as in [SITE] (any letter case) */
+    private val AUTHORITY = Regex("(?:[^@]*@)?(?:[A-Za-z0-9][A-Za-z0-9._\\-]{0,252}|\\[[0-9A-Fa-f:.]{2,45}])(?::[0-9]{1,5})?")
     private fun title(t: String?): String = (t ?: "").filterNot { it.isISOControl() }.take(TITLE_MAX)
 
     private fun visit(o: JSONObject): Visit? {

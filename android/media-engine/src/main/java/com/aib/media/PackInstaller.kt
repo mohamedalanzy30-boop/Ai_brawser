@@ -99,11 +99,13 @@ object PackInstaller {
     }
 
     /**
-     * Unpacks a verified zip into [dest] (replaced as a whole: built in a sibling folder, then renamed). Entries outside
-     * the folder are refused. Files are made read-only (Android 14+ asks that for loaded code). Writes [MARKER] with the
-     * zip's SHA-256 last, so a half-unpacked folder is never taken for a pack.
+     * Unpacks a verified zip into [dest] (replaced as a whole: built in a sibling folder, then renamed). Checks its SHA-256
+     * again first: a download stopped right after its last byte returns before its own check. Entries outside the folder
+     * are refused. Files are made read-only (Android 14+ asks that for loaded code). Writes [MARKER] with the zip's
+     * SHA-256 last, so a half-unpacked folder is never taken for a pack.
      */
     fun extract(zip: File, sha256: String, dest: File) {
+        sha256(zip).let { if (it != sha256) throw Failed("SHA-256 mismatch: $it, not unpacked") }
         val tmp = File(dest.parentFile, dest.name + ".tmp")
         tmp.deleteRecursively(); tmp.mkdirs()
         val root = tmp.canonicalPath + File.separator

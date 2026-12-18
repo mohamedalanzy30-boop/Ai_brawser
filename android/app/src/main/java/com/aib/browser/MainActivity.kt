@@ -658,12 +658,13 @@ class MainActivity : Activity() {
     @Deprecated("plain Activity API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == PLAYER_REQ) {
+            val priv = WebViewCookies.private != null // the film was a private tab's: the problems log names no site
             nativeOpen = false; WebViewCookies.private = null // the browser's own cookies again (the film may have been a private tab's)
             val failed = data?.getBooleanExtra("failed", false) == true
             val pos = (data?.getLongExtra("pos", 0L) ?: 0L) / 1000.0
             if (failed) {
                 noNative.add(nativeHost)
-                ActionLog.problem(ActionLog.Kind.FALLBACK, "المشغّل الأصلي", "لم يستطع تشغيل الفيديو، أُكمل في مشغّل الموقع\n$nativeHost\n" + synchronized(PlayerActivity.log) { PlayerActivity.log.takeLast(3).joinToString("\n") })
+                ActionLog.problem(ActionLog.Kind.FALLBACK, "المشغّل الأصلي", "لم يستطع تشغيل الفيديو، أُكمل في مشغّل الموقع\n${if (priv) "علامة خاصة" else nativeHost}\n" + synchronized(PlayerActivity.log) { PlayerActivity.log.takeLast(3).joinToString("\n") })
                 snack("المشغّل الأصلي لم يستطع تشغيل هذا الفيديو، أكملته هنا", "السبب") { showProblems() }
             }
             // the page video continues from where the native player stopped (it plays again only if the native player failed)

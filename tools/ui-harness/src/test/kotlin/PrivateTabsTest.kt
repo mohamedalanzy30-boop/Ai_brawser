@@ -3,6 +3,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -208,9 +209,11 @@ class PrivateTabsTest {
         // the last private tab closes while the film plays (picture in picture): no cookies at all, never the ordinary ones
         App.call(a, "closeTab", tabs(a).list.cur()!!.id)
         assertEquals(null, WebViewCookies.get(java.net.URI("https://films.example/seg2.ts"), HashMap())["Cookie"])
-        // the player returns: the browser's own cookies again
-        shadowOf(a).receiveResult(started, Activity.RESULT_OK, null)
+        // the player returns, having failed: the browser's own cookies again, and the problems log names no site (plan 5.9)
+        shadowOf(a).receiveResult(started, Activity.RESULT_OK, Intent().putExtra("failed", true))
         assertEquals(listOf("id=ordinary"), WebViewCookies.get(java.net.URI("https://films.example/seg3.ts"), HashMap())["Cookie"])
+        val fell = com.aib.browser.ActionLog.list().last { it.action == "المشغّل الأصلي" }
+        assertTrue(fell.detail, fell.detail.contains("علامة خاصة") && !fell.detail.contains("films.example"))
 
         // a download from a private tab: its cookies, not the browser's
         App.call(a, "newPrivateTab"); val w2 = App.web(a)
