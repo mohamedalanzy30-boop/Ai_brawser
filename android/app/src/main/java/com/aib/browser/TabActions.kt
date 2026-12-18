@@ -67,11 +67,42 @@ internal fun MainActivity.switchTab(id: Long) {
     tabs.persist()
 }
 
-/** New tab with [url] (null = start page). In the background it only sleeps until picked: nothing loads until then. */
-internal fun MainActivity.newTab(url: String?, select: Boolean = true) {
-    val t = tabs.list.add(url ?: "", select = false)
+/**
+ * New tab with [url] (null = start page). In the background it only sleeps until picked: nothing loads until then.
+ * A link opened from a private tab opens in a private tab ([newTab] with private = true).
+ */
+internal fun MainActivity.newTab(url: String?, select: Boolean = true) = newTab(url, select, isPrivate(web))
+
+internal fun MainActivity.newTab(url: String?, select: Boolean, private: Boolean) {
+    if (private && !privateTabs.supported) { noPrivateTabs(); return }
+    val t = tabs.list.add(url ?: "", select = false, private = private)
     if (select) switchTab(t.id)
-    else { tabs.persist(); updateTabButton(); snack("فُتح في علامة تبويب في الخلفية", "عرض") { switchTab(t.id) } }
+    else { tabs.persist(); updateTabButton(); snack(if (private) "فُتح في علامة خاصة في الخلفية" else "فُتح في علامة تبويب في الخلفية", "عرض") { switchTab(t.id) } }
+}
+
+/** «علامة خاصة جديدة» (PrivateTabs): without WebView profiles on this phone it says so, and opens nothing that would only look private. */
+internal fun MainActivity.newPrivateTab() = newTab(null, true, true)
+
+private fun MainActivity.noPrivateTabs() {
+    addLog("[AIB] private tabs: this WebView has no profiles (${androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this)?.let { "${it.packageName} ${it.versionName}" } ?: "?"})")
+    android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        .setTitle("العلامات الخاصة غير متاحة على هذا الهاتف")
+        .setMessage("تحتاج نسخة أحدث من «Android System WebView» تفصل ملفات تعريف الارتباط وبيانات المواقع لكل علامة خاصة. لن يفتح المتصفح علامة تبدو خاصة وهي ليست كذلك.\n\nحدّث WebView من متجر Play ثم أعد فتح المتصفح.")
+        .setNegativeButton("حسناً", null)
+        .setPositiveButton("فتح المتجر") { _, _ ->
+            val pkg = androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this)?.packageName ?: "com.google.android.webview"
+            try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))) }
+            catch (e: Exception) { snack("لم أجد متجر التطبيقات") }
+        }.show()
+}
+
+/** After a tab closed: when no private tab is left, their profile goes (cookies, site storage, cache), once WebView lets go of it. */
+private fun MainActivity.privateEnded() {
+    if (privateTabs.name == null || tabs.hasPrivate()) return
+    privateTabs.end()
+    // a film of a private tab still playing (picture in picture): no cookies at all from now on, never the browser's
+    if (WebViewCookies.private != null) WebViewCookies.private = WebViewCookies.Private(null)
+    if (!privateTabs.sweep()) for (ms in longArrayOf(1_500, 10_000)) ui.postDelayed({ privateTabs.sweep() }, ms)
 }
 
 internal fun MainActivity.closeTab(id: Long) {
@@ -83,6 +114,7 @@ internal fun MainActivity.closeTab(id: Long) {
         switchTab(next.id)
     }
     tabs.close(id); tabs.persist(); updateTabButton()
+    if (gone?.private == true) { privateEnded(); return } // no «تراجع»: the page is not kept anywhere, by design
     // «تراجع» brings the page back (its address; the tab's back history went with it)
     if (gone != null && gone.url.isNotEmpty() && !StartPage.isStart(gone.url))
         snack("أُغلقت: ${gone.title.ifBlank { Uri.parse(gone.url).host ?: gone.url }}", "تراجع", over = tabsSheet?.dialog) {
@@ -94,14 +126,17 @@ internal fun MainActivity.closeAllTabs() {
     val keep = tabs.list.add("", select = false)
     switchTab(keep.id)
     for (t in tabs.list.tabs.toList()) if (t.id != keep.id) tabs.close(t.id)
-    tabs.persist(); updateTabButton()
+    tabs.persist(); updateTabButton(); privateEnded()
 }
 
 internal fun MainActivity.updateTabButton() {
     if (!tabBtnReady) return
     val n = tabs.list.size
+    val priv = tabs.list.cur()?.private == true // a private tab on screen: the button in the AI colour
     tabBtn.text = if (n > 99) "∞" else "$n"
-    (tabBtn.parent as? View)?.contentDescription = "علامات التبويب: $n"
+    tabBtn.setTextColor(if (priv) Ui.AI else Ui.ACTION)
+    (tabBtn.background as? android.graphics.drawable.GradientDrawable)?.setStroke(dp(2), if (priv) Ui.AI else Ui.ACTION)
+    (tabBtn.parent as? View)?.contentDescription = if (priv) "علامات التبويب: $n، أنت في علامة خاصة" else "علامات التبويب: $n"
 }
 
 internal fun MainActivity.showTabs() {
@@ -110,12 +145,15 @@ internal fun MainActivity.showTabs() {
     sheet = BrowseSheets.tabs(this, { tabs.list.tabs.toList() }, { tabs.list.cur()?.id }, card = { t, cur, dismiss ->
         val fresh = t.url.isEmpty() || StartPage.isStart(t.url)
         val host = if (fresh) "" else Uri.parse(t.url).host?.removePrefix("www.") ?: ""
-        pageCard(t.url.ifEmpty { StartPage.URL }, if (fresh) "صفحة جديدة" else t.title.ifBlank { host }, host.ifEmpty { "صفحة جديدة" }, histGen,
+        val sub = host.ifEmpty { "صفحة جديدة" }.let { if (t.private) "خاصة · $it" else it }
+        pageCard(t.url.ifEmpty { StartPage.URL }, if (fresh) "صفحة جديدة" else t.title.ifBlank { host }, sub, histGen,
             onOpen = { dismiss(); switchTab(t.id) },
-            onRemove = { closeTab(t.id); histGen++; sheet?.refresh() }, removeDesc = "إغلاق علامة التبويب", openDesc = "فتح علامة تبويب").also {
-            if (cur) it.background = Ui.round(this, Ui.CARD, 18).apply { setStroke(dp(2), Ui.BLUE) }
+            onRemove = { closeTab(t.id); histGen++; sheet?.refresh() }, removeDesc = if (t.private) "إغلاق العلامة الخاصة" else "إغلاق علامة التبويب",
+            openDesc = if (t.private) "فتح علامة خاصة" else "فتح علامة تبويب").also {
+            // the tab on screen: outlined; a private tab: in the AI colour
+            if (cur || t.private) it.background = Ui.round(this, Ui.CARD, 18).apply { setStroke(dp(if (cur) 2 else 1), if (t.private) Ui.AI else Ui.BLUE) }
         }
-    }, onNew = { newTab(null) }, onCloseAll = { closeAllTabs() })
+    }, onNew = { newTab(null, true, false) }, onNewPrivate = { newPrivateTab() }, onCloseAll = { closeAllTabs() })
     sheet.dialog.setOnDismissListener { histGen++; tabsSheet = null }
     tabsSheet = sheet
     sheet.show()
@@ -124,7 +162,7 @@ internal fun MainActivity.showTabs() {
 /** Long press on a link (or a linked picture). */
 internal fun MainActivity.showLinkMenu(url: String) {
     if (!url.startsWith("http")) return
-    BrowseSheets.linkMenu(this, url, onNewTab = { newTab(url) }, onBackground = { newTab(url, select = false) }, onCopy = {
+    BrowseSheets.linkMenu(this, url, onNewTab = { newTab(url) }, onBackground = { newTab(url, select = false) }, onCopy = { // (from a private tab: private tabs)
         (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("link", url))
         snack("تم نسخ الرابط")
     }).show()
@@ -167,4 +205,4 @@ internal fun MainActivity.setPolicy(host: String?, p: SitePolicy) {
     for (w in liveViews()) applySite(w, tabHost(w))
 }
 
-internal fun MainActivity.showPermissionPrompt(host: String, what: String, decide: (Int) -> Unit) = BrowseSheets.permissionPrompt(this, host.removePrefix("www."), what, decide).show()
+internal fun MainActivity.showPermissionPrompt(host: String, what: String, remember: Boolean, decide: (Int) -> Unit) = BrowseSheets.permissionPrompt(this, host.removePrefix("www."), what, remember, decide).show()

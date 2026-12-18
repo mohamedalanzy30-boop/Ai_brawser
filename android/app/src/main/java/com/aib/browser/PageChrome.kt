@@ -29,7 +29,7 @@ import android.widget.LinearLayout
 /** Sign-in pages that must open as a real pop-up window (they talk back to the page that opened them). */
 private val authHosts = com.aib.browser.shield.TapGuard.AUTH_HOSTS
 
-internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
+internal class PageChrome(private val a: MainActivity, private val owner: WebView) : WebChromeClient() {
     override fun onReceivedTitle(view: WebView, title: String?) { a.tabs.note(view, null, title); if (view === a.web) a.pageTitle = title ?: "" }
     override fun onProgressChanged(view: WebView, p: Int) {
         if (view !== a.web) return // a background tab loading
@@ -57,7 +57,7 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
             android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE -> kinds.add(PermissionGate.Kind.MIC)
         }
         if (kinds.isEmpty()) { request.deny(); return }
-        a.gate.request(request.origin?.host, kinds) { ok ->
+        a.gate.request(request.origin?.host, kinds, remember = !a.isPrivate(owner)) { ok ->
             val res = request.resources.filter {
                 (it == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE && PermissionGate.Kind.CAMERA in ok) ||
                     (it == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE && PermissionGate.Kind.MIC in ok)
@@ -67,7 +67,7 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
     }
     /** Location: before, geolocation was switched off for every page. Now the same per-site rule (ask by default). */
     override fun onGeolocationPermissionsShowPrompt(origin: String, cb: android.webkit.GeolocationPermissions.Callback) {
-        a.gate.request(Uri.parse(origin).host, setOf(PermissionGate.Kind.LOCATION)) { ok -> cb.invoke(origin, PermissionGate.Kind.LOCATION in ok, false) }
+        a.gate.request(Uri.parse(origin).host, setOf(PermissionGate.Kind.LOCATION), remember = !a.isPrivate(owner)) { ok -> cb.invoke(origin, PermissionGate.Kind.LOCATION in ok, false) }
     }
     override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
         a.fileCallback?.onReceiveValue(null); a.fileCallback = cb
@@ -86,6 +86,7 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
         if (hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) view.requestFocusNodeHref(Handler(Looper.getMainLooper()) { m -> tapped = m.data.getString("url"); true }.obtainMessage())
         if (tapped == null && view === a.web) tapped = a.tapGuard.reportedLink()?.takeIf { it.isNotEmpty() } // the link the page's own guard saw under the finger
         val pw = WebView(a)
+        if (a.isPrivate(view)) a.privateTabs.attach(pw) // a private tab's pop-up shares its profile (before anything else is done with the WebView)
         pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = a.web.settings.userAgentString; setSupportMultipleWindows(false) }
         CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
         a.applySafeBrowsing(pw) // (a pop-up starts with Safe Browsing on: its lookups would leave outside a wanted proxy)

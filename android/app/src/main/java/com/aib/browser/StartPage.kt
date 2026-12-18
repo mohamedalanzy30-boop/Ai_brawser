@@ -28,14 +28,15 @@ object StartPage {
         return "<a class='tile' href='${esc(url)}'><div class='pic' style='--c:$color'><b>$letter</b>$pic</div><span>${esc(title.ifBlank { host })}</span></a>"
     }
 
-    fun html(c: Context, hist: History, blockedTotal: Long, engine: String): String {
-        val top = hist.topSites(8)
+    /** [private]: a private tab's start page: no visited sites, films or page pictures, and what a private tab keeps (PrivateTabs) */
+    fun html(c: Context, hist: History, blockedTotal: Long, engine: String, private: Boolean = false): String {
+        val top = if (private) emptyList() else hist.topSites(8)
         val books = Bookmarks.load(c).items.take(8)
-        val films = Resume.list(c).take(3)
+        val films = if (private) emptyList() else Resume.list(c).take(3)
         val sb = StringBuilder()
         sb.append("""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark">
-<title>صفحة جديدة</title><style>
+<title>${if (private) "علامة خاصة" else "صفحة جديدة"}</title><style>
 :root{--bg:#0F1525;--card:rgba(255,255,255,.07);--rim:rgba(255,255,255,.12);--sec:#AEAEB2;--cyan:#4FC3F7;--violet:#9B6BF2}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:#fff;font:16px/1.4 system-ui,sans-serif}
@@ -71,12 +72,17 @@ h2{position:relative;font-size:13px;font-weight:500;color:var(--sec);margin:28px
 .hello{position:relative;display:grid;gap:10px;margin-top:26px}
 .hello div{display:flex;gap:12px;align-items:center;padding:14px 16px;border-radius:18px;background:var(--card);border:1px solid var(--rim);font-size:14px}
 .hello div span{font-size:22px}
+.hello.private div{border-color:rgba(162,123,245,.55)}
 </style></head><body><div class="glow"></div>
 <header><img src="/brand/logo.webp" alt=""><h1>AI Browser</h1></header>
 <a class="search" href="$EDIT" role="search" aria-label="ابحث أو اكتب عنواناً">
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
 <span>ابحث في ${esc(engine)} أو اكتب عنواناً</span></a>
 """)
+        // honest: what a private tab keeps and what it does not hide
+        if (private) sb.append("""<div class="hello private">
+<div><span>🔒</span>علامة خاصة: لا يحفظ المتصفح سجل صفحاتها ولا صورها ولا أماكن الأفلام فيها، وتُمحى ملفات تعريف الارتباط وما حفظته المواقع عند إغلاق آخر علامة خاصة.</div>
+<div><span>👁️</span>ليست إخفاءً: المواقع ومزوّد الإنترنت يرون زيارتك كالعادة، والتنزيلات والإشارات المرجعية التي تحفظها تبقى.</div></div>""")
         if (top.isNotEmpty()) {
             sb.append("<h2>الأكثر زيارة</h2><div class='grid'>")
             for (p in top) sb.append(tile(p.url, p.title, p.host, hist.thumbFile(p.url).takeIf { it.exists() }?.name))
@@ -95,10 +101,10 @@ h2{position:relative;font-size:13px;font-weight:500;color:var(--sec);margin:28px
         }
         if (books.isNotEmpty()) {
             sb.append("<h2>الإشارات المرجعية</h2><div class='grid'>")
-            for (b in books) { val h = Uri.parse(b.url).host?.removePrefix("www.") ?: ""; sb.append(tile(b.url, b.title, h, hist.thumbFile(b.url).takeIf { it.exists() }?.name)) }
+            for (b in books) { val h = Uri.parse(b.url).host?.removePrefix("www.") ?: ""; sb.append(tile(b.url, b.title, h, hist.thumbFile(b.url).takeIf { !private && it.exists() }?.name)) }
             sb.append("</div>")
         }
-        if (top.isEmpty() && books.isEmpty() && films.isEmpty()) sb.append("""<div class="hello">
+        if (!private && top.isEmpty() && books.isEmpty() && films.isEmpty()) sb.append("""<div class="hello">
 <div><span>✨</span>يرفع دقة الفيديو والصور بالذكاء الاصطناعي على جوالك، بدون إنترنت إضافي.</div>
 <div><span>🛡️</span>يحظر الإعلانات والمتتبعات والنوافذ المنبثقة، والتطبيق نفسه لا يرسل عنك شيئاً.</div>
 <div><span>🎬</span>الأفلام تفتح في المشغّل الأصلي وتكمل من حيث توقفت.</div></div>""")

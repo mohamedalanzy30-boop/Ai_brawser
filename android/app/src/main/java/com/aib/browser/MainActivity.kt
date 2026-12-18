@@ -423,7 +423,10 @@ class MainActivity : Activity() {
         // a wanted proxy goes into WebView before the first WebView loads anything (the first page below also waits for its confirmation)
         proxy.begin()
         // tabs: the one on screen gets its WebView now, the others sleep until picked (first start after the update: the old page is tab 1)
-        tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), ::newWebView, ::disposeWebView, ::addLog)
+        // a private profile left by a browser closed with private tabs open (once more a little later: after a recreate the old
+        // screen's WebViews may still hold it for a moment)
+        if (!privateTabs.sweep()) ui.postDelayed({ privateTabs.sweep() }, 5_000)
+        tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private) }, ::disposeWebView, ::addLog)
         tabs.limit = liveTabLimit()
         tabs.load(prefs.getString("sessUrl", null))
         web = tabs.open(tabs.list.cur()!!, restore = false).first
@@ -499,9 +502,10 @@ class MainActivity : Activity() {
     /* ======================= tabs ======================= */
     internal lateinit var pages: FrameLayout
     internal var tabsSheet: Ui.Sheet? = null
-    private fun newWebView(): WebView = WebView(this).apply { setBackgroundColor(Ui.BG) }.also { setupWebView(it); proxy.registerGuard(it); registerScript(it) }
+    /** [private]: a private tab's page (its own WebView profile, set before anything else is done with the WebView) */
+    private fun newWebView(private: Boolean = false): WebView = WebView(this).also { if (private) privateTabs.attach(it) }.apply { setBackgroundColor(Ui.BG) }.also { setupWebView(it); proxy.registerGuard(it); registerScript(it) }
     private fun disposeWebView(w: WebView) {
-        proxy.dropGuard(w)
+        proxy.dropGuard(w); privateTabs.drop(w)
         scriptHandlers.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
         mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); mediaAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)
         (w.parent as? ViewGroup)?.removeView(w)
@@ -511,11 +515,11 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
         val link = intent.dataString?.takeIf { intent.action == Intent.ACTION_VIEW && (it.startsWith("http://") || it.startsWith("https://")) } ?: return
-        newTab(link) // back on its first page has nothing to step back to: the browser goes to the background and that app shows again
+        newTab(link, true, false) // (never a private tab) back on its first page has nothing to step back to: the browser goes to the background and that app shows again
     }
 
     internal val gate by lazy {
-        PermissionGate(this, { policies }, { p -> policies = p; SitePolicyStore.save(this, p) }) { host, what, decide -> showPermissionPrompt(host, what, decide) }
+        PermissionGate(this, { policies }, { p -> policies = p; SitePolicyStore.save(this, p) }) { host, what, remember, decide -> showPermissionPrompt(host, what, remember, decide) }
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (requestCode == STORAGE_REQ) onStorageResult(grantResults)
@@ -596,8 +600,8 @@ class MainActivity : Activity() {
         applySite(w, null)
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         w.addJavascriptInterface(Bridge(this, w), "AIBNative")
-        w.setDownloadListener { url, ua, disposition, mime, _ -> download(url, ua, disposition, mime) }
-        w.webChromeClient = PageChrome(this)
+        w.setDownloadListener { url, ua, disposition, mime, _ -> download(url, ua, disposition, mime, isPrivate(w)) }
+        w.webChromeClient = PageChrome(this, w)
         w.webViewClient = PageClient(this)
     }
 
@@ -624,7 +628,7 @@ class MainActivity : Activity() {
     @Deprecated("plain Activity API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == PLAYER_REQ) {
-            nativeOpen = false
+            nativeOpen = false; WebViewCookies.private = null // the browser's own cookies again (the film may have been a private tab's)
             val failed = data?.getBooleanExtra("failed", false) == true
             val pos = (data?.getLongExtra("pos", 0L) ?: 0L) / 1000.0
             if (failed) {
@@ -689,6 +693,11 @@ class MainActivity : Activity() {
 
     /* ======================= browsing history and page thumbnails (on the phone only, see History; HistorySheet.kt) ======================= */
     internal val hist by lazy { History(filesDir, ::addLog) }
+    internal val privateTabs by lazy { PrivateTabs(prefs, ::addLog) }
+    /** a page of a private tab, or a pop-up opened from one: nothing about it is kept (PrivateTabs). Any thread. */
+    internal fun isPrivate(w: WebView?): Boolean = w != null && privateTabs.owns(w)
+    /** an address as the logs may name it: never one of a private tab (the problems log is a file; the tech log goes into the phone report) */
+    internal fun logUrl(w: WebView?, u: Any?): String = if (isPrivate(w)) "(علامة خاصة)" else u.toString()
     internal val captureLater = Runnable { captureThumb() }
     /** Bumped when the history sheet is redrawn or closed: thumbnails still decoding for old cards are dropped. */
     internal var histGen = 0
@@ -741,6 +750,7 @@ class MainActivity : Activity() {
     internal val sessFile by lazy { java.io.File(filesDir, "session.bin") }
     private fun saveSession() {
         try { tabs.saveBackground(); tabs.persist() } catch (x: Exception) { addLog("[AIB] tabs save failed: $x") } // the other tabs; the one on screen below, as before
+        if (isPrivate(web)) return // a private tab on screen: the saved session stays the last ordinary page
         try {
             val b = Bundle(); if (web.saveState(b) == null) return
             val p = android.os.Parcel.obtain(); try { b.writeToParcel(p, 0); sessFile.writeBytes(p.marshall()) } finally { p.recycle() }

@@ -116,7 +116,7 @@ internal fun MainActivity.buildBottomBar(): LinearLayout {
     val tabsBox = FrameLayout(this).apply {
         contentDescription = "علامات التبويب"; tooltipText = "علامات التبويب"
         setOnClickListener { ActionLog.run("علامات التبويب") { showTabs() } }
-        setOnLongClickListener { ActionLog.run("علامة تبويب جديدة") { newTab(null) }; true }
+        setOnLongClickListener { ActionLog.run("علامة تبويب جديدة") { newTab(null, true, false) }; true }
         background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(this@buildBottomBar, Color.WHITE, 24))
         Ui.liquidPress(this)
         addView(tabBtn, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
@@ -198,10 +198,12 @@ internal fun MainActivity.showAddress(url: String?) {
         else -> u.host!!.removePrefix("www.")
     }
     lock.visibility = if (u.scheme == "https" && !StartPage.isStart(url)) View.VISIBLE else View.GONE
+    val priv = isPrivate(web) // a private tab says so where the address is typed
+    (if (priv) "علامة خاصة · ابحث أو اكتب عنواناً" else "ابحث أو اكتب عنواناً").let { if (addressText.hint != it) { addressText.hint = it; urlEdit.hint = it } }
     val page = urlEdit.visibility != View.VISIBLE && (u.scheme == "https" || u.scheme == "http") && u.host != null && !StartPage.isStart(url)
     siteBtn.visibility = if (page) View.VISIBLE else View.INVISIBLE; starBtn.visibility = if (page) View.VISIBLE else View.INVISIBLE
     if (page) updateStar()
-    miniBar?.text = if (StartPage.isStart(url)) "صفحة جديدة" else addressText.text
+    miniBar?.text = if (StartPage.isStart(url)) (if (priv) "علامة خاصة" else "صفحة جديدة") else addressText.text
     backBtn.alpha = if (web.canGoBack()) 1f else 0.35f; backBtn.isEnabled = web.canGoBack() || customView != null
     fwdBtn.alpha = if (web.canGoForward()) 1f else 0.35f; fwdBtn.isEnabled = web.canGoForward()
 }

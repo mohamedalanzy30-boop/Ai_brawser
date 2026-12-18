@@ -106,7 +106,7 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
      * both: reopening must not jump to the credits.
      */
     @android.webkit.JavascriptInterface fun position(t: Double, dur: Double) {
-        if (!front()) return
+        if (!front() || a.isPrivate(owner)) return // a private tab's films are not remembered (PrivateTabs)
         val page = a.pageUrl?.takeIf { it.startsWith("http") } ?: return
         if (!t.isFinite() || !dur.isFinite() || dur <= 0) return // live streams
         if (page != a.trackPage) { a.trackPage = page; a.trackDur = 0.0 }

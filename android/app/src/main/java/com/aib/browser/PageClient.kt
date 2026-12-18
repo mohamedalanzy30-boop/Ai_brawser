@@ -28,6 +28,8 @@ internal fun docKey(url: String?, query: Boolean = true): String {
 
 /** The site's name in the problems log: its host without "www." (the start of the address when it has no host). */
 internal fun siteName(u: Uri): String = u.host?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotEmpty() } ?: u.toString().take(60)
+/** the site a problem is logged under: a private tab's is never named (PrivateTabs) */
+internal fun MainActivity.siteOf(view: WebView, u: Uri): String = if (isPrivate(view)) "علامة خاصة" else siteName(u)
 
 internal class PageClient(private val a: MainActivity) : WebViewClient() {
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -55,7 +57,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         val cors = mapOf("Access-Control-Allow-Origin" to "*")
         // the start page is built for each load; only it may show the page pictures (another site asking for one gets nothing)
         if (path == "start" && request.isForMainFrame) return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
-            StartPage.html(a, a.hist, a.blockedTotal(), a.engineLabels[a.engine()]).byteInputStream())
+            StartPage.html(a, a.hist, a.blockedTotal(), a.engineLabels[a.engine()], a.isPrivate(view)).byteInputStream())
         // the WebView test page from adb (MainActivity.webTest); the file is only in debug builds
         if (path == "webtest" && a.webTest != 0 && request.isForMainFrame) return try {
             WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), a.assets.open("webtest.html"))
@@ -79,16 +81,16 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         }
     }
     override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
-        if (req.isForMainFrame || req.url.host == ASSET_HOST) a.addLog("[LOAD ERROR] ${req.url} -> ${err.description}")
+        if (req.isForMainFrame || req.url.host == ASSET_HOST) a.addLog("[LOAD ERROR] ${a.logUrl(view, req.url)} -> ${err.description}")
         // a page that a button opened and that failed is logged under the site, with the button in the detail (pages failing on their own are not logged)
-        if (req.isForMainFrame) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, siteName(req.url), "الصفحة لم تفتح: ${err.description} (${err.errorCode})\nبعد «$it»") }
+        if (req.isForMainFrame) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, a.siteOf(view, req.url), "الصفحة لم تفتح: ${err.description} (${err.errorCode})\nبعد «$it»") }
         // the site has no working https: open its plain http page (old sites, some movie mirrors)
         val host = req.url.host
         // only when https itself cannot be reached or negotiated: a DNS failure, a timeout or a flaky network says nothing about https
         val httpsMissing = err.errorCode == WebViewClient.ERROR_CONNECT || err.errorCode == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE
         if (req.isForMainFrame && req.url.scheme == "https" && host != null && host in a.upgraded && httpsMissing && a.upgradedUrl[view]?.let { docKey(it) == docKey(req.url.toString()) } == true) { // only the page WE turned into https
             a.upgraded.remove(host); a.noHttps.add(host)
-            a.addLog("[AIB] $host has no https, using http")
+            a.addLog("[AIB] ${a.logUrl(view, host)} has no https, using http")
             a.load(req.url.buildUpon().scheme("http").build().toString(), view)
             return
         }
@@ -108,11 +110,11 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         val up = a.upgradedUrl[view]; val host = Uri.parse(error.url).host
         if (up != null && host != null && docKey(error.url) == docKey(up)) {
             a.upgradedUrl.remove(view); a.upgraded.remove(host); a.noHttps.add(host)
-            a.addLog("[AIB] $host has no valid https certificate, using http")
+            a.addLog("[AIB] ${a.logUrl(view, host)} has no valid https certificate, using http")
             a.load(Uri.parse(error.url).buildUpon().scheme("http").build().toString(), view)
             return
         }
-        a.addLog("[AIB] certificate refused (${error.primaryError}): ${error.url}")
+        a.addLog("[AIB] certificate refused (${error.primaryError}): ${a.logUrl(view, error.url)}")
         if (view === a.web && error.url.trimEnd('/') == a.mainTarget?.trimEnd('/'))
             a.showErrorPage(view, error.url, ErrorPage.html(error.url, "اتصال غير آمن", "شهادة أمان هذا الموقع غير موثوقة (منتهية أو مزوّرة أو لموقع آخر)، فأوقف المتصفح الاتصال ليحمي بياناتك.", "SSL error ${error.primaryError}", retry = false))
     }
@@ -123,18 +125,19 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
     }
     override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, resp: WebResourceResponse) {
         if (resp.responseHeaders?.containsKey(ProxyRuntime.BLOCK_HEADER) == true) return // our own "proxy not ready" page, not a site's error
-        if (req.url.host == ASSET_HOST || req.isForMainFrame) a.addLog("[HTTP ${resp.statusCode}] ${req.url}")
-        if (req.isForMainFrame && resp.statusCode >= 400) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, siteName(req.url), "الموقع ردّ بخطأ ${resp.statusCode}\nبعد «$it»") }
+        if (req.url.host == ASSET_HOST || req.isForMainFrame) a.addLog("[HTTP ${resp.statusCode}] ${a.logUrl(view, req.url)}")
+        if (req.isForMainFrame && resp.statusCode >= 400) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, a.siteOf(view, req.url), "الموقع ردّ بخطأ ${resp.statusCode}\nبعد «$it»") }
     }
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         a.addLog("[CRASH] WebView renderer gone, didCrash=${detail.didCrash()}")
         // a background tab: only its page is dropped; it reopens from its address when picked
         if (view !== a.web) { a.tabs.dropDead(view); return true }
-        ActionLog.problem(ActionLog.Kind.CRASH, ActionLog.recentAction(5_000) ?: "محرك الصفحة", (if (detail.didCrash()) "محرك الصفحة انهار" else "أغلق Android محرك الصفحة لنقص الذاكرة") + ", أُعيد فتح الصفحة\n${view.url?.let { Uri.parse(it).host }}")
+        ActionLog.problem(ActionLog.Kind.CRASH, ActionLog.recentAction(5_000) ?: "محرك الصفحة", (if (detail.didCrash()) "محرك الصفحة انهار" else "أغلق Android محرك الصفحة لنقص الذاكرة") + ", أُعيد فتح الصفحة\n${a.logUrl(view, view.url?.let { Uri.parse(it).host })}")
         // the page engine died (out of memory or a crash): reopen the same page in a fresh screen instead of staying blank
         // a page that kills the renderer again right after a restore is not reopened (no endless crash loop)
         val again = System.currentTimeMillis() - a.prefs.getLong("restoreAt", 0) < 15_000
-        a.prefs.edit().putString("restoreUrl", if (again) StartPage.URL else (view.url ?: StartPage.URL)).putLong("restoreAt", System.currentTimeMillis()).apply()
+        // (a private tab's page is not reopened: it would come back as an ordinary tab; the private tabs close with the old screen)
+        a.prefs.edit().putString("restoreUrl", if (again || a.isPrivate(view)) StartPage.URL else (view.url ?: StartPage.URL)).putLong("restoreAt", System.currentTimeMillis()).apply()
         a.ui.post { a.recreate() }
         return true
     }
@@ -187,14 +190,14 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         a.setBarCollapsed(false) // a new page starts with the bar in view
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) a.injectFallback(view)
         a.ui.removeCallbacks(a.loadTimeout)
-        ActionLog.recentAction(3_000)?.let { a.loadBy = it; a.loadHost = host; a.ui.postDelayed(a.loadTimeout, 45_000) } // only loads a button started
+        ActionLog.recentAction(3_000)?.let { a.loadBy = it; a.loadHost = a.logUrl(view, host); a.ui.postDelayed(a.loadTimeout, 45_000) } // only loads a button started
     }
     override fun onPageFinished(view: WebView, url: String) {
         a.tabs.note(view, url, view.title)
         if (view.settings.cacheMode == WebSettings.LOAD_NO_CACHE) view.settings.cacheMode = WebSettings.LOAD_DEFAULT // back after a fresh reload
         if (view !== a.web) { // a background tab finished loading: it counts as a visit, nothing on screen changes
             Uri.parse(url).host?.let { a.upgraded.remove(it) }
-            a.recordHistory(url, view.title)
+            a.recordHistory(view, url, view.title)
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) a.injectFallback(view)
             return
         }
@@ -202,7 +205,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         a.refresher.isRefreshing = false
         Uri.parse(url).host?.let { a.upgraded.remove(it) } // https worked: no http fallback needed for this site
         if (!a.urlEdit.hasFocus()) a.showAddress(url)
-        a.recordHistory(url, view.title); a.pageUrl = url; a.seekRestored(url)
+        a.recordHistory(view, url, view.title); a.pageUrl = url; a.seekRestored(url)
         a.ui.removeCallbacks(a.captureLater); a.ui.postDelayed(a.captureLater, 1500) // after the first paint settles
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) a.injectFallback(view)
     }

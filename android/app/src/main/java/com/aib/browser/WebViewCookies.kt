@@ -11,8 +11,17 @@ import java.net.URI
  * by the page, CDN hops, redirects.) Nothing is stored back: a media request never sets a cookie in the browser.
  */
 internal object WebViewCookies : CookieHandler() {
+    /** a private tab's cookies (its WebView profile's; [m] null = none at all) */
+    class Private(val m: CookieManager?)
+    /**
+     * Whose cookies are sent: null = the browser's (WebView's default profile); set while the native player plays a film
+     * from a private tab (PrivateTabs), so that film never carries the person's ordinary cookies.
+     */
+    @Volatile var private: Private? = null
+
     override fun get(uri: URI, requestHeaders: MutableMap<String, MutableList<String>>): MutableMap<String, MutableList<String>> {
-        val c = try { CookieManager.getInstance().getCookie(uri.toString()) } catch (e: Exception) { null }
+        val p = private
+        val c = try { (if (p != null) p.m else CookieManager.getInstance())?.getCookie(uri.toString()) } catch (e: Exception) { null }
         return if (c.isNullOrEmpty()) mutableMapOf() else mutableMapOf("Cookie" to mutableListOf(c))
     }
     override fun put(uri: URI, responseHeaders: MutableMap<String, MutableList<String>>) {}

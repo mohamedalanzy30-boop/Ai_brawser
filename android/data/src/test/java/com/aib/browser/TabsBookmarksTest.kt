@@ -78,4 +78,23 @@ class TabsBookmarksTest {
         assertEquals(0, BookmarkList.fromJson("not json").items.size)
         assertEquals(0, BookmarkList.fromJson(null).items.size)
     }
+
+    @Test fun privateTabsAreNeverSaved() {
+        val l = TabList()
+        val a = l.add("https://a.com", now = 1)
+        val p = l.add("https://secret.example/", now = 2, private = true) // on screen
+        val b = l.add("https://b.com", select = false, now = 3)
+        assertTrue(p.private); assertFalse(a.private)
+        val back = TabList.fromJson(l.toJson())!!
+        assertEquals(listOf(a.id, b.id), back.tabs.map { it.id })
+        assertFalse(l.toJson().contains("secret"))
+        assertEquals("the saved tab before the private one is on screen next time", a.id, back.cur()!!.id)
+        l.select(b.id); assertEquals(b.id, TabList.fromJson(l.toJson())!!.cur()!!.id)
+        // only private tabs: nothing to save (the next start opens one tab, as on a first start)
+        val only = TabList().apply { add("https://secret.example/", private = true) }
+        assertNull(TabList.fromJson(only.toJson()))
+        // a private tab first and on screen: the first saved tab
+        val first = TabList().apply { add("https://x.example/", private = true); add("https://c.com", select = false) }
+        assertEquals("https://c.com", TabList.fromJson(first.toJson())!!.cur()!!.url)
+    }
 }

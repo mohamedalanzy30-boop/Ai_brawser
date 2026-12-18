@@ -12,9 +12,12 @@ import java.util.concurrent.ConcurrentHashMap
  * and are restored when picked. The tab on screen keeps its state in session.bin as before (MainActivity.saveSession), so a
  * phone updated from the one-page version finds its page again as tab 1.
  *
+ * Private tabs ([TabInfo.private]) are never written: not in tabs.json, no state file; one put to sleep keeps only its
+ * address, in memory.
+ *
  * Main thread only, except [hostOf] (read by shouldInterceptRequest on WebView's network thread).
  */
-class TabManager(private val dir: File, private val listFile: File, private val create: () -> WebView, private val dispose: (WebView) -> Unit, private val log: (String) -> Unit) {
+class TabManager(private val dir: File, private val listFile: File, private val create: (TabInfo) -> WebView, private val dispose: (WebView) -> Unit, private val log: (String) -> Unit) {
     var list = TabList(); private set
     var limit = 3
     private val live = LinkedHashMap<Long, WebView>()
@@ -23,6 +26,7 @@ class TabManager(private val dir: File, private val listFile: File, private val 
 
     fun liveViews(): List<WebView> = live.values.toList()
     fun tabOf(w: WebView): TabInfo? = byView[w]?.let { list.byId(it) }
+    fun hasPrivate() = list.tabs.any { it.private }
     fun isLive(id: Long) = live.containsKey(id)
     /** Host of the page in [w] (the page, not its frames): ad blocking and site rules decide by it. Any thread. */
     fun hostOf(w: WebView): String? = byView[w]?.let { hosts[it] }
@@ -46,10 +50,10 @@ class TabManager(private val dir: File, private val listFile: File, private val 
     /** The live WebView of [t], or a new one. Returns (view, restored): restored = its saved back/forward list was put back. */
     fun open(t: TabInfo, restore: Boolean = true): Pair<WebView, Boolean> {
         live[t.id]?.let { return it to true }
-        val w = create()
+        val w = create(t)
         live[t.id] = w; byView[w] = t.id
         var ok = false
-        if (restore) {
+        if (restore && !t.private) {
             val f = stateFile(t.id)
             if (f.exists()) try {
                 ok = w.restoreState(bytesToBundle(f.readBytes())) != null && w.copyBackForwardList().size > 0
@@ -63,11 +67,11 @@ class TabManager(private val dir: File, private val listFile: File, private val 
 
     fun sleep(id: Long) {
         val w = live[id] ?: return
-        saveState(id, w)
+        if (list.byId(id)?.private != true) saveState(id, w)
         release(id)
     }
     /** Writes the state of every live tab except the one on screen (that one goes to session.bin). */
-    fun saveBackground() { val cur = list.cur()?.id; for ((id, w) in live) if (id != cur) saveState(id, w) }
+    fun saveBackground() { val cur = list.cur()?.id; for ((id, w) in live) if (id != cur && list.byId(id)?.private != true) saveState(id, w) }
     private fun saveState(id: Long, w: WebView) {
         try {
             val b = Bundle()

@@ -95,7 +95,7 @@ internal fun MainActivity.showMenu() {
             Ui.Action(R.drawable.ic_download, "التحميلات", onClick = then { showDownloads() }),
             Ui.Action(R.drawable.ic_history, "السجل", onClick = then { showHistory() }),
         ) else listOf(
-            Ui.Action(R.drawable.ic_tab_new, "علامة جديدة", onClick = then { newTab(null) }),
+            Ui.Action(R.drawable.ic_tab_new, "علامة جديدة", onClick = then { newTab(null, true, false) }),
             Ui.Action(R.drawable.ic_bookmarks, "الإشارات", onClick = then { showBookmarks() }),
             Ui.Action(R.drawable.ic_download, "التحميلات", onClick = then { showDownloads() }),
             Ui.Action(R.drawable.ic_history, "السجل", onClick = then { showHistory() }),
@@ -103,6 +103,7 @@ internal fun MainActivity.showMenu() {
         Ui.Group(this, col, null).apply {
             if (page) link("إعدادات هذا الموقع") { dlg.dismiss(); showSiteSettings() }
             if (page) link("الإشارات المرجعية", Bookmarks.load(this@showMenu).items.size.let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showBookmarks() }
+            link("علامة خاصة جديدة") { dlg.dismiss(); newPrivateTab() }
             Resume.list(this@showMenu).size.let { n -> if (n > 0) link("أكمل المشاهدة", "$n") { dlg.dismiss(); showContinue() } }
             (savedDir.listFiles()?.size ?: 0).let { n -> if (n > 0) link("الصفحات المحفوظة", "$n") { dlg.dismiss(); showSaved() } }
             ActionLog.count().let { n -> if (n > 0) link("سجل المشاكل", "$n", Ui.RED) { dlg.dismiss(); showProblems() } }

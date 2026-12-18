@@ -25,12 +25,16 @@ object BrowseSheets {
 
     /**
      * Tab switcher: a grid of small pages, two per row (the same cards as the history). [card] builds one card;
-     * the tab on screen is outlined in blue.
+     * the tab on screen is outlined in blue, private tabs in the AI colour.
      */
-    fun tabs(a: Activity, list: () -> List<TabInfo>, current: () -> Long?, card: (TabInfo, Boolean, () -> Unit) -> View, onNew: () -> Unit, onCloseAll: () -> Unit): Ui.Sheet =
+    fun tabs(a: Activity, list: () -> List<TabInfo>, current: () -> Long?, card: (TabInfo, Boolean, () -> Unit) -> View, onNew: () -> Unit,
+             onNewPrivate: () -> Unit, onCloseAll: () -> Unit): Ui.Sheet =
         Ui.sheet(a, "علامات التبويب", full = true) { col, dlg ->
             val tabs = list(); val currentId = current()
-            Ui.Group(a, col, null).action("＋  علامة تبويب جديدة") { dlg.dismiss(); onNew() }
+            Ui.Group(a, col, null).apply {
+                action("＋  علامة تبويب جديدة") { dlg.dismiss(); onNew() }
+                action("＋  علامة خاصة جديدة", Ui.AI) { dlg.dismiss(); onNewPrivate() }
+            }
             val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, Ui.dp(a, 16), 0, 0) }
             col.addView(list)
             var row: LinearLayout? = null
@@ -42,7 +46,7 @@ object BrowseSheets {
             row?.let { if (it.childCount == 1) it.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f)) }
             if (tabs.size > 1) Ui.Group(a, col, null).action("إغلاق كل علامات التبويب", Ui.RED) {
                 android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("إغلاق كل علامات التبويب؟").setMessage("تبقى الصفحات في السجل.")
+                    .setTitle("إغلاق كل علامات التبويب؟").setMessage(if (tabs.any { it.private }) "تبقى الصفحات في السجل. العلامات الخاصة تُمحى بكل ما حفظته المواقع فيها." else "تبقى الصفحات في السجل.")
                     .setNegativeButton("إلغاء", null).setPositiveButton("إغلاق") { _, _ -> dlg.dismiss(); onCloseAll() }.show()
             }
         }
@@ -97,16 +101,17 @@ object BrowseSheets {
      * A site asks for the camera / microphone / location. [decide] gets 0 = allow this time, 1 = always allow,
      * 2 = block (remembered), -1 = closed without a choice (denied this time). Called exactly once.
      */
-    fun permissionPrompt(a: Activity, host: String, what: String, decide: (Int) -> Unit): Ui.Sheet {
+    /** [remember] false: a private tab; the answer is for this time only (no "always", and the note says so) */
+    fun permissionPrompt(a: Activity, host: String, what: String, remember: Boolean, decide: (Int) -> Unit): Ui.Sheet {
         var done = false
         fun pick(i: Int) { if (!done) { done = true; decide(i) } }
         val s = Ui.sheet(a, "طلب إذن") { col, dlg ->
             col.addView(Ui.badge(a, host), LinearLayout.LayoutParams(Ui.dp(a, 44), Ui.dp(a, 44)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL; topMargin = Ui.dp(a, 8) })
             col.addView(Ui.text(a, "\u2068$host\u2069 يريد استخدام $what", 17f, bold = true).apply { gravity = android.view.Gravity.CENTER; setPadding(Ui.dp(a, 16), Ui.dp(a, 12), Ui.dp(a, 16), 0) })
-            col.addView(Ui.text(a, "تستطيع تغيير هذا لاحقاً من زر الحماية في شريط العنوان.", 13f, Ui.SECONDARY).apply { gravity = android.view.Gravity.CENTER; setPadding(Ui.dp(a, 16), Ui.dp(a, 6), Ui.dp(a, 16), 0) })
+            col.addView(Ui.text(a, if (remember) "تستطيع تغيير هذا لاحقاً من زر الحماية في شريط العنوان." else "علامة خاصة: جوابك لهذه المرة فقط، ولا يُحفظ.", 13f, Ui.SECONDARY).apply { gravity = android.view.Gravity.CENTER; setPadding(Ui.dp(a, 16), Ui.dp(a, 6), Ui.dp(a, 16), 0) })
             Ui.Group(a, col, null).apply {
                 action("السماح هذه المرة") { pick(0); dlg.dismiss() }
-                action("السماح دائماً لهذا الموقع") { pick(1); dlg.dismiss() }
+                if (remember) action("السماح دائماً لهذا الموقع") { pick(1); dlg.dismiss() }
                 action("منع", Ui.RED) { pick(2); dlg.dismiss() }
             }
         }

@@ -48,6 +48,8 @@ class PlayerActivity : Activity() {
         val log = ArrayDeque<String>()
         const val EXTRA_SELFTEST = "selftest"
         const val EXTRA_DATA_SAVER = "dataSaver"
+        /** a film from a private tab: no «أكمل المشاهدة» entry, its address not in the exit report (PrivateTabs) */
+        const val EXTRA_PRIVATE = "private"
         const val SELFTEST_CLIP = "asset:///selftest/clip360.mp4"
         const val SELFTEST_TAG = "AIBSelfTest"
         fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; ExitReport.note(s); problemOf(s) }
@@ -93,6 +95,7 @@ class PlayerActivity : Activity() {
     private var autoQuality = true
     /** Data saver (✨ > توفير الباقة): the browser sets it only when DeviceProfile says 360p is enhanced in real time on this phone. */
     private val dataSaver by lazy { intent.getBooleanExtra(EXTRA_DATA_SAVER, false) }
+    private val privateFilm by lazy { intent.getBooleanExtra(EXTRA_PRIVATE, false) }
     private lateinit var spinner: android.widget.ProgressBar
     private lateinit var directView: SurfaceView
     private var hdrDirect = false
@@ -112,7 +115,7 @@ class PlayerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ExitReport.note("[player] opened ${Build.MODEL} ${intent.getStringExtra("url")?.take(100) ?: ""}")
+        ExitReport.note("[player] opened ${Build.MODEL} ${if (privateFilm) "(علامة خاصة)" else intent.getStringExtra("url")?.take(100) ?: ""}")
         MediaGlue.init(this) // NPU pack list of this build (the player may start without MainActivity)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Ui.immersive(window, true, layoutBehind = true)
@@ -237,7 +240,7 @@ class PlayerActivity : Activity() {
                 val buffering = state == Player.STATE_BUFFERING
                 spinner.visibility = if (buffering) View.VISIBLE else View.GONE
                 playBtn.visibility = if (buffering) View.INVISIBLE else View.VISIBLE
-                if (state == Player.STATE_ENDED) { Resume.remove(this@PlayerActivity, page); finish() }
+                if (state == Player.STATE_ENDED) { if (!privateFilm) Resume.remove(this@PlayerActivity, page); finish() }
             }
             override fun onPlayerError(error: PlaybackException) {
                 addLog("[player] error ${error.errorCodeName} ${error.message}")
@@ -387,7 +390,7 @@ class PlayerActivity : Activity() {
     // closing the picture-in-picture window only stops the activity, which onPause left playing for that window: the sound
     // went on with nothing on screen. Not visible = paused
     override fun onStop() { super.onStop(); if (::player.isInitialized) player.pause() }
-    private fun saveResume() { if (!selfTest && ::player.isInitialized && player.duration > 0) Resume.save(this, page, title.text.toString(), player.currentPosition, player.duration) }
+    private fun saveResume() { if (!selfTest && !privateFilm && ::player.isInitialized && player.duration > 0) Resume.save(this, page, title.text.toString(), player.currentPosition, player.duration) }
 
     /* ---------- HDR: the decoder draws straight to the screen, so HDR10/HLG/Dolby Vision stay real HDR ---------- */
     @Suppress("DEPRECATION")

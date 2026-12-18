@@ -54,6 +54,7 @@ internal fun MainActivity.nativeAllowed(): Boolean {
  */
 internal fun MainActivity.openNative(src: String, posSec: Double, durSec: Double = 0.0) {
     if (picking) return
+    useCookiesOf(web) // the playlist probes below ask java.net too
     val direct = if (src.startsWith("http")) Media(src, originOf(web.url), src.contains(".m3u8", true)) else null
     val hls = media.filter { it.hls }
     if (direct != null || hls.size <= 1) { launchNative(direct ?: hls.firstOrNull() ?: media.lastOrNull(), src, posSec); return }
@@ -108,16 +109,23 @@ internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
     }
     val page = pageUrl ?: web.url ?: "" // the address the page player saves «أكمل المشاهدة» under (Bridge.position)
     if (isLocalHost(Uri.parse(m.url).host) && !isLocalHost(Uri.parse(page).host)) { // a page of the internet cannot reach into the phone's own network
-        addLog("[AIB] native player: refused a local address from ${pageHost ?: "?"}"); snack("هذا الفيديو على شبكة محلية، لن يُفتح من صفحة على الإنترنت"); return
+        addLog("[AIB] native player: refused a local address from ${logUrl(web, pageHost ?: "?")}"); snack("هذا الفيديو على شبكة محلية، لن يُفتح من صفحة على الإنترنت"); return
     }
     val saved = Resume.position(this, page)
     val pos = if (posSec < 5 && saved > 0) saved else (posSec * 1000).toLong()
-    addLog("[AIB] native player: ${if (m.hls) "HLS" else "file"} ${m.url.take(120)} from ${pos / 1000}s")
+    addLog("[AIB] native player: ${if (m.hls) "HLS" else "file"} ${logUrl(web, m.url.take(120))} from ${pos / 1000}s")
     nativeHost = pageHost; nativeOpen = true
+    useCookiesOf(web)
     startActivityForResult(Intent(this, PlayerActivity::class.java)
         .putStringArrayListExtra("subs", ArrayList(subs))
         .putExtra("url", m.url).putExtra("hls", m.hls).putExtra("referer", m.referer ?: originOf(page) ?: "")
         .putExtra("ua", web.settings.userAgentString)
         .putExtra("pos", pos).putExtra("title", web.title ?: "").putExtra("page", page)
+        .putExtra(PlayerActivity.EXTRA_PRIVATE, isPrivate(web))
         .putExtra(PlayerActivity.EXTRA_DATA_SAVER, on("dataSaver") && MediaGlue.realtime360(this)), PLAYER_REQ)
+}
+
+/** java.net (the native player, its subtitles and playlist probes) sends the cookies of [w]'s profile: a private tab's own, or the browser's. */
+internal fun MainActivity.useCookiesOf(w: WebView) {
+    WebViewCookies.private = if (isPrivate(w)) WebViewCookies.Private(privateTabs.cookies()) else null
 }

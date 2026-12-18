@@ -146,7 +146,7 @@ class Shots {
             "showTabs" to { call(a, "showTabs"); Thread.sleep(800); ShadowLooper.idleMainLooper() },
             "showBookmarks" to { call(a, "showBookmarks") },
             "showSiteSettings" to { call(a, "showSiteSettings") },
-            "showPermissionPrompt" to { call(a, "showPermissionPrompt", "meet.google.com", "الكاميرا والميكروفون", cb) },
+            "showPermissionPrompt" to { call(a, "showPermissionPrompt", "meet.google.com", "الكاميرا والميكروفون", true, cb) },
             "showLinkMenu" to { call(a, "showLinkMenu", "https://www.youtube.com/watch?v=abc") })
         for ((i, p) in five.withIndex()) {
             p.second()
