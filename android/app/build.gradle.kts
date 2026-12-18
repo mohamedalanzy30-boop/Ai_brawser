@@ -43,6 +43,13 @@ android {
         // NPU packs (see `packs` below): the pack list (HTP version, size, SHA-256, file) is built into the app; empty = normal build
         buildConfigField("String", "NPU_PACKS", "\"" + packsList.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\"")
         buildConfigField("String", "NPU_PACK_URL", "\"$packsUrl\"")
+        // which build this is, for Settings > About and the phone report: CI passes -Pcommit=<sha> -Pchannel=latest|preview|ci
+        // (android.yml); a build on a computer says "local" and run 1
+        val commit = (project.findProperty("commit") as String?)?.trim()?.takeIf { it.matches(Regex("[0-9a-f]{7,40}")) } ?: ""
+        val channel = (project.findProperty("channel") as String?)?.takeIf { it in listOf("latest", "preview", "ci") } ?: "local"
+        buildConfigField("int", "RUN", "$vc")
+        buildConfigField("String", "CHANNEL", "\"$channel\"")
+        buildConfigField("String", "COMMIT", "\"$commit\"")
     }
     buildFeatures { buildConfig = true }
     signingConfigs {

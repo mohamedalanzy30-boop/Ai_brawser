@@ -196,7 +196,14 @@ internal fun MainActivity.showSettings() {
             link("قياس جسر الإطارات (تجريبي)") { dlg.dismiss(); startFrameBridge(null) }
         }
         Ui.Group(this, col, "حول").apply {
-            link("AI Browser", try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }) { dlg.dismiss(); showWelcome() }
+            val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+            link("AI Browser", version) { dlg.dismiss(); showWelcome() }
+            // which build is on the phone (run number, channel, commit): a tap copies it, to paste into a report
+            link("البناء", buildLine()) {
+                (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("AI Browser build", "AI Browser $version (${buildTag()})"))
+                snack("نُسخ رقم البناء", over = dlg)
+            }
         }
     }.show()
 }

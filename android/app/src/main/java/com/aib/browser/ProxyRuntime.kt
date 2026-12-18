@@ -129,7 +129,10 @@ internal class ProxyRuntime(private val a: MainActivity) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) { unguarded.add(w); return } // (the whole proxy already fails closed: ProxyNet.apply)
         val js = ProxyNet.guardLoader(a)
         if (js == null) { unguarded.add(w); if (!guardMissingLogged) { guardMissingLogged = true; a.addLog("[AIB] ${ProxyNet.GUARD_ASSET} not found") }; return }
-        try { guards[w] = WebViewCompat.addDocumentStartJavaScript(w, guardScript(js, gate.relayOnly), setOf("*")) }
+        // the WebView test (debug builds, MainActivity.webTest): 1 = as with a proxy, plus a mark in every frame; 2 = no guard at all
+        if (a.webTest == 2) { unguarded.remove(w); return }
+        val script = if (a.webTest == 1) guardScript(js, true) + "\n;window.__aibRtcRan=(window.__aibRtcRan|0)+1;" else guardScript(js, gate.relayOnly)
+        try { guards[w] = WebViewCompat.addDocumentStartJavaScript(w, script, setOf("*")) }
         catch (e: Exception) { unguarded.add(w); a.addLog("[AIB] WebRTC guard not registered: ${e.javaClass.simpleName}") } // a destroyed pop-up, a dead renderer
     }
     fun dropGuard(w: WebView) { guards.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }; unguarded.remove(w); shown.remove(w) }

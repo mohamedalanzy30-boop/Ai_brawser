@@ -15,18 +15,25 @@ permissions:
 concurrency:
   group: apk-build-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
+# which build this is, for the app's Settings > About and its phone report (android/app/build.gradle.kts). Gradle reads
+# ORG_GRADLE_PROJECT_<name> as -P<name>, in every job and step: a manual run from main is the phone download (latest), a manual
+# run from any other branch a preview (see the release job); pushes and pull requests only check the build (ci)
+env:
+  ORG_GRADLE_PROJECT_channel: ${{ github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' && 'latest' || 'preview') || 'ci' }}
+  ORG_GRADLE_PROJECT_commit: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
   build:
     runs-on: ubuntu-latest
-    # the release job publishes when the debug APK was built, verified and uploaded (that upload's outcome), even if a later
-    # check of this job (unit tests, lint, release build, packs) fails
+    timeout-minutes: 45 # usually 7 to 10 minutes
+    # the release job publishes only when this whole job passed (unit tests, lint, release build and packs too) and the debug
+    # APK was built, verified and uploaded (that upload's outcome)
     outputs:
       apk: ${{ steps.apk-upload.outcome }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with: { distribution: temurin, java-version: '25' }
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: { python-version: '3.14' }
       - name: Fetch ONNX Runtime Web + model into app assets
         run: |
@@ -106,11 +113,23 @@ jobs:
             | grep -v '^#' | tr 'A-Z' 'a-z' | grep -E '^[a-z0-9.-]+$' | sort -u > adulthosts.txt)
           test "$(wc -l < adulthosts.txt)" -gt 1000
           ls -la ort model adhosts.txt adulthosts.txt
-      - uses: gradle/actions/setup-gradle@v6
-        with: { gradle-version: '9.9.3' } # AGP 9.5 needs Gradle 9
+      # Gradle itself comes from the wrapper (android/gradlew: version and SHA-256 pinned in gradle/wrapper/gradle-wrapper.properties);
+      # setup-gradle caches downloads and checks the wrapper jar against the checksums Gradle publishes
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with: { validate-wrappers: true }
+      # the sessions that pin a new Gradle cannot reach downloads.gradle.org (the pin is computed from the file itself), so the pin
+      # is compared here with the checksum Gradle publishes
+      - name: Gradle pin is Gradle's published checksum
+        run: |
+          P=android/gradle/wrapper/gradle-wrapper.properties
+          URL=$(sed -n 's/^distributionUrl=//p' "$P" | sed 's/\\:/:/')
+          PIN=$(sed -n 's/^distributionSha256Sum=//p' "$P")
+          PUB=$(curl -fsSL "$URL.sha256")
+          echo "$URL: pinned $PIN, published $PUB"
+          test -n "$PIN" && test "$PIN" = "$PUB"
       - name: Build debug APK
         working-directory: android
-        run: gradle --no-daemon assembleDebug -Pvc=${{ github.run_number }}
+        run: ./gradlew --no-daemon assembleDebug -Pvc=${{ github.run_number }}
       - name: Stage APK (outside the workspace; its path contains '..')
         run: |
           mkdir -p "$RUNNER_TEMP/apk"
@@ -124,22 +143,21 @@ jobs:
           echo "using $AS"
           "$AS" verify --verbose --print-certs --min-sdk-version 26 "$RUNNER_TEMP/apk/ai-browser-debug.apk"
       # the release job below downloads this artifact
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         id: apk-upload
         continue-on-error: true
         with:
           name: ai-browser-debug-apk
           path: ${{ runner.temp }}/apk/ai-browser-debug.apk
-      # JVM unit tests of every module (their result does not gate the release job: a failing test never holds back the phone
-      # download Basil asked for)
+      # JVM unit tests of every module (a failing test holds back the phone download: plan 1.3)
       - name: Unit tests (all modules)
         working-directory: android
-        run: gradle --no-daemon testDebugUnitTest
+        run: ./gradlew --no-daemon testDebugUnitTest
       # Android lint (errors only fail it): catches calls that crash on older Android (NewApi), pop-up pages without a crash
       # guard and similar. 2026-12-07: 37 such errors were fixed; this keeps them from coming back.
       - name: Lint
         working-directory: android
-        run: gradle --no-daemon :browser-core:lintDebug :ui:lintDebug :data:lintDebug :shield:lintDebug :media-engine:lintDebug
+        run: ./gradlew --no-daemon :browser-core:lintDebug :ui:lintDebug :data:lintDebug :shield:lintDebug :media-engine:lintDebug
       # release build: not debuggable, R8 shrinking. Signed only when the four RELEASE_* secrets exist, otherwise left unsigned.
       - name: Build release APK (R8)
         working-directory: android
@@ -160,7 +178,7 @@ jobs:
             unset RELEASE_KEYSTORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD
           fi
           unset RELEASE_KEYSTORE_BASE64
-          status=0; gradle --no-daemon :browser-core:assembleRelease -Pvc=${{ github.run_number }} || status=$?
+          status=0; ./gradlew --no-daemon :browser-core:assembleRelease -Pvc=${{ github.run_number }} || status=$?
           rm -f "$RUNNER_TEMP/release.keystore"
           exit $status
       - name: Stage release APK
@@ -171,7 +189,7 @@ jobs:
           else cp "$D/browser-core-release-unsigned.apk" "$RUNNER_TEMP/apk-release/ai-browser-release-unsigned.apk"; fi
           cp android/app/build/outputs/mapping/release/mapping.txt "$RUNNER_TEMP/apk-release/" || true
           ls -la "$RUNNER_TEMP/apk-release"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ai-browser-release-apk
           path: ${{ runner.temp }}/apk-release/
@@ -185,18 +203,18 @@ jobs:
           AAR=$(find ~/.gradle/caches/modules-2/files-2.1/com.qualcomm.qti/qnn-runtime -name 'qnn-runtime-*.aar' | sort | tail -1)
           test -n "$AAR"
           python3 tools/packs/build_packs.py --aar "$AAR" --models android/app/src/main/assets/model --out "$RUNNER_TEMP/packs"
-          (cd android && gradle --no-daemon :browser-core:assembleDebug -Ppacks=true -PpacksList="$RUNNER_TEMP/packs/packs.txt" -Pvc=${{ github.run_number }})
+          (cd android && ./gradlew --no-daemon :browser-core:assembleDebug -Ppacks=true -PpacksList="$RUNNER_TEMP/packs/packs.txt" -Pvc=${{ github.run_number }})
           mkdir -p "$RUNNER_TEMP/apk-lean"
           cp android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk"
           cp "$RUNNER_TEMP/packs/packs.txt" "$RUNNER_TEMP/apk-lean/"
           ls -la "$RUNNER_TEMP/packs" "$RUNNER_TEMP/apk-lean" "$RUNNER_TEMP/apk"
           { echo "### NPU packs (artifacts only)"; echo '```'; ls -l "$RUNNER_TEMP/apk/ai-browser-debug.apk" "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk" "$RUNNER_TEMP"/packs/*.zip; cat "$RUNNER_TEMP/packs/packs.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ai-browser-lean-apk
           path: ${{ runner.temp }}/apk-lean/
           retention-days: 14
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: npu-packs
           path: ${{ runner.temp }}/packs/
@@ -205,16 +223,18 @@ jobs:
   # Robolectric UI harness (tools/ui-harness): compiles the app sources against android-all, no Android SDK needed
   ui-harness:
     runs-on: ubuntu-latest
+    timeout-minutes: 20 # usually 2 minutes
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Robolectric 4.13 instruments classes with an ASM that cannot read Java 25 class files (major 69): run the harness on Java 21
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with: { distribution: temurin, java-version: '21' }
-      - uses: gradle/actions/setup-gradle@v6
-        with: { gradle-version: '9.9.3' }
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with: { validate-wrappers: true }
+      # its own Gradle build, run with the app's wrapper
       - name: UI harness tests
-        run: cd tools/ui-harness && gradle --no-daemon test
-      - uses: actions/upload-artifact@v7
+        run: android/gradlew --no-daemon -p tools/ui-harness test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         continue-on-error: true
         with:
@@ -228,27 +248,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with: { distribution: temurin, java-version: '25' }
-      - uses: gradle/actions/setup-gradle@v6
-        with: { gradle-version: '9.9.3' }
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with: { validate-wrappers: true }
       # the page engine reads the ONNX Runtime Web bundle at start; the self-test does not use it, so an empty stand-in is enough
       # (the full asset step with models and block lists runs only in the build job)
       - name: Stand-in page assets
         run: |
           mkdir -p android/app/src/main/assets/ort
           : > android/app/src/main/assets/ort/ort.webgpu.min.js
+          # the WebView test's ad request goes to this host (the full list is in the build job only; the app may also fetch it)
+          printf 'doubleclick.net\nad.doubleclick.net\n' > android/app/src/main/assets/adhosts.txt
       - name: Build x86_64 debug APK
         working-directory: android
-        run: gradle --no-daemon :browser-core:assembleDebug -Pabi=x86_64 -Pvc=${{ github.run_number }}
+        run: ./gradlew --no-daemon :browser-core:assembleDebug -Pabi=x86_64 -Pvc=${{ github.run_number }}
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Run self-test on the emulator
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 34
           target: google_apis
@@ -257,7 +279,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           # one line: the action runs every script line as its own shell
           script: bash .github/scripts/emulator-selftest.sh android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/selftest"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         continue-on-error: true
         with:
@@ -271,19 +293,29 @@ jobs:
     uses: ./.github/workflows/engine-tests.yml
 
   # the phone download: only when Basil runs the workflow by hand (Actions -> Build Android APK -> Run workflow); pushes and pull
-  # requests only check that the app builds. Published only after the engine tests passed and once the debug APK was built,
-  # verified (apksigner) and uploaded. The only job with write access, and it runs no code from the repository.
+  # requests only check that the app builds. Published only when every check of the run passed (the build job with its unit
+  # tests, lint and release build, the UI harness, the emulator self-test, the engine tests) and the debug APK was built,
+  # verified (apksigner) and uploaded. A run from main replaces `latest`, the phone download; a run from any other branch
+  # replaces `preview` and leaves `latest` alone (plan 1.3). The only job with write access, and it runs no code from the
+  # repository.
   release:
-    needs: [build, engine-tests]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.engine-tests.result == 'success' && needs.build.outputs.apk == 'success' }}
+    needs: [build, ui-harness, selftest-emulator, engine-tests]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.build.result == 'success' && needs.build.outputs.apk == 'success' && needs.ui-harness.result == 'success' && needs.selftest-emulator.result == 'success' && needs.engine-tests.result == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # usually under a minute
     permissions:
       contents: write
+      pull-requests: read # the notes list the pull requests in this build (tools/release_notes.sh)
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ai-browser-debug-apk
           path: ${{ runner.temp }}/apk
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: tools/release_notes.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       # The source repo can be private: with the RELEASE_TOKEN secret (fine-grained token, Contents: read and write on that repo
       # only) the APK goes to the public download-only repo DOWNLOAD_REPO (repository variable, default below); without the
       # secret it goes to this repo's own release, as before.
@@ -291,24 +323,33 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
           REPO: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
+          # main is the phone download; a run from any other branch (or a tag) goes to `preview` and never touches `latest`
+          TAG: ${{ github.ref == 'refs/heads/main' && 'latest' || 'preview' }}
+          # this repository's own token reads its history for the notes (RELEASE_TOKEN may reach only the download repo)
+          SOURCE_TOKEN: ${{ github.token }}
         run: |
           APK="$RUNNER_TEMP/apk/ai-browser-debug.apk"
           # the built commit exists only in this repository: in the download repo the tag stays on that repo's own commit
           TARGET=(); if [ "$REPO" = "$GITHUB_REPOSITORY" ]; then TARGET=(--target "$GITHUB_SHA"); fi
-          TITLE="AI Browser (debug APK)"
-          # the release keeps its date now that it is no longer re-created, so the notes say which build is the download
-          NOTES="Debug build for Android. Install and allow unknown sources. Run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA."
-          if ! gh release view latest --repo "$REPO" > /dev/null 2>&1; then
-            gh release create latest "$APK" --repo "$REPO" "${TARGET[@]}" --title "$TITLE" --notes "$NOTES" --prerelease
-            echo "APK: https://github.com/$REPO/releases/download/latest/ai-browser-debug.apk"; exit 0
+          TITLE="AI Browser (debug APK)"; if [ "$TAG" != latest ]; then TITLE="AI Browser preview (debug APK, $GITHUB_REF_NAME)"; fi
+          # the release keeps its date now that it is no longer re-created, so the notes say which build is the download.
+          # The previous build's commit is the first "commit <sha>" of the notes being replaced (in a download repo the tag
+          # does not move); the pull requests merged since then follow (the script never fails: it says so in one line)
+          PREV=$(gh api "repos/$REPO/releases/tags/$TAG" --jq .body 2>/dev/null | grep -oE 'commit [0-9a-f]{40}' | head -n 1 | cut -d' ' -f2 || true)
+          CHANGES=$(GH_TOKEN="$SOURCE_TOKEN" bash tools/release_notes.sh "$GITHUB_REPOSITORY" "$PREV" "$GITHUB_SHA" || echo "Changes since the previous build: could not be read.")
+          NOTES="Debug build for Android. Install and allow unknown sources. Channel $TAG, branch $GITHUB_REF_NAME, run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA."
+          NOTES+=$'\n\n'"$CHANGES"
+          if ! gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            gh release create "$TAG" "$APK" --repo "$REPO" "${TARGET[@]}" --title "$TITLE" --notes "$NOTES" --prerelease
+            echo "APK: https://github.com/$REPO/releases/download/$TAG/ai-browser-debug.apk"; exit 0
           fi
           # swap the APK in place (deleting and re-creating the release left no download link for the whole upload, and none at
           # all when creating failed): upload under a temporary name, move the old file aside, give the new one the real name
           # (the old one goes back if that fails), only then delete the old one. The link is missing only between the two renames
           # (asset names are unique, so they cannot be swapped in one call)
           cp "$APK" "$RUNNER_TEMP/apk/ai-browser-debug.new.apk"
-          gh release upload latest "$RUNNER_TEMP/apk/ai-browser-debug.new.apk" --clobber --repo "$REPO"
-          ASSETS=$(gh api "repos/$REPO/releases/tags/latest" --jq '.assets[] | "\(.id) \(.name)"')
+          gh release upload "$TAG" "$RUNNER_TEMP/apk/ai-browser-debug.new.apk" --clobber --repo "$REPO"
+          ASSETS=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[] | "\(.id) \(.name)"')
           asset() { echo "$ASSETS" | awk -v n="$1" '$2 == n {print $1}'; }
           NEW=$(asset ai-browser-debug.new.apk); OLD=$(asset ai-browser-debug.apk); STALE=$(asset ai-browser-debug.old.apk)
           test -n "$NEW"
@@ -326,8 +367,8 @@ jobs:
           # the tag still pointed at the commit of the first release: move it to the commit this APK was built from
           # (a warning only: the new APK is already the download)
           if [ ${#TARGET[@]} -gt 0 ]; then
-            gh api -X PATCH "repos/$REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
-              || echo "::warning::could not move tag latest to $GITHUB_SHA"
+            gh api -X PATCH "repos/$REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
+              || echo "::warning::could not move tag $TAG to $GITHUB_SHA"
           fi
-          gh release edit latest --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease
-          echo "APK: https://github.com/$REPO/releases/download/latest/ai-browser-debug.apk"
+          gh release edit "$TAG" --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease
+          echo "APK: https://github.com/$REPO/releases/download/$TAG/ai-browser-debug.apk"

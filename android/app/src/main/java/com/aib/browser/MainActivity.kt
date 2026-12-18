@@ -38,6 +38,8 @@ import com.aib.browser.shield.UrlCleaner
 import org.json.JSONObject
 
 internal const val ASSET_HOST = StartPage.HOST
+/** The WebView test page (debug builds only: assets/webtest.html is in src/debug), opened from adb, see [MainActivity.webTest]. */
+internal const val WEBTEST_URL = "https://$ASSET_HOST/webtest"
 internal const val FILE_REQ = 41
 internal const val PLAYER_REQ = 42
 /** storage permission for downloads on Android 8-9 (43 is PermissionGate.REQ) */
@@ -91,6 +93,12 @@ class MainActivity : Activity() {
     /* ======================= diagnostics log (the log and problems sheets: Diagnostics.kt) ======================= */
     internal val logLines = ArrayDeque<String>()
     private val timeFmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+    /**
+     * The WebView test from adb (debug builds only, plan 1.5): 0 off; 1 the test page ([WEBTEST_URL]) with both guards, which
+     * then leave a mark in every frame they reach and the WebRTC guard behaves as with a proxy (relay only); 2 the same page
+     * with both guards left out, which the page must notice. Results go to logcat, tag AIBWebTest.
+     */
+    internal var webTest = 0
     internal fun addLog(line: String) = synchronized(logLines) {
         val last = logLines.lastOrNull()
         if (last != null && last.substringAfter(' ').replace(Regex(" ×\\d+$"), "") == line) {
@@ -354,7 +362,8 @@ class MainActivity : Activity() {
     internal fun registerScript(w: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         scriptHandlers.remove(w)?.remove()
-        val extra = "\n;if(__aibOn('ck',${on("cookies")})){\n" + cookieJs + "\n}\n;" + PULL_JS + "\n;" + privacyJs() + "\n;" + SHARE_JS + "\n;" + tapJs()
+        val extra = "\n;if(__aibOn('ck',${on("cookies")})){\n" + cookieJs + "\n}\n;" + PULL_JS + "\n;" + privacyJs() + "\n;" + SHARE_JS +
+            (if (webTest == 2) "" else "\n;" + tapJs()) + (if (webTest == 1) "\n;window.__aibTapRan=(window.__aibTapRan|0)+1;" else "")
         scriptHandlers[w] = WebViewCompat.addDocumentStartJavaScript(w, siteJs() + "\nwindow.__minCfg0=${config()};__minCfg0.enabled=__aibOn('en',__minCfg0.enabled);\n$bundle$extra", setOf("*"))
     }
     /**
@@ -401,6 +410,12 @@ class MainActivity : Activity() {
         content = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         policies = SitePolicyStore.load(this)
+        // only from adb (the shell) or this app: another app must not start the measurement bridge or the WebView test
+        val fromShell = referrer?.host.let { it == "com.android.shell" || it == packageName }
+        // CI / adb, debug builds only (.github/scripts/emulator-selftest.sh), read before the first WebView gets its scripts:
+        // am start -n com.aib.browser/.MainActivity --ez aib_webtest true [--ez aib_webtest_noguard true]
+        webTest = if (BuildConfig.DEBUG && fromShell && intent?.getBooleanExtra("aib_webtest", false) == true)
+            (if (intent.getBooleanExtra("aib_webtest_noguard", false)) 2 else 1) else 0
         // a wanted proxy goes into WebView before the first WebView loads anything (the first page below also waits for its confirmation)
         proxy.begin()
         // tabs: the one on screen gets its WebView now, the others sleep until picked (first start after the update: the old page is tab 1)
@@ -446,6 +461,7 @@ class MainActivity : Activity() {
         val link = intent?.dataString?.takeIf { !fromHistory && (it.startsWith("http://") || it.startsWith("https://")) }
         val start = {
             when {
+                webTest != 0 -> go(WEBTEST_URL)
                 restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks the start page)
                 link != null -> openLinkAtStart(link)
                 safe -> openLinkAtStart(StartPage.URL)
@@ -464,10 +480,9 @@ class MainActivity : Activity() {
         val selfTest = intent?.getBooleanExtra("aib_selftest", false) == true
         if (selfTest) openSelfTest()
         // adb: am start -n com.aib.browser/.MainActivity --es aib_framebridge <url>  (frame bridge measurement, logcat tag AIBFrameBridge)
-        // only from adb (the shell) or this app: another app must not make the browser load its URL with the measurement bridge on
-        val fromShell = referrer?.host.let { it == "com.android.shell" || it == packageName }
+        // only from adb (the shell) or this app (fromShell, above): another app must not make the browser load its URL with the measurement bridge on
         val bridge = if (fromShell) intent?.getStringExtra(FrameBridgeProbe.EXTRA)?.also { startFrameBridge(it) } else null
-        if (!selfTest && bridge == null) ui.postDelayed({ if (!isFinishing) startNotices(safe, restore != null) }, 700)
+        if (!selfTest && bridge == null && webTest == 0) ui.postDelayed({ if (!isFinishing) startNotices(safe, restore != null) }, 700)
     }
 
     /** Settings > التشخيص > «قياس جسر الإطارات (تجريبي)»: measurement only (phase 3 step A), see FrameBridgeProbe. */

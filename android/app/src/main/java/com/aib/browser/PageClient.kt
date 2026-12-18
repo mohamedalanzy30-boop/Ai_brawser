@@ -56,6 +56,10 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         // the start page is built for each load; only it may show the page pictures (another site asking for one gets nothing)
         if (path == "start" && request.isForMainFrame) return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
             StartPage.html(a, a.hist, a.blockedTotal(), a.engineLabels[a.engine()]).byteInputStream())
+        // the WebView test page from adb (MainActivity.webTest); the file is only in debug builds
+        if (path == "webtest" && a.webTest != 0 && request.isForMainFrame) return try {
+            WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), a.assets.open("webtest.html"))
+        } catch (e: java.io.IOException) { WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), "".byteInputStream()) }
         if (path.startsWith("thumb/")) {
             val f = java.io.File(a.hist.thumbDir, path.substringAfter("thumb/"))
             val fromStart = request.requestHeaders["Referer"]?.let { StartPage.isStart(it) } == true

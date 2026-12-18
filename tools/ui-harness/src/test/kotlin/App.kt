@@ -62,13 +62,14 @@ object App {
         val until = System.currentTimeMillis() + 10_000
         while (System.currentTimeMillis() < until && !(call(a, "logText") as String).contains("ad blocker:")) Thread.sleep(20)
     }
-    fun req(url: String, main: Boolean = true, redirect: Boolean = false, gesture: Boolean = true, method: String = "GET") = object : WebResourceRequest {
+    fun req(url: String, main: Boolean = true, redirect: Boolean = false, gesture: Boolean = true, method: String = "GET",
+            headers: Map<String, String> = emptyMap()) = object : WebResourceRequest {
         override fun getUrl(): Uri = Uri.parse(url)
         override fun isForMainFrame() = main
         override fun isRedirect() = redirect
         override fun hasGesture() = gesture
         override fun getMethod() = method
-        override fun getRequestHeaders(): Map<String, String> = emptyMap()
+        override fun getRequestHeaders(): Map<String, String> = headers
     }
     /** every text on screen (snackbars are views over the page) */
     fun texts(v: View): List<String> =

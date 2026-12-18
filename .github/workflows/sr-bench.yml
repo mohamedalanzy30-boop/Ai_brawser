@@ -21,11 +21,12 @@ concurrency:
 jobs:
   bench:
     runs-on: ubuntu-latest
+    timeout-minutes: 180 # 19 to 106 minutes so far (quantizing every candidate)
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: { python-version: '3.12' }
-      - uses: actions/download-artifact@v8   # QAT sweep winners (run 46463483066)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8 · QAT sweep winners (run 46463483066)
         with: { run-id: '46463483066', github-token: '${{ github.token }}', pattern: '{A_bbb_ref,B_mix_1000,C_mix_lr5e5,F_real_flat07}', path: '${{ runner.temp }}/sweep' }
       - name: Sweep candidates
         run: |
