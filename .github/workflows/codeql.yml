@@ -1,0 +1,56 @@
+name: CodeQL
+# Weekly security scan (plan 5.8): the app's Kotlin and Java, the scripts it puts into pages (JavaScript), the Python tools that CI
+# runs, and these workflows. Findings go to the repository's Security tab (code scanning). Also runs on a pull request that changes
+# the scan, so a change to it is checked before it lands, and by hand (Actions > CodeQL > Run workflow).
+on:
+  schedule:
+    - cron: '23 3 * * 1' # Mondays 03:23 UTC (scheduled runs use main's copy of this file)
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/codeql.yml', '.github/codeql/**']
+permissions: {}
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # the Kotlin build and its analysis take the longest
+    permissions:
+      contents: read # checkout
+      actions: read # the workflow run's details, for the upload
+      security-events: write # the upload to code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Kotlin needs a real build: CodeQL reads what the Kotlin compiler compiles (main code of every module, debug variant)
+          - { language: java-kotlin, build-mode: manual }
+          - { language: javascript-typescript, build-mode: none }
+          - { language: python, build-mode: none }
+          - { language: actions, build-mode: none }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - if: matrix.build-mode == 'manual'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with: { distribution: temurin, java-version: '25' }
+      - if: matrix.build-mode == 'manual'
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with: { validate-wrappers: true, cache-read-only: true }
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          config-file: ./.github/codeql/codeql-config.yml
+      # no Gradle daemon, no build cache and the Kotlin compiler inside Gradle's own process: every compilation runs, in a
+      # process that CodeQL watches
+      - if: matrix.build-mode == 'manual'
+        name: Build (compile only)
+        working-directory: android
+        run: >-
+          ./gradlew --no-daemon --no-build-cache -Pkotlin.compiler.execution.strategy=in-process
+          compileDebugKotlin compileDebugJavaWithJavac
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}

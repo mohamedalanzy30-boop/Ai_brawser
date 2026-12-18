@@ -40,6 +40,8 @@ import org.json.JSONObject
 internal const val ASSET_HOST = StartPage.HOST
 /** The WebView test page (debug builds only: assets/webtest.html is in src/debug), opened from adb, see [MainActivity.webTest]. */
 internal const val WEBTEST_URL = "https://$ASSET_HOST/webtest"
+/** The door for adb's test switches (the activity-alias in AndroidManifest.xml, which needs DUMP): see [MainActivity.onCreate]. */
+internal const val SHELL_START = "com.aib.browser.ShellStart"
 internal const val FILE_REQ = 41
 internal const val PLAYER_REQ = 42
 /** storage permission for downloads on Android 8-9 (43 is PermissionGate.REQ) */
@@ -423,10 +425,12 @@ class MainActivity : Activity() {
         content = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         policies = SitePolicyStore.load(this)
-        // only from adb (the shell) or this app: another app must not start the measurement bridge or the WebView test
-        val fromShell = referrer?.host.let { it == "com.android.shell" || it == packageName }
+        // the test switches below: only from adb (or this app), through the door ShellStart (AndroidManifest.xml), which an installed
+        // app cannot open (it needs DUMP). The referrer is no proof: any app can name the shell in Intent.EXTRA_REFERRER, and it
+        // started the WebView test with no guard at all on a debug build like the one on the phone (plan 5.8)
+        val fromShell = intent?.component?.className == SHELL_START
         // CI / adb, debug builds only (.github/scripts/emulator-selftest.sh), read before the first WebView gets its scripts:
-        // am start -n com.aib.browser/.MainActivity --ez aib_webtest true [--ez aib_webtest_noguard true]
+        // am start -n com.aib.browser/.ShellStart --ez aib_webtest true [--ez aib_webtest_noguard true]
         webTest = if (BuildConfig.DEBUG && fromShell && intent?.getBooleanExtra("aib_webtest", false) == true)
             (if (intent.getBooleanExtra("aib_webtest_noguard", false)) 2 else 1) else 0
         // a wanted proxy goes into WebView before the first WebView loads anything (the first page below also waits for its confirmation)
@@ -498,14 +502,14 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("clearPending", false).apply()
             try { clearExitData { ui.post { first() } } } catch (e: Exception) { first() }
         } else { prefs.edit().putBoolean("clearPending", false).apply(); first() }
-        // CI / adb: am start -n com.aib.browser/.MainActivity --ez aib_selftest true
-        val selfTest = intent?.getBooleanExtra("aib_selftest", false) == true
+        // CI / adb: am start -n com.aib.browser/.ShellStart --ez aib_selftest true
+        val selfTest = fromShell && intent?.getBooleanExtra("aib_selftest", false) == true
         if (selfTest) openSelfTest()
-        // adb: am start -n com.aib.browser/.MainActivity --es aib_framebridge <url>  (frame bridge measurement, logcat tag AIBFrameBridge)
+        // adb: am start -n com.aib.browser/.ShellStart --es aib_framebridge <url>  (frame bridge measurement, logcat tag AIBFrameBridge)
         // only from adb (the shell) or this app (fromShell, above): another app must not make the browser load its URL with the measurement bridge on
         val bridge = if (fromShell) intent?.getStringExtra(FrameBridgeProbe.EXTRA)?.also { startFrameBridge(it) } else null
         // CI / adb, debug builds only (.github/scripts/emulator-selftest.sh): the native player on a stream for a few seconds, its log
-        // in logcat AIBPlayTest: am start -n com.aib.browser/.MainActivity --es aib_playtest <url> [--es aib_playtest_audio <language>]
+        // in logcat AIBPlayTest: am start -n com.aib.browser/.ShellStart --es aib_playtest <url> [--es aib_playtest_audio <language>]
         val playTest = if (BuildConfig.DEBUG && fromShell) intent?.getStringExtra("aib_playtest") else null
         if (playTest != null) startActivity(Intent(this, PlayerActivity::class.java).putExtra("url", playTest).putExtra("dash", isDashUrl(playTest))
             .putExtra(PlayerActivity.EXTRA_PLAYTEST, true).putExtra(PlayerActivity.EXTRA_PLAYTEST_AUDIO, intent.getStringExtra("aib_playtest_audio")))

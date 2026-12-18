@@ -13,7 +13,7 @@ mkdir -p "$OUT"
 adb wait-for-device
 adb install -r -g "$APK" || { echo "::error::install failed"; exit 1; }
 adb logcat -c || true
-adb shell am start -W -n "$PKG/.MainActivity" --ez aib_selftest true
+adb shell am start -W -n "$PKG/.ShellStart" --ez aib_selftest true
 
 done=0
 for ((t = 0; t < TIMEOUT; t += 5)); do
@@ -63,7 +63,7 @@ webtest() { # <label> [more am arguments]
   local label=$1; shift
   local lines="$OUT/webtest-$label.txt" size w h
   adb shell am force-stop "$PKG"; adb logcat -c || true
-  adb shell am start -W -n "$PKG/.MainActivity" --ez aib_webtest true "$@" > /dev/null
+  adb shell am start -W -n "$PKG/.ShellStart" --ez aib_webtest true "$@" > /dev/null
   said() { adb logcat -d -v raw -s AIBWebTest:V | grep -q "webtest $1"; }
   for ((t = 0; t < 60; t++)); do said "ready" && break; sleep 1; done
   size=$(adb shell wm size | tr -d '\r' | sed -n 's/.*: *\([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -n 1)
@@ -108,7 +108,7 @@ if [ -n "$DASH" ] && [ -f "$DASH/clip.mpd" ]; then
   playtest() { # <label> <url> [am arguments]
     local label=$1 url=$2; shift 2
     adb shell am force-stop "$PKG"; adb logcat -c || true
-    adb shell am start -W -n "$PKG/.MainActivity" --es aib_playtest "$url" "$@" > /dev/null
+    adb shell am start -W -n "$PKG/.ShellStart" --es aib_playtest "$url" "$@" > /dev/null
     for ((t = 0; t < 60; t++)); do adb logcat -d -v raw -s AIBPlayTest:V | grep -q 'PLAYTEST DONE' && break; sleep 1; done
     adb logcat -d -v raw -s AIBPlayTest:V | tr -d '\r' > "$OUT/playtest-$label.txt"
     adb logcat -d -v time > "$OUT/playtest-$label-logcat.txt" || true
