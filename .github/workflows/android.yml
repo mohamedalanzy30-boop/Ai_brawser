@@ -251,6 +251,9 @@ jobs:
           cp "$RUNNER_TEMP/packs/packs.txt" "$RUNNER_TEMP/apk-lean/"
           ls -la "$RUNNER_TEMP/packs" "$RUNNER_TEMP/apk-lean" "$RUNNER_TEMP/apk"
           { echo "### NPU packs (artifacts only)"; echo '```'; ls -l "$RUNNER_TEMP/apk/ai-browser-debug.apk" "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk" "$RUNNER_TEMP"/packs/*.zip; cat "$RUNNER_TEMP/packs/packs.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # every build records the size of its three APKs (plan 6.4)
+          { echo "### APK sizes"; for f in "$RUNNER_TEMP/apk/ai-browser-debug.apk" "$RUNNER_TEMP"/apk-release/*.apk "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk"; do
+              b=$(stat -c %s "$f"); echo "- $(basename "$f"): $(awk -v b="$b" 'BEGIN { printf "%.1f", b / 1048576 }') MB ($b bytes)"; done; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ai-browser-lean-apk
@@ -412,6 +415,9 @@ jobs:
           PREV=$(gh api "repos/$REPO/releases/tags/$TAG" --jq .body 2>/dev/null | grep -oE 'commit [0-9a-f]{40}' | head -n 1 | cut -d' ' -f2 || true)
           CHANGES=$(GH_TOKEN="$SOURCE_TOKEN" bash tools/release_notes.sh "$GITHUB_REPOSITORY" "$PREV" "$GITHUB_SHA" || echo "Changes since the previous build: could not be read.")
           NOTES="Debug build for Android. Install and allow unknown sources. Channel $TAG, branch $GITHUB_REF_NAME, run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA."
+          # its size and SHA-256, so a download can be checked against the release page (plans 6.4 and 6.5)
+          B=$(stat -c %s "$APK")
+          NOTES+=$'\n'"ai-browser-debug.apk: $(awk -v b="$B" 'BEGIN { printf "%.1f", b / 1048576 }') MB, SHA-256 $(sha256sum "$APK" | cut -d' ' -f1)"
           NOTES+=$'\n\n'"$CHANGES"
           if ! gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
             gh release create "$TAG" "$APK" --repo "$REPO" "${TARGET[@]}" --title "$TITLE" --notes "$NOTES" --prerelease
