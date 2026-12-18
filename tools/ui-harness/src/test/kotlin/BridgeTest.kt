@@ -116,9 +116,12 @@ class BridgeTest {
 
     @Test fun pullToRefreshListensOnlyToTheAppsSnippet() {
         val a = start(); val b = App.bridge(a)
-        for (w in wrong(a)) b.pullOk(false, w)
-        assertTrue(a.pullOk)
         b.pullOk(false, a.tapNonce); assertFalse(a.pullOk)
+        for (w in wrong(a)) b.pullOk(true, w)
+        assertFalse("only the app's snippet may let a pull refresh the page", a.pullOk)
+        b.pullOk(true, a.tapNonce); assertTrue(a.pullOk)
+        // "no" can only stop a refresh: it needs no secret (a scrolled frame of the page's own site gets none, plan 5.9)
+        b.pullOk(false, ""); assertFalse(a.pullOk)
     }
 
     @Test fun noShareSheetForAFramesScript() {

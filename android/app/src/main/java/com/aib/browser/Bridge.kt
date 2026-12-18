@@ -81,7 +81,9 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
     }
     /** the engine's PiP button: a tap in the last 4 s (a page clicking the button by script gets nothing), browser in front */
     @android.webkit.JavascriptInterface fun pip(nonce: String) { if (!ours(nonce) || !a.resumed || !front() || !a.touchedWithin(4_000)) return; a.ui.post { if (front() && a.resumed) a.enterPip() } }
-    @android.webkit.JavascriptInterface fun pullOk(ok: Boolean, nonce: String) { if (ours(nonce)) a.pullOk = ok }
+    /** pull to refresh may start (the touched document is scrolled to its top). "No" needs no secret: it can only stop a refresh (as
+     *  a page's CSS can in Chrome), and a frame of the page's own site, which gets no secret, must still stop it while it scrolls */
+    @android.webkit.JavascriptInterface fun pullOk(ok: Boolean, nonce: String) { if (!ok || ours(nonce)) a.pullOk = ok }
     /* blob: downloads (saveBlob): only with the one-time key the app gave the page for a download the person started */
     @android.webkit.JavascriptInterface fun blobStart(key: String, size: Double, type: String) {
         val j = a.blobJobs[key] ?: return
