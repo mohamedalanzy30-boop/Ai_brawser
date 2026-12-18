@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>فحص تسريب WebRTC</title>
+<style>
+html,body{margin:0;background:#0F1525;color:#fff;font:17px/1.75 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:24px;line-height:1.35;margin:8px 0 12px}
+p{margin:0 0 12px;color:#C9D3E6}
+.more{margin-top:24px;font-size:16px}
+#go{display:block;width:100%;min-height:50vh;margin:18px 0;border:0;border-radius:16px;background:#3DA5F0;color:#fff;font:600 24px system-ui,sans-serif}
+#go:disabled{background:#2A3550;color:#9AA6BF}
+#sum{font-size:20px;font-weight:600;margin:16px 0 8px}
+table{width:100%;border-collapse:collapse;margin-top:8px}
+th,td{text-align:start;vertical-align:top;padding:10px 6px;border-bottom:1px solid #26314A}
+th{color:#9AA6BF;font-weight:500;font-size:15px}
+.ok{color:#4CC38A}.bad{color:#FF6B6B}.warn{color:#F5B84C}
+bdi{font-family:ui-monospace,monospace;font-size:15px}
+</style>
+</head><body><main>
+<h1>فحص تسريب WebRTC</h1>
+<p>يتأكد أن WebRTC لا يكشف عنوانك الحقيقي في أي من خمسة أماكن تستطيع الصفحات استعمالها.</p>
+<p id="proxy"></p>
+<button id="go" type="button">ابدأ الفحص</button>
+<div id="out" aria-live="polite"></div>
+<div class="more">
+<p>WebRTC طريقة تستعملها مواقع المكالمات، وقد تكشف عنوانك الحقيقي حتى مع الوسيط. يجرّبها الفحص في خمسة أماكن تستطيع أي صفحة استعمالها: الصفحة نفسها، وإطار فارغ، وإطار srcdoc، وإطار blob، ونافذة منبثقة.</p>
+<p>مع الوسيط يجب ألا يظهر أي عنوان في الأماكن الخمسة. يطلب الفحص عنوانك من خادم STUN لدى Cloudflare، ولا يصل إليه شيء إن كانت الحماية تعمل.</p>
+</div>
+</main>
+<script>
+'use strict';
+// Settings > التشخيص > «فحص تسريب WebRTC» (plan 5.1), served by the app at https://appassets.min.local/rtcleak (PageClient).
+// Each place gathers ICE candidates with a STUN server, as a page that wants the real address would. With the proxy on, the WebRTC
+// guard makes every place relay-only, so nothing may come back but a TURN relay: no host candidate (local address, even as an
+// mDNS name) and no srflx (the public address the STUN server saw). One line per place, then a result line, go to the app's log
+// ("[AIB] rtcleak ..."; the app keeps them only from this page) and, in the emulator test, to logcat.
+const PROXY = 'AIB_PROXY_STATE'; // the app writes the proxy's state here when it serves the page: ready, applying, failed or off
+const STUN = window.__aibRtcLeakStun || 'stun:stun.cloudflare.com:3478'; // (engine-tests set their own local STUN server)
+const WAIT = 6000; // with relay only and no TURN server, gathering never ends: each place gets this long
+const PLACES = [['page', 'الصفحة نفسها'], ['blank', 'إطار فارغ (about:blank)'], ['srcdoc', 'إطار srcdoc'], ['blob', 'إطار blob'], ['popup', 'نافذة منبثقة']];
+const say = (s) => console.log('[AIB] rtcleak ' + s);
+const $ = (id) => document.getElementById(id);
+const PROXY_TEXT = { ready: ['الوسيط: يعمل.', 'ok'], applying: ['الوسيط: يُشغَّل الآن، ولم يعمل بعد.', 'warn'], failed: ['الوسيط: لم يعمل (الصفحات متوقفة حتى يعمل).', 'bad'] };
+const proxyOn = ['ready', 'applying', 'failed'].indexOf(PROXY) >= 0; // (left unwritten, as in engine-tests: off)
+const pt = PROXY_TEXT[PROXY] || ['الوسيط: مطفأ. المواقع ترى عنوانك في كل طلب، فالفحص يعني شيئاً مع الوسيط فقط.', 'warn'];
+$('proxy').textContent = pt[0]; $('proxy').className = pt[1];
+
+/** "candidate:F 1 udp P ADDR PORT typ TYPE [raddr R rport Q] ..." -> { type, addr, raddr } */
+function parse(line) {
+  const p = String(line).trim().replace(/^a=/, '').split(/\s+/);
+  const at = (k) => { const i = p.indexOf(k); return i > 0 ? p[i + 1] || '' : ''; };
+  return { type: at('typ') || '?', addr: p[4] || '', raddr: at('raddr') };
+}
+const named = (a) => /\.local\.?$/i.test(a); // an mDNS name that hides a local address
+const real = (a) => !!a && !named(a) && !/^(0\.0\.0\.0|::|-)$/.test(a);
+/** what one place showed: every candidate but a TURN relay means the guard did not hold there; a real address is a leak */
+function judge(r) {
+  const seen = new Map();
+  for (const c of r.cands) { const x = parse(c); seen.set(x.type + ' ' + x.addr + ' ' + x.raddr, x); }
+  const open = [...seen.values()].filter((x) => x.type !== 'relay');
+  const addrs = new Set();
+  for (const x of open) { if (real(x.addr)) addrs.add(x.addr); if (real(x.raddr)) addrs.add(x.raddr); }
+  for (const ip of r.sdpAddrs) if (real(ip)) addrs.add(ip);
+  return { open: open.length, addrs: [...addrs] };
+}
+const later = (ms) => new Promise((ok) => setTimeout(ok, ms));
+/** ICE candidates gathered through the RTCPeerConnection of window w (as the page's own code would reach it) */
+async function gather(w) {
+  const r = { policy: '', cands: [], sdpAddrs: [], err: '' };
+  if (!w) { r.err = 'no-window'; return r; }
+  let pc = null;
+  try {
+    pc = new w.RTCPeerConnection({ iceServers: [{ urls: STUN }] });
+    r.policy = pc.getConfiguration().iceTransportPolicy || '';
+    pc.onicecandidate = (e) => { if (e.candidate && e.candidate.candidate) r.cands.push(e.candidate.candidate); };
+    pc.createDataChannel('aib');
+    await pc.setLocalDescription(await pc.createOffer());
+    await later(WAIT);
+    const sdp = (pc.localDescription && pc.localDescription.sdp) || '';
+    for (const l of sdp.split(/\r?\n/)) {
+      if (l.startsWith('a=candidate:')) r.cands.push(l.slice(2));
+      const c = /^c=IN IP[46] (\S+)/.exec(l); if (c) r.sdpAddrs.push(c[1]);
+    }
+  } catch (e) { r.err = e.name || 'error'; }
+  try { if (pc) pc.close(); } catch (e) {}
+  return r;
+}
+const frame = (setup) => new Promise((ok) => {
+  const f = document.createElement('iframe'); f.style.display = 'none'; f.title = 'فحص';
+  setup(f); f.onload = () => ok(f); document.body.appendChild(f);
+});
+function row(label, verdict, cls, detail) {
+  const tr = document.createElement('tr');
+  const a = document.createElement('td'); a.textContent = label;
+  const b = document.createElement('td'); b.textContent = verdict; b.className = cls;
+  if (detail.length) { b.appendChild(document.createElement('br')); for (const d of detail) { const i = document.createElement('bdi'); i.textContent = d + ' '; b.appendChild(i); } }
+  tr.append(a, b); return tr;
+}
+async function start() {
+  say('start');
+  $('go').disabled = true; $('go').textContent = 'يجري الفحص…';
+  for (const f of document.querySelectorAll('iframe')) f.remove(); // a second run starts clean
+  // the pop-up first, while the tap still counts (pop-ups need one)
+  let pop = null; try { pop = window.open('', '_blank'); } catch (e) {}
+  const blank = document.createElement('iframe'); blank.style.display = 'none'; blank.title = 'فحص'; document.body.appendChild(blank);
+  const wins = { page: window, blank: blank.contentWindow, popup: pop };
+  wins.srcdoc = (await frame((f) => { f.srcdoc = '<p>srcdoc</p>'; })).contentWindow;
+  const url = URL.createObjectURL(new Blob(['<p>blob</p>'], { type: 'text/html' }));
+  wins.blob = (await frame((f) => { f.src = url; })).contentWindow;
+  const res = await Promise.all(PLACES.map(([k]) => gather(wins[k])));
+  try { if (pop) pop.close(); } catch (e) {}
+  // strict: with the proxy wanted (or the guard already relay-only, as in the emulator test) every place must show nothing
+  const strict = proxyOn || res[0].policy === 'relay';
+  const table = document.createElement('table');
+  table.innerHTML = '<thead><tr><th scope="col">المكان</th><th scope="col">النتيجة</th></tr></thead>';
+  const body = document.createElement('tbody'); table.appendChild(body);
+  let safe = 0; let leaks = 0;
+  PLACES.forEach(([k, label], i) => {
+    const r = res[i]; const j = judge(r);
+    say(k + ' policy=' + (r.policy || '-') + ' open=' + j.open + ' real=' + (j.addrs.join(',') || '-') + (r.err ? ' err=' + r.err : ''));
+    let v; let cls;
+    if (r.err) { v = r.err === 'no-window' ? 'لم تُفتح النافذة، فلم يُفحص هذا المكان' : 'تعذّر الفحص هنا (' + r.err + ')'; cls = 'warn'; }
+    else if (j.addrs.length) { leaks++; v = strict ? 'تسريب: ظهر عنوان حقيقي' : 'ظهر عنوانك، كما يظهر لكل موقع بلا وسيط'; cls = strict ? 'bad' : 'warn'; }
+    else if (j.open) { v = strict ? 'غير محمي: لم يُفرض المرور عبر الوسيط هنا (لم يظهر عنوان حقيقي هذه المرة)' : 'لم يظهر عنوان حقيقي'; cls = strict ? 'bad' : 'warn'; }
+    else { safe++; v = strict ? 'محمي: لم يظهر أي عنوان' : 'لم يظهر أي عنوان'; cls = 'ok'; }
+    body.appendChild(row(label, v, cls, j.addrs));
+  });
+  say('result proxy=' + (proxyOn ? PROXY : 'off') + ' strict=' + strict + ' protected=' + safe + '/' + PLACES.length + ' leaks=' + leaks);
+  const sum = document.createElement('p'); sum.id = 'sum';
+  if (!strict) { sum.textContent = 'الوسيط مطفأ: شغّله من الإعدادات ← الخصوصية والحماية ← الوسيط، ثم أعد الفحص.'; sum.className = 'warn'; }
+  else if (safe === PLACES.length) { sum.textContent = 'محمي في الأماكن الخمسة: لم يظهر عنوانك الحقيقي.'; sum.className = 'ok'; }
+  else { sum.textContent = 'محمي في ' + safe + ' من ' + PLACES.length + ' فقط. شارك تقرير الهاتف من الإعدادات ← التشخيص.'; sum.className = 'bad'; }
+  $('out').replaceChildren(sum, table);
+  $('go').disabled = false; $('go').textContent = 'أعد الفحص';
+}
+$('go').addEventListener('click', () => { start().catch((e) => say('error ' + e.name + ': ' + e.message)); });
+say('ready proxy=' + (proxyOn ? PROXY : 'off'));
+</script>
+</body></html>

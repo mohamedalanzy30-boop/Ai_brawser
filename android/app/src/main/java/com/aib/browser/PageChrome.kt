@@ -133,7 +133,11 @@ internal class PageChrome(private val a: MainActivity, private val owner: WebVie
         val msg = m.message()
         val noise = msg.startsWith("Permissions policy violation") || msg.contains("VerifyEachNodeIsAssignedToAnEp") || msg.startsWith("ResizeObserver loop")
         a.htmlInsteadOfFile(msg)
-        if (a.webTest != 0 && msg.startsWith("[AIB] webtest ")) android.util.Log.i("AIBWebTest", msg) // the emulator script reads these
+        if (a.webTest != 0 && (msg.startsWith("[AIB] webtest ") || msg.startsWith("[AIB] rtcleak "))) android.util.Log.i("AIBWebTest", msg) // the emulator script reads these
+        // the WebRTC leak test's lines, from the app's own page only (any page can print "[AIB] rtcleak"): the log and the phone report
+        if (msg.startsWith("[AIB] rtcleak ") && m.sourceId().startsWith(RTCLEAK_URL) && owner.url?.startsWith(RTCLEAK_URL) == true) {
+            a.addLog("[AIB] WebRTC leak test: " + msg.removePrefix("[AIB] rtcleak ")); return true
+        }
         if (!noise && (msg.startsWith("[AIB]") || m.messageLevel() == ConsoleMessage.MessageLevel.ERROR)) a.addLog("[${m.messageLevel()}] $msg (${m.sourceId().substringAfterLast('/')}:${m.lineNumber()})")
         return true
     }

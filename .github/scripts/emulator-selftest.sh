@@ -95,6 +95,44 @@ done
 echo "::notice::WebView test: injection in kept windows: $(grep -E '^(srcdoc|blob) ' "$G" | sed 's/ tap=.* inj=/ inj=/' | tr '\n' ' ')"
 [ "$status" = 0 ] && echo "WebView test passed"
 
+# ---------------- WebRTC leak test page (plan 5.1) ----------------
+# The page a user opens from Settings > Diagnostics (assets/rtcleak.html), opened here through the door with aib_rtcleak. Lines:
+# "<place> policy=relay|all open=<candidates> real=<addresses>|-" for page, blank, srcdoc, blob and popup, then "result ...". With
+# the guards as with a proxy (relay-only) every place must show no candidate and no address; with the guards left out the same page
+# must see WebRTC open in every place, or the first run proves nothing. What the runner's network answers without the guard (a STUN
+# reply, a host candidate) is information only: a runner may not reach the STUN server. engine-tests/rtcleak.js has the fake STUN.
+rtcleak() { # <label> [more am arguments]
+  local label=$1; shift
+  local lines="$OUT/rtcleak-$label.txt" size w h y
+  adb shell am force-stop "$PKG"; adb logcat -c || true
+  adb shell am start -W -n "$PKG/.ShellStart" --ez aib_webtest true --ez aib_rtcleak true "$@" > /dev/null
+  said() { adb logcat -d -v raw -s AIBWebTest:V | grep -q "rtcleak $1"; }
+  for ((t = 0; t < 60; t++)); do said "ready" && break; sleep 1; done
+  size=$(adb shell wm size | tr -d '\r' | sed -n 's/.*: *\([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -n 1)
+  w=${size% *}; h=${size#* }
+  # the button fills the middle of the page; a tap on the line above it does nothing, so a little lower until the page starts
+  for y in 50 62 74; do adb shell input tap $((w / 2)) $((h * y / 100)); sleep 2; said "start" && break; done
+  for ((t = 0; t < 45; t++)); do said "result" && break; sleep 1; done
+  adb logcat -d -v raw -s AIBWebTest:V | tr -d '\r' | sed -n 's/.*\[AIB\] rtcleak //p' > "$lines"
+  adb exec-out screencap -p > "$OUT/rtcleak-$label.png" || true
+  adb logcat -d -v time > "$OUT/rtcleak-$label-logcat.txt" || true
+  echo "----- WebRTC leak test page, $label -----"; cat "$lines"
+  { echo "## WebRTC leak test page, $label"; echo '```'; cat "$lines"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+}
+before=$status
+rtcleak guards
+rtcleak noguard --ez aib_webtest_noguard true
+RG="$OUT/rtcleak-guards.txt"; RN="$OUT/rtcleak-noguard.txt"
+rfail() { echo "::error::WebRTC leak test page: $1"; status=1; }
+for p in page blank srcdoc blob popup; do
+  grep -qx "$p policy=relay open=0 real=-" "$RG" || rfail "$p was not protected with the guards: $(grep "^$p " "$RG" || echo 'no line')"
+  grep -qE "^$p policy=all open=[0-9]+ real=\S+\$" "$RN" || rfail "with the guards left out, $p did not show WebRTC open: $(grep "^$p " "$RN" || echo 'no line')"
+done
+grep -qx "result proxy=off strict=true protected=5/5 leaks=0" "$RG" || rfail "the result with the guards: $(grep '^result ' "$RG" || echo 'no line')"
+grep -qE "^result proxy=off strict=false protected=[0-5]/5 leaks=[0-5]\$" "$RN" || rfail "the result without the guards: $(grep '^result ' "$RN" || echo 'no line')"
+echo "::notice::WebRTC leak test page without the guards (the runner's network, information): $(grep -E '^(page|result) ' "$RN" | tr '\n' ' ')"
+[ "$status" = "$before" ] && echo "WebRTC leak test page passed"
+
 # ---------------- player test (plan 4) ----------------
 # The film (made by the workflow from the self-test clip: two audio languages, ara and eng) is served from this machine; the
 # emulator reaches it at its own 127.0.0.1 through adb reverse. The player plays it a few seconds and switches to the Arabic

@@ -205,6 +205,7 @@ internal fun MainActivity.showSettings() {
             link("سجل المشاكل", ActionLog.count().let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showProblems() }
             link("سجل الأخطاء (للنسخ)") { dlg.dismiss(); showLog() }
             link("اختبار الذكاء الاصطناعي") { dlg.dismiss(); openSelfTest() }
+            link("فحص تسريب WebRTC") { dlg.dismiss(); newTab(RTCLEAK_URL, true, false) }
             link("قياس جسر الإطارات (تجريبي)") { dlg.dismiss(); startFrameBridge(null) }
         }
         Ui.Group(this, col, "حول").apply {

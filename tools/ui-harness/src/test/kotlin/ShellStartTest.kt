@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 
 /**
- * The test switches from adb (aib_selftest, aib_webtest, aib_playtest, aib_framebridge) come only through the door ShellStart, an
+ * The test switches from adb (aib_selftest, aib_webtest, aib_rtcleak, aib_playtest, aib_framebridge) come only through the door ShellStart, an
  * activity-alias that needs DUMP (only adb's shell and the system hold it). Before plan 5.8 the browser believed the referrer,
  * and any app can write the shell's name there (Intent.EXTRA_REFERRER). On the debug build that the phone runs, that started the
  * WebView test without the tap guard and without the WebRTC guard, even with a proxy on.
@@ -78,13 +78,13 @@ class ShellStartTest {
         assertEquals("$namespace.ShellStart", SHELL_START)
         // every switch is read behind the door: the code that reads one of them also checks fromShell
         val src = java.io.File(repo, "android/app/src/main/java/com/aib/browser/MainActivity.kt").readText()
-        for (s in listOf("\"aib_selftest\"", "\"aib_webtest\"", "\"aib_playtest\"", "FrameBridgeProbe.EXTRA"))
+        for (s in listOf("\"aib_selftest\"", "\"aib_webtest\"", "\"aib_rtcleak\"", "\"aib_playtest\"", "FrameBridgeProbe.EXTRA"))
             for (line in src.lines().filter { s in it && !it.trimStart().startsWith("//") })
                 assertTrue("$s read without the door: $line", "fromShell" in line)
         assertFalse("the referrer is not proof", Regex("""referrer\??\.""").containsMatchIn(src))
         // the emulator script opens the door
         val script = java.io.File(repo, ".github/scripts/emulator-selftest.sh").readText()
         assertFalse(".MainActivity" in script)
-        assertEquals(3, Regex("""am start -W -n "\${'$'}PKG/\.ShellStart"""").findAll(script).count())
+        assertEquals(4, Regex("""am start -W -n "\${'$'}PKG/\.ShellStart"""").findAll(script).count())
     }
 }

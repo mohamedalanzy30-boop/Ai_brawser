@@ -40,6 +40,8 @@ import org.json.JSONObject
 internal const val ASSET_HOST = StartPage.HOST
 /** The WebView test page (debug builds only: assets/webtest.html is in src/debug), opened from adb, see [MainActivity.webTest]. */
 internal const val WEBTEST_URL = "https://$ASSET_HOST/webtest"
+/** Settings > التشخيص > «فحص تسريب WebRTC» (plan 5.1): assets/rtcleak.html, served by [PageClient] with the proxy's state. */
+internal const val RTCLEAK_URL = "https://$ASSET_HOST/rtcleak"
 /** The door for adb's test switches (the activity-alias in AndroidManifest.xml, which needs DUMP): see [MainActivity.onCreate]. */
 internal const val SHELL_START = "com.aib.browser.ShellStart"
 internal const val FILE_REQ = 41
@@ -104,6 +106,7 @@ class MainActivity : Activity() {
      * with both guards left out, which the page must notice. Results go to logcat, tag AIBWebTest.
      */
     internal var webTest = 0
+    private var webTestUrl = WEBTEST_URL
     internal fun addLog(line: String) = synchronized(logLines) {
         val last = logLines.lastOrNull()
         if (last != null && last.substringAfter(' ').replace(Regex(" ×\\d+$"), "") == line) {
@@ -433,6 +436,8 @@ class MainActivity : Activity() {
         // am start -n com.aib.browser/.ShellStart --ez aib_webtest true [--ez aib_webtest_noguard true]
         webTest = if (BuildConfig.DEBUG && fromShell && intent?.getBooleanExtra("aib_webtest", false) == true)
             (if (intent.getBooleanExtra("aib_webtest_noguard", false)) 2 else 1) else 0
+        // ... on the WebRTC leak test page instead of the WebView test page (plan 5.1): --ez aib_rtcleak true
+        webTestUrl = if (webTest != 0 && fromShell && intent.getBooleanExtra("aib_rtcleak", false)) RTCLEAK_URL else WEBTEST_URL
         // a wanted proxy goes into WebView before the first WebView loads anything (the first page below also waits for its confirmation)
         proxy.begin()
         // service workers fetch apart from the pages: their requests get the same lists and proxy gate (before the first WebView)
@@ -487,7 +492,7 @@ class MainActivity : Activity() {
         val link = intent?.dataString?.takeIf { !fromHistory && (it.startsWith("http://") || it.startsWith("https://")) }
         val start = {
             when {
-                webTest != 0 -> go(WEBTEST_URL)
+                webTest != 0 -> go(webTestUrl)
                 restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks the start page)
                 link != null -> openLinkAtStart(link)
                 safe -> openLinkAtStart(StartPage.URL)

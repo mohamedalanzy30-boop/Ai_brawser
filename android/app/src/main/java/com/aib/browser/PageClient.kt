@@ -45,6 +45,14 @@ internal fun assetMime(path: String): String? = when {
     path.startsWith("ort/ort-wasm-") && '/' !in path.substringAfter("ort/") && path.endsWith(".wasm") -> "application/wasm"
     else -> null
 }
+/** assets/rtcleak.html with the proxy's state written in (ready, applying, failed or off: [ProxyGate.Phase]) */
+internal fun rtcLeakPage(open: () -> java.io.InputStream): WebResourceResponse {
+    val state = ProxyNet.gate.phase.name.lowercase()
+    val html = try { open().use { it.readBytes().toString(Charsets.UTF_8) } }
+        catch (e: java.io.IOException) { return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), "".byteInputStream()) }
+    return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+        html.replace("'AIB_PROXY_STATE'", "'$state'").byteInputStream())
+}
 /** The answer to a page asking for the app file [path] (no leading "/"): a listed one from [open], anything else 404. */
 internal fun assetResponse(path: String, open: (String) -> java.io.InputStream): WebResourceResponse {
     val cors = mapOf("Access-Control-Allow-Origin" to "*")
@@ -83,6 +91,8 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         if (path == "webtest" && a.webTest != 0 && request.isForMainFrame) return try {
             WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), a.assets.open("webtest.html"))
         } catch (e: java.io.IOException) { WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), "".byteInputStream()) }
+        // the WebRTC leak test (plan 5.1; release builds too): the page learns the proxy's state from the app
+        if (path == "rtcleak" && request.isForMainFrame) return rtcLeakPage { a.assets.open("rtcleak.html") }
         if (path.startsWith("thumb/")) {
             val f = java.io.File(a.hist.thumbDir, path.substringAfter("thumb/"))
             val fromStart = request.requestHeaders["Referer"]?.let { StartPage.isStart(it) } == true
