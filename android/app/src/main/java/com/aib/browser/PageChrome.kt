@@ -217,7 +217,7 @@ internal fun MainActivity.showPopup(pw: WebView) {
     dlg.setOnDismissListener { pw.destroy() }
     // back steps back inside the sign-in pages first, then closes
     if (android.os.Build.VERSION.SDK_INT >= 33)
-        dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { if (pw.canGoBack()) pw.goBack() else dlg.dismiss() }
-    else dlg.setOnKeyListener { _, k, e -> if (k == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP && pw.canGoBack()) { pw.goBack(); true } else false }
+        dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { if (pw.canGoBack()) historyGo(-1, pw) else dlg.dismiss() }
+    else dlg.setOnKeyListener { _, k, e -> if (k == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP && pw.canGoBack()) { historyGo(-1, pw); true } else false }
     dlg.setContentView(col); dlg.show()
 }

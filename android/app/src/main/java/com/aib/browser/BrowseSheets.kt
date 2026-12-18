@@ -65,10 +65,10 @@ object BrowseSheets {
     }
 
     /** What the toggles show when a site has no rule of its own: the global settings. */
-    data class Globals(val adblock: Boolean, val enhance: Boolean, val dark: Boolean, val popups: Boolean = true)
+    data class Globals(val adblock: Boolean, val enhance: Boolean, val dark: Boolean, val popups: Boolean = true, val cookies: Boolean = true)
 
     /**
-     * Site settings (shield button in the address bar): the four switches for this site, camera / microphone / location,
+     * Site settings (shield button in the address bar): the switches for this site, camera / microphone / location,
      * and «الموقع لا يعمل؟». [onChange] stores the new policy; [reload] = the page must load again to show the change.
      */
     fun siteSettings(a: Activity, host: String, get: () -> SitePolicy, g: Globals, onChange: (SitePolicy, Boolean) -> Unit): Ui.Sheet {
@@ -81,6 +81,9 @@ object BrowseSheets {
                 toggle("تحسين الفيديو والصور بالذكاء الاصطناعي", p.enhance ?: g.enhance) { onChange(get().copy(enhance = it), true) }
                 toggle("الوضع الداكن", p.dark ?: g.dark) { onChange(get().copy(dark = it), true) }
                 toggle("السماح بكوكيز الطرف الثالث", p.thirdPartyCookies ?: true) { onChange(get().copy(thirdPartyCookies = it), true) }
+                toggle("إخفاء نوافذ الكوكيز", p.cookieBanner ?: g.cookies) { onChange(get().copy(cookieBanner = it), true) }
+                // off: no script of the site or of its frames runs (pages load faster, some do not work); null when on, as everywhere
+                toggle("السماح بـJavaScript", p.javascript ?: true) { onChange(get().copy(javascript = if (it) null else false), true) }
             }
             val labels = arrayOf("اسأل", "اسمح", "امنع")
             fun perm(title: String, v: Perm, set: (SitePolicy, Perm) -> SitePolicy) =

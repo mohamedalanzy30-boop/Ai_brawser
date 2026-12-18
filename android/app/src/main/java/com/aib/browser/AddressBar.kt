@@ -88,7 +88,7 @@ internal fun MainActivity.buildBottomBar(): LinearLayout {
                 swiped = true
                 // the back button sits on the left in English and on the right in Arabic: swiping toward it goes back
                 val towardBack = (e.x > x0) != (v.layoutDirection == View.LAYOUT_DIRECTION_RTL)
-                if (towardBack) goBackOnce() else if (web.canGoForward()) web.goForward()
+                if (towardBack) goBackOnce() else historyGo(1)
             }
             MotionEvent.ACTION_UP -> if (!swiped) v.performClick()
         }
@@ -104,7 +104,7 @@ internal fun MainActivity.buildBottomBar(): LinearLayout {
     // toolbar: back · forward · ✨ menu (long press: settings) · history · reload · tabs (48dp touch targets)
     val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     backBtn = Ui.icon(this, R.drawable.ic_back, Ui.ACTION, "رجوع") { goBackOnce() }.apply { setOnLongClickListener { showHistory(); true } }
-    fwdBtn = Ui.icon(this, R.drawable.ic_forward, Ui.ACTION, "تقدّم") { if (web.canGoForward()) web.goForward() }
+    fwdBtn = Ui.icon(this, R.drawable.ic_forward, Ui.ACTION, "تقدّم") { historyGo(1) }
     aiBtn = Ui.icon(this, R.drawable.ic_sparkle, Ui.ACTION, "القائمة") { showMenu() }.apply { setOnLongClickListener { showSettings(); true } }
     val hist = Ui.icon(this, R.drawable.ic_history, Ui.ACTION, "السجل") { showHistory() }
     val reload = Ui.icon(this, R.drawable.ic_reload, Ui.ACTION, "إعادة التحميل") { reloadPage() }

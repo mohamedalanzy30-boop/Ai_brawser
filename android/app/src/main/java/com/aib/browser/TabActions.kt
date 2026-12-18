@@ -48,6 +48,7 @@ internal fun MainActivity.showTab(t: TabInfo): Boolean {
         w.onResume()
     }
     val host = Uri.parse(w.url ?: t.url).host
+    if (restored) applySite(w, host) // a saved page loads again without shouldOverrideUrlLoading: its site's rules (JavaScript) before it commits
     pageHost = host; tabs.setHost(w, host); pageUrl = w.url; pageTitle = w.title ?: ""
     videoPlaying = false; keepScreenOn(false); updatePipParams()
     progress.visibility = View.GONE; refresher.isRefreshing = false
@@ -189,7 +190,7 @@ internal fun MainActivity.showBookmarks() {
 internal fun MainActivity.showSiteSettings() {
     val host = Uri.parse(web.url ?: "").host
     if (host == null || !isWebPage(web.url)) { snack("افتح موقعاً أولاً"); return }
-    BrowseSheets.siteSettings(this, host.removePrefix("www."), get = { policy(host) }, g = BrowseSheets.Globals(adblockOn, on("enabled"), on("dark"), on("popups"))) { p, reload ->
+    BrowseSheets.siteSettings(this, host.removePrefix("www."), get = { policy(host) }, g = BrowseSheets.Globals(adblockOn, on("enabled"), on("dark"), on("popups"), on("cookies"))) { p, reload ->
         setPolicy(host, p)
         if (reload) web.reload()
     }.show()

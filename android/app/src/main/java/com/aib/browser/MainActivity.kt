@@ -209,10 +209,13 @@ class MainActivity : Activity() {
     internal fun enhanceFor(host: String?) = policy(host).enhance ?: on("enabled")
     /** third-party cookies stay allowed unless a site is set to block them: embedded movie players and sign-in need them */
     private fun thirdPartyFor(host: String?) = policy(host).thirdPartyCookies ?: true
-    /** Dark mode, third-party cookies and mobile / desktop site for the page about to load in [w] (set on every navigation). */
+    /** «السماح بـJavaScript» of the site; the app's own pages (start page, leak test, licenses) always run theirs */
+    internal fun jsFor(host: String?) = host == StartPage.HOST || policy(host).javascript != false
+    /** Dark mode, third-party cookies, JavaScript and mobile / desktop site for the page about to load in [w] (set on every navigation). */
     internal fun applySite(w: WebView, host: String?) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, darkFor(host))
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, thirdPartyFor(host))
+        jsFor(host).let { if (w.settings.javaScriptEnabled != it) w.settings.javaScriptEnabled = it } // (every frame of the page, the app's scripts too)
         applyDesktop(w, policy(host).desktop == true)
     }
 
@@ -755,6 +758,14 @@ class MainActivity : Activity() {
      * same address as the current page or an ad host.
      */
     private var lastBack = 0L
+    /** Back / forward [steps] entries in [w]. The rules of the page that comes back are set first (JavaScript, desktop site):
+     *  such a load asks no shouldOverrideUrlLoading, and set at onPageStarted they come too late for the first scripts. */
+    internal fun historyGo(steps: Int, w: WebView = web) {
+        val list = w.copyBackForwardList(); val i = list.currentIndex + steps
+        if (steps == 0 || i < 0 || i >= list.size) return
+        applySite(w, Uri.parse(list.getItemAtIndex(i).url).host)
+        w.goBackOrForward(steps)
+    }
     internal fun goBackOnce(): Boolean {
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastBack < 450) return true
@@ -774,7 +785,7 @@ class MainActivity : Activity() {
         // only copies of this page (redirects) or ads behind it: nothing to go back to, so this press leaves the browser
         // (stepping to entry 0 anyway looked like a press that did nothing)
         if (i < 0) return false
-        web.goBackOrForward(i - cur)
+        historyGo(i - cur)
         return true
     }
     /** One back press: one step back, or the browser is left (see [leaveApp]). */
@@ -814,7 +825,10 @@ class MainActivity : Activity() {
                 try {
                     p.unmarshall(bytes, 0, bytes.size); p.setDataPosition(0)
                     val b = Bundle.CREATOR.createFromParcel(p)
-                    if (web.restoreState(b) != null && web.copyBackForwardList().size > 0) { addLog("[AIB] session restored: ${web.url}"); return true }
+                    if (web.restoreState(b) != null && web.copyBackForwardList().size > 0) {
+                        applySite(web, Uri.parse(web.url ?: "").host) // a restored page asks no shouldOverrideUrlLoading: its site's rules (JavaScript) before it commits
+                        addLog("[AIB] session restored: ${web.url}"); return true
+                    }
                 } finally { p.recycle() }
             }
         } catch (x: Exception) { addLog("[AIB] session restore failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "استعادة الجلسة", ActionLog.describe(x)) }
