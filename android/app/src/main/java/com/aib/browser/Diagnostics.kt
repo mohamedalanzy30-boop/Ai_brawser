@@ -21,18 +21,54 @@ import androidx.webkit.WebViewCompat
  * that failed, and the repair of a stale page whose files come back as HTML. */
 
 internal fun MainActivity.logText(): String {
+    val pl = synchronized(PlayerActivity.log) { PlayerActivity.log.joinToString("\n") }
+    return deviceText() + "config=${config()}\n" + browserText() + "url=${web.url}\n" +
+        synchronized(logLines) { logLines.joinToString("\n") } + (if (pl.isNotEmpty()) "\n--- native player ---\n$pl" else "")
+}
+
+/** The screen, the app, the phone and the WebView: the head of the technical log and of the phone report. */
+internal fun MainActivity.deviceText(): String {
     val wv = WebViewCompat.getCurrentWebViewPackage(this)
     @Suppress("DEPRECATION") val d = (if (android.os.Build.VERSION.SDK_INT >= 30) try { display } catch (e: Exception) { null } else null) ?: windowManager.defaultDisplay
     @Suppress("DEPRECATION") val hdrTypes = if (android.os.Build.VERSION.SDK_INT >= 34) d.mode.supportedHdrTypes else d.hdrCapabilities?.supportedHdrTypes
     val hdr = hdrTypes?.takeIf { it.isNotEmpty() }?.joinToString { when (it) { 1 -> "DolbyVision"; 2 -> "HDR10"; 3 -> "HLG"; 4 -> "HDR10+"; else -> "$it" } } ?: "none"
     val size = if (android.os.Build.VERSION.SDK_INT >= 30) windowManager.maximumWindowMetrics.bounds.let { "${it.width()}x${it.height()}" }
         else @Suppress("DEPRECATION") android.util.DisplayMetrics().also { d.getRealMetrics(it) }.let { "${it.widthPixels}x${it.heightPixels}" }
-    val head = "display=$size dpi=${resources.displayMetrics.densityDpi} refresh=${Math.round(d.refreshRate)}Hz hdr=$hdr\n" +
-        "AI Browser ${packageManager.getPackageInfo(packageName, 0).versionName} | ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) | WebView ${wv?.versionName}\n" +
-        "config=${config()}\nadblock=${if (adblockOn) "on" else "off"} hosts=${adHosts.size} adult=${adultHosts.size} blocked=$blocked popups=$popupsBlocked\n" +
-        "tabs=${tabs.list.size} live=${tabs.liveViews().size}/${tabs.limit} sites=${policies.map.size}\nurl=${web.url}\n"
-    val pl = synchronized(PlayerActivity.log) { PlayerActivity.log.joinToString("\n") }
-    return head + synchronized(logLines) { logLines.joinToString("\n") } + (if (pl.isNotEmpty()) "\n--- native player ---\n$pl" else "")
+    return "display=$size dpi=${resources.displayMetrics.densityDpi} refresh=${Math.round(d.refreshRate)}Hz hdr=$hdr\n" +
+        "AI Browser ${packageManager.getPackageInfo(packageName, 0).versionName} | ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) | WebView ${wv?.versionName}\n"
+}
+
+/** Blocking counters and tabs (no addresses). */
+internal fun MainActivity.browserText() = "adblock=${if (adblockOn) "on" else "off"} hosts=${adHosts.size} adult=${adultHosts.size} blocked=$blocked popups=$popupsBlocked\n" +
+    "tabs=${tabs.list.size} live=${tabs.liveViews().size}/${tabs.limit} sites=${policies.map.size}\n"
+
+/** The text of the phone report ([PhoneReport]): read when the person taps share; the files are a few KB each. */
+internal fun MainActivity.phoneReport(): String {
+    val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+    fun file(name: String): String? = try {
+        java.io.File(filesDir, name).takeIf { it.exists() }?.let { "(${fmt.format(java.util.Date(it.lastModified()))})\n${it.readText()}" }
+    } catch (e: Exception) { null }
+    val pi = try { packageManager.getPackageInfo(packageName, 0) } catch (e: Exception) { null }
+    val code = pi?.let { if (android.os.Build.VERSION.SDK_INT >= 28) it.longVersionCode else @Suppress("DEPRECATION") it.versionCode.toLong() }
+    val soc = if (android.os.Build.VERSION.SDK_INT >= 31) "${android.os.Build.SOC_MANUFACTURER} ${android.os.Build.SOC_MODEL}" else android.os.Build.HARDWARE
+    val player = synchronized(PlayerActivity.log) { PlayerActivity.log.joinToString("\n") }.ifEmpty { null }
+    return PhoneReport.compose(listOf(
+        PhoneReport.Section("الجهاز", "report ${fmt.format(java.util.Date())} | build $code | soc=$soc board=${android.os.Build.BOARD}\n" + deviceText()),
+        PhoneReport.Section("الذكاء الاصطناعي", MediaGlue.profileText(this) + "\nconfig=${config()}"),
+        PhoneReport.Section("المتصفح", browserText() + "الوسيط: " + proxy.statusLabel() + (proxy.problemText()?.let { "\n$it" } ?: "")),
+        PhoneReport.Section("آخر اختبار ذاتي", file("selftest.txt")),
+        PhoneReport.Section("سجل المشاكل (الأحدث أولاً)", ActionLog.text(ActionLog.list()), newestFirst = true),
+        PhoneReport.Section(if (player != null) "المشغّل (هذه الجلسة)" else "المشغّل (آخر تشغيل)", player ?: file("player-last.txt")),
+        PhoneReport.Section("آخر التشغيلات (الأحدث آخراً)", file("films.txt")),
+        PhoneReport.Section("الذاكرة", file("mem-last.txt")),
+        PhoneReport.Section("السجل التقني", synchronized(logLines) { logLines.joinToString("\n") }),
+    ))
+}
+
+/** One tap: the share sheet with the phone report (the person picks where it goes; "Copy" is in the sheet). */
+internal fun MainActivity.sharePhoneReport() {
+    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "AI Browser: تقرير الهاتف")
+        .putExtra(Intent.EXTRA_TEXT, phoneReport()), "مشاركة تقرير الهاتف"))
 }
 
 internal fun MainActivity.showLog() {

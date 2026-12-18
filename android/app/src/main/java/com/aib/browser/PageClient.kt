@@ -26,6 +26,9 @@ internal fun docKey(url: String?, query: Boolean = true): String {
         (if (query && u.encodedQuery != null) "?${u.encodedQuery}" else "")
 }
 
+/** The site's name in the problems log: its host without "www." (the start of the address when it has no host). */
+internal fun siteName(u: Uri): String = u.host?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotEmpty() } ?: u.toString().take(60)
+
 internal class PageClient(private val a: MainActivity) : WebViewClient() {
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         a.proxy.block(request, view)?.let { return it } // fail closed: a wanted proxy that is not in force means no page goes out (explanation page instead)
@@ -73,8 +76,8 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
     }
     override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
         if (req.isForMainFrame || req.url.host == ASSET_HOST) a.addLog("[LOAD ERROR] ${req.url} -> ${err.description}")
-        // a page that a button opened and that failed is that button's problem (pages failing on their own are not logged)
-        if (req.isForMainFrame) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, it, "الصفحة لم تفتح: ${err.description} (${err.errorCode})\n${req.url.host}") }
+        // a page that a button opened and that failed is logged under the site, with the button in the detail (pages failing on their own are not logged)
+        if (req.isForMainFrame) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, siteName(req.url), "الصفحة لم تفتح: ${err.description} (${err.errorCode})\nبعد «$it»") }
         // the site has no working https: open its plain http page (old sites, some movie mirrors)
         val host = req.url.host
         // only when https itself cannot be reached or negotiated: a DNS failure, a timeout or a flaky network says nothing about https
@@ -117,7 +120,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
     override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, resp: WebResourceResponse) {
         if (resp.responseHeaders?.containsKey(ProxyRuntime.BLOCK_HEADER) == true) return // our own "proxy not ready" page, not a site's error
         if (req.url.host == ASSET_HOST || req.isForMainFrame) a.addLog("[HTTP ${resp.statusCode}] ${req.url}")
-        if (req.isForMainFrame && resp.statusCode >= 400) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, it, "الموقع ردّ بخطأ ${resp.statusCode}\n${req.url.host}") }
+        if (req.isForMainFrame && resp.statusCode >= 400) ActionLog.recentAction(10_000)?.let { ActionLog.problem(ActionLog.Kind.FAIL, siteName(req.url), "الموقع ردّ بخطأ ${resp.statusCode}\nبعد «$it»") }
     }
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         a.addLog("[CRASH] WebView renderer gone, didCrash=${detail.didCrash()}")

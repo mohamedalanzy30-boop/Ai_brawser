@@ -52,6 +52,9 @@ object MediaGlue {
     /** Data saver: the saved device profile measured 360p neural SR within the 24 fps budget (DeviceProfile.realtime). */
     fun realtime360(ctx: Context): Boolean = try { DeviceProfiles.current(ctx).realtime(640, 360) } catch (e: Throwable) { false }
 
+    /** The device profile as saved (chip, NPU version, measured model times), for the phone report. */
+    fun profileText(ctx: Context): String = try { DeviceProfiles.current(ctx).encode().trimEnd() } catch (e: Throwable) { "device profile: $e" }
+
     /** Settings: player mode + «المعالج العصبي» (device profile, NPU pack in builds made with -Ppacks=true). */
     fun settings(a: Activity, col: LinearLayout) {
         val prefs = a.getSharedPreferences("enhance", Context.MODE_PRIVATE)
