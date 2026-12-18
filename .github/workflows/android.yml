@@ -24,8 +24,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # the release job publishes when the debug APK was built, verified and uploaded (that upload's outcome), even if a later
-    # check of this job (unit tests, lint, release build, packs) fails
+    # the release job publishes only when this whole job passed (unit tests, lint, release build and packs too) and the debug
+    # APK was built, verified and uploaded (that upload's outcome)
     outputs:
       apk: ${{ steps.apk-upload.outcome }}
     steps:
@@ -136,8 +136,7 @@ jobs:
         with:
           name: ai-browser-debug-apk
           path: ${{ runner.temp }}/apk/ai-browser-debug.apk
-      # JVM unit tests of every module (their result does not gate the release job: a failing test never holds back the phone
-      # download Basil asked for)
+      # JVM unit tests of every module (a failing test holds back the phone download: plan 1.3)
       - name: Unit tests (all modules)
         working-directory: android
         run: gradle --no-daemon testDebugUnitTest
@@ -277,11 +276,14 @@ jobs:
     uses: ./.github/workflows/engine-tests.yml
 
   # the phone download: only when Basil runs the workflow by hand (Actions -> Build Android APK -> Run workflow); pushes and pull
-  # requests only check that the app builds. Published only after the engine tests passed and once the debug APK was built,
-  # verified (apksigner) and uploaded. The only job with write access, and it runs no code from the repository.
+  # requests only check that the app builds. Published only when every check of the run passed (the build job with its unit
+  # tests, lint and release build, the UI harness, the emulator self-test, the engine tests) and the debug APK was built,
+  # verified (apksigner) and uploaded. A run from main replaces `latest`, the phone download; a run from any other branch
+  # replaces `preview` and leaves `latest` alone (plan 1.3). The only job with write access, and it runs no code from the
+  # repository.
   release:
-    needs: [build, engine-tests]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.engine-tests.result == 'success' && needs.build.outputs.apk == 'success' }}
+    needs: [build, ui-harness, selftest-emulator, engine-tests]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.build.result == 'success' && needs.build.outputs.apk == 'success' && needs.ui-harness.result == 'success' && needs.selftest-emulator.result == 'success' && needs.engine-tests.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -297,24 +299,26 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
           REPO: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
+          # main is the phone download; a run from any other branch (or a tag) goes to `preview` and never touches `latest`
+          TAG: ${{ github.ref == 'refs/heads/main' && 'latest' || 'preview' }}
         run: |
           APK="$RUNNER_TEMP/apk/ai-browser-debug.apk"
           # the built commit exists only in this repository: in the download repo the tag stays on that repo's own commit
           TARGET=(); if [ "$REPO" = "$GITHUB_REPOSITORY" ]; then TARGET=(--target "$GITHUB_SHA"); fi
-          TITLE="AI Browser (debug APK)"
+          TITLE="AI Browser (debug APK)"; if [ "$TAG" != latest ]; then TITLE="AI Browser preview (debug APK, $GITHUB_REF_NAME)"; fi
           # the release keeps its date now that it is no longer re-created, so the notes say which build is the download
-          NOTES="Debug build for Android. Install and allow unknown sources. Run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA."
-          if ! gh release view latest --repo "$REPO" > /dev/null 2>&1; then
-            gh release create latest "$APK" --repo "$REPO" "${TARGET[@]}" --title "$TITLE" --notes "$NOTES" --prerelease
-            echo "APK: https://github.com/$REPO/releases/download/latest/ai-browser-debug.apk"; exit 0
+          NOTES="Debug build for Android. Install and allow unknown sources. Channel $TAG, branch $GITHUB_REF_NAME, run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA."
+          if ! gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
+            gh release create "$TAG" "$APK" --repo "$REPO" "${TARGET[@]}" --title "$TITLE" --notes "$NOTES" --prerelease
+            echo "APK: https://github.com/$REPO/releases/download/$TAG/ai-browser-debug.apk"; exit 0
           fi
           # swap the APK in place (deleting and re-creating the release left no download link for the whole upload, and none at
           # all when creating failed): upload under a temporary name, move the old file aside, give the new one the real name
           # (the old one goes back if that fails), only then delete the old one. The link is missing only between the two renames
           # (asset names are unique, so they cannot be swapped in one call)
           cp "$APK" "$RUNNER_TEMP/apk/ai-browser-debug.new.apk"
-          gh release upload latest "$RUNNER_TEMP/apk/ai-browser-debug.new.apk" --clobber --repo "$REPO"
-          ASSETS=$(gh api "repos/$REPO/releases/tags/latest" --jq '.assets[] | "\(.id) \(.name)"')
+          gh release upload "$TAG" "$RUNNER_TEMP/apk/ai-browser-debug.new.apk" --clobber --repo "$REPO"
+          ASSETS=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[] | "\(.id) \(.name)"')
           asset() { echo "$ASSETS" | awk -v n="$1" '$2 == n {print $1}'; }
           NEW=$(asset ai-browser-debug.new.apk); OLD=$(asset ai-browser-debug.apk); STALE=$(asset ai-browser-debug.old.apk)
           test -n "$NEW"
@@ -332,8 +336,8 @@ jobs:
           # the tag still pointed at the commit of the first release: move it to the commit this APK was built from
           # (a warning only: the new APK is already the download)
           if [ ${#TARGET[@]} -gt 0 ]; then
-            gh api -X PATCH "repos/$REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
-              || echo "::warning::could not move tag latest to $GITHUB_SHA"
+            gh api -X PATCH "repos/$REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true > /dev/null \
+              || echo "::warning::could not move tag $TAG to $GITHUB_SHA"
           fi
-          gh release edit latest --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease
-          echo "APK: https://github.com/$REPO/releases/download/latest/ai-browser-debug.apk"
+          gh release edit "$TAG" --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease
+          echo "APK: https://github.com/$REPO/releases/download/$TAG/ai-browser-debug.apk"
