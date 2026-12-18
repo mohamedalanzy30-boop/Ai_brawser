@@ -303,11 +303,17 @@ jobs:
     timeout-minutes: 15 # usually under a minute
     permissions:
       contents: write
+      pull-requests: read # the notes list the pull requests in this build (tools/release_notes.sh)
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ai-browser-debug-apk
           path: ${{ runner.temp }}/apk
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: tools/release_notes.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       # The source repo can be private: with the RELEASE_TOKEN secret (fine-grained token, Contents: read and write on that repo
       # only) the APK goes to the public download-only repo DOWNLOAD_REPO (repository variable, default below); without the
       # secret it goes to this repo's own release, as before.
@@ -317,13 +323,20 @@ jobs:
           REPO: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
           # main is the phone download; a run from any other branch (or a tag) goes to `preview` and never touches `latest`
           TAG: ${{ github.ref == 'refs/heads/main' && 'latest' || 'preview' }}
+          # this repository's own token reads its history for the notes (RELEASE_TOKEN may reach only the download repo)
+          SOURCE_TOKEN: ${{ github.token }}
         run: |
           APK="$RUNNER_TEMP/apk/ai-browser-debug.apk"
           # the built commit exists only in this repository: in the download repo the tag stays on that repo's own commit
           TARGET=(); if [ "$REPO" = "$GITHUB_REPOSITORY" ]; then TARGET=(--target "$GITHUB_SHA"); fi
           TITLE="AI Browser (debug APK)"; if [ "$TAG" != latest ]; then TITLE="AI Browser preview (debug APK, $GITHUB_REF_NAME)"; fi
-          # the release keeps its date now that it is no longer re-created, so the notes say which build is the download
+          # the release keeps its date now that it is no longer re-created, so the notes say which build is the download.
+          # The previous build's commit is the first "commit <sha>" of the notes being replaced (in a download repo the tag
+          # does not move); the pull requests merged since then follow (the script never fails: it says so in one line)
+          PREV=$(gh api "repos/$REPO/releases/tags/$TAG" --jq .body 2>/dev/null | grep -oE 'commit [0-9a-f]{40}' | head -n 1 | cut -d' ' -f2 || true)
+          CHANGES=$(GH_TOKEN="$SOURCE_TOKEN" bash tools/release_notes.sh "$GITHUB_REPOSITORY" "$PREV" "$GITHUB_SHA" || echo "Changes since the previous build: could not be read.")
           NOTES="Debug build for Android. Install and allow unknown sources. Channel $TAG, branch $GITHUB_REF_NAME, run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA."
+          NOTES+=$'\n\n'"$CHANGES"
           if ! gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
             gh release create "$TAG" "$APK" --repo "$REPO" "${TARGET[@]}" --title "$TITLE" --notes "$NOTES" --prerelease
             echo "APK: https://github.com/$REPO/releases/download/$TAG/ai-browser-debug.apk"; exit 0
