@@ -44,6 +44,9 @@ internal const val FILE_REQ = 41
 internal const val PLAYER_REQ = 42
 /** storage permission for downloads on Android 8-9 (43 is PermissionGate.REQ) */
 internal const val STORAGE_REQ = 44
+/** «تصدير بياناتك» / «استيراد من ملف»: the file the person picked (DataBackup.kt) */
+internal const val EXPORT_REQ = 45
+internal const val IMPORT_REQ = 46
 
 class MainActivity : Activity() {
     /** The WebView of the tab on screen (all tabs: [tabs]; every WebView is set up by [setupWebView]). */
@@ -111,7 +114,8 @@ class MainActivity : Activity() {
     }
 
     /* ======================= settings ======================= */
-    private val defaults = mapOf(
+    /** every switch of the settings sheet with its default (a backup file carries the ones changed by hand: DataBackup.kt) */
+    internal val defaults = mapOf(
         "enabled" to true, "neural" to true, "tone" to true, "images" to true,
         "autoNative" to true, "gestures" to false, "brightness" to false,
         "adblock" to true, "popups" to true, "blockNotice" to false, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
@@ -630,6 +634,10 @@ class MainActivity : Activity() {
             }
             // the page video continues from where the native player stopped (it plays again only if the native player failed)
             web.evaluateJavascript("window.__aibResume&&window.__aibResume($pos,$failed)", null)
+            return
+        }
+        if (requestCode == EXPORT_REQ || requestCode == IMPORT_REQ) {
+            data?.data?.takeIf { resultCode == RESULT_OK }?.let { if (requestCode == EXPORT_REQ) writeBackup(it) else readBackup(it) }
             return
         }
         if (requestCode == FILE_REQ) { fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data)); fileCallback = null; return }

@@ -170,6 +170,8 @@ internal fun MainActivity.showSettings() {
                     .setPositiveButton("مسح") { _, _ -> clearSiteData { Toast.makeText(this@showSettings, "تم مسح بيانات المواقع", Toast.LENGTH_SHORT).show() } }
                     .show()
             }
+            link("تصدير بياناتك إلى ملف") { dlg.dismiss(); exportData() }
+            link("استيراد بياناتك من ملف") { dlg.dismiss(); importData() }
         }
         Ui.Group(this, col, "محرك البحث", "محرّكا DuckDuckGo و Startpage لا يبنيان ملفاً عن عمليات بحثك.").segmented(engineLabels, engine()) { i -> prefs.edit().putInt("engine", i).apply() }
         Ui.Group(this, col, "بدون إنترنت").apply {

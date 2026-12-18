@@ -75,4 +75,24 @@ class SitePolicyTest {
         assertEquals(0, o.getJSONObject("a.com").getInt("ab")); assertEquals(1, o.getJSONObject("a.com").getInt("fp"))
         assertFalse(o.getJSONObject("a.com").has("dk"))
     }
+
+    @Test fun anImportedFileAddsRulesButCannotGrantPermissions() {
+        val phone = SitePolicies(mapOf(
+            "meet.example" to SitePolicy(camera = Perm.ALLOW, mic = Perm.ALLOW, dark = true),
+            "news.example" to SitePolicy(adblock = false)))
+        val file = mapOf(
+            "meet.example" to SitePolicy(camera = Perm.ASK, mic = Perm.BLOCK, dark = null, popups = false), // ask keeps the phone's allow
+            "evil.example" to SitePolicy(camera = Perm.ALLOW, mic = Perm.ALLOW, location = Perm.ALLOW),   // nothing granted: stays default
+            "maps.example" to SitePolicy(location = Perm.BLOCK, desktop = true),
+            "news.example" to SitePolicy(adblock = true))
+        val r = phone.imported(file)
+        assertEquals(SitePolicy(camera = Perm.ALLOW, mic = Perm.BLOCK, dark = true, popups = false), r.map["meet.example"])
+        assertFalse("a file cannot allow the camera", r.map.containsKey("evil.example"))
+        assertEquals(Perm.ASK, r.lookup("evil.example").camera)
+        assertEquals(SitePolicy(location = Perm.BLOCK, desktop = true), r.map["maps.example"])
+        assertEquals(true, r.map["news.example"]!!.adblock)
+        assertEquals("twice is the same as once", r.map, r.imported(file).map)
+        // read back from the JSON a backup file carries
+        assertEquals(r.map, phone.imported(file.mapValues { SitePolicy.fromJson(JSONObject(it.value.toJson().toString())) }).map)
+    }
 }

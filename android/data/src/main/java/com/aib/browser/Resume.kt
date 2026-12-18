@@ -32,6 +32,13 @@ object Resume {
         return o.keys().asSequence().map { k -> val j = o.getJSONObject(k); Item(k, j.optString("t"), j.optLong("p"), j.optLong("d"), j.optLong("ts")) }
             .sortedByDescending { it.ts }.toList()
     }
+    /** «تصدير بياناتك»: every entry as stored (page -> p, d, t, ts). */
+    fun json(c: Context): JSONObject = all(c)
+    /** «استيراد من ملف»: the file's films join these (Backup.mergeResume: the newer place of each film). */
+    fun add(c: Context, file: List<Backup.Watch>) {
+        if (file.isNotEmpty()) prefs(c).edit().putString("items", Backup.mergeResume(all(c), file).toString()).apply()
+    }
+
     /** Writes only when there was something to remove (the page player reports the end of a film every 1.5 s for 20 s). */
     fun remove(c: Context, page: String) {
         val o = all(c)

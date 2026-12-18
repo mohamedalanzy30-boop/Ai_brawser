@@ -9,7 +9,6 @@ data class Bookmark(val url: String, val title: String, val ts: Long)
 /** Bookmarks, newest first. One per page (the #fragment does not count). Pure: storage is [Bookmarks]. */
 class BookmarkList(items: List<Bookmark> = emptyList()) {
     val items: List<Bookmark> = items.toList()
-    private fun key(u: String) = u.substringBefore('#').trimEnd('/')
     fun contains(url: String?): Boolean = url != null && items.any { key(it.url) == key(url) }
     /** Adds (or moves to the top with the new title). */
     fun add(url: String, title: String, now: Long = System.currentTimeMillis()): BookmarkList =
@@ -20,6 +19,8 @@ class BookmarkList(items: List<Bookmark> = emptyList()) {
     fun toJson(): String = JSONArray().apply { for (b in items) put(JSONObject().put("u", b.url).put("t", b.title).put("d", b.ts)) }.toString()
 
     companion object {
+        /** one bookmark per page: the #fragment and a trailing / do not make another */
+        fun key(u: String) = u.substringBefore('#').trimEnd('/')
         fun fromJson(s: String?): BookmarkList {
             if (s.isNullOrBlank()) return BookmarkList()
             return try {

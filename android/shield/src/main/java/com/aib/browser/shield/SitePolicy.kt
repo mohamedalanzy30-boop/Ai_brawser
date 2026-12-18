@@ -77,6 +77,24 @@ class SitePolicies(val map: Map<String, SitePolicy> = emptyMap()) {
     }
     fun without(host: String?): SitePolicies = SitePolicies(LinkedHashMap(map).apply { remove(keyFor(host)) })
 
+    /**
+     * «استيراد من ملف»: [file]'s rules over these. A switch the file sets wins and one it leaves to the global setting keeps
+     * this phone's. A file cannot grant the camera, the microphone or the location: only its «block» comes in, and its
+     * «allow» keeps what the phone has (the site asks again).
+     */
+    fun imported(file: Map<String, SitePolicy>): SitePolicies {
+        val m = LinkedHashMap(map)
+        for ((k, f) in file) {
+            val cur = m[k] ?: SitePolicy()
+            fun perm(v: Perm, old: Perm) = if (v == Perm.BLOCK) Perm.BLOCK else old
+            val p = SitePolicy(f.adblock ?: cur.adblock, f.enhance ?: cur.enhance, f.dark ?: cur.dark, f.thirdPartyCookies ?: cur.thirdPartyCookies,
+                f.popups ?: cur.popups, f.antiFp ?: cur.antiFp, f.cookieBanner ?: cur.cookieBanner,
+                perm(f.camera, cur.camera), perm(f.mic, cur.mic), perm(f.location, cur.location), f.desktop ?: cur.desktop)
+            if (p.isDefault) m.remove(k) else m[k] = p
+        }
+        return SitePolicies(m)
+    }
+
     fun toJson(): JSONObject = JSONObject().apply { for ((k, v) in map) put(k, v.toJson()) }
 
     /**

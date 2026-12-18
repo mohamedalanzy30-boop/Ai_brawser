@@ -34,7 +34,7 @@ object App {
     @Suppress("UNCHECKED_CAST") fun <T> get(a: Any, n: String): T = fieldOf(a, n).get(a) as T
     fun set(a: Any, n: String, v: Any?) = fieldOf(a, n).set(a, v)
     /** the files MainActivity is split into: their functions are extension functions on it (static methods of FileKt) */
-    private val parts = listOf("AddressBar", "Blocking", "Diagnostics", "Downloads", "HistorySheet", "NativeHandoff", "PageChrome",
+    private val parts = listOf("AddressBar", "Blocking", "DataBackup", "Diagnostics", "Downloads", "HistorySheet", "NativeHandoff", "PageChrome",
         "PageClient", "ProxySheet", "Sheets", "TabActions", "TapGate").map { Class.forName("com.aib.browser.${it}Kt") }
     /** internal members carry the module in their JVM name (name$module), and so do the accessors of internal
      *  properties: setBarCollapsed$module is the setter of `barCollapsed`, not the function setBarCollapsed. So an exact
