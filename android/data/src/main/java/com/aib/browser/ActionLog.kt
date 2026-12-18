@@ -16,6 +16,7 @@ import java.io.File
  *  - SLOW     the button froze the screen for longer than [SLOW_MS], or what it started never finished
  *  - FALLBACK the AI part gave up and a weaker path took over (NPU model rejected or too slow...)
  *  - FREEZE   the screen stopped responding for 5 s or more while the app was open (Watchdog), with what it was stuck in
+ *  - INFO     not a fault, worth knowing: Android closed the app while it sat unseen in the background (ExitReport)
  *
  * Cost of a normal tap: one clock read before and after and a field write; nothing is allocated or written to disk.
  * Kept on the phone only (files/action-log.jsonl, last [MAX] problems); nothing is ever sent anywhere.
@@ -24,7 +25,7 @@ object ActionLog {
     enum class Kind(val ar: String, val color: Int) {
         CRASH("انهيار", 0xFFFF8A80.toInt()), ERROR("خطأ", 0xFFFF8A80.toInt()), FAIL("فشل", 0xFFFFB340.toInt()),
         NOOP("بدون نتيجة", 0xFFFFD60A.toInt()), SLOW("بطيء", 0xFFFFD60A.toInt()), FALLBACK("تراجع الذكاء", 0xFFA27BF5.toInt()),
-        FREEZE("تجمّد", 0xFFFF8A80.toInt());
+        FREEZE("تجمّد", 0xFFFF8A80.toInt()), INFO("معلومة", 0xFF3DA5F0.toInt());
         /** Kinds that mean the app itself broke (shown as a notice on the next start). */
         val severe get() = this == CRASH || this == FREEZE
     }
@@ -34,6 +35,7 @@ object ActionLog {
 
     const val MAX = 300
     const val SLOW_MS = 700L        // a tap that blocks the screen this long is felt as a freeze (Android's own limit is 5 s)
+    const val DETAIL_MAX = 1500     // characters kept of a problem's detail
     private const val REPEAT_MS = 10 * 60_000L
 
     private var file: File? = null
@@ -79,7 +81,7 @@ object ActionLog {
     /** Records a problem. Thread-safe; the same problem repeated within 10 minutes only raises its count. */
     fun problem(kind: Kind, action: String, detail: String) {
         val now = System.currentTimeMillis()
-        val d = detail.take(1500)
+        val d = detail.take(DETAIL_MAX)
         synchronized(entries) {
             load()
             val same = entries.lastOrNull { it.kind == kind && it.action == action && it.detail == d }

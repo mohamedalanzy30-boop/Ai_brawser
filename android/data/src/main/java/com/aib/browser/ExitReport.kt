@@ -36,12 +36,22 @@ object ExitReport {
     private val memLines = ArrayDeque<String>()
     fun noteMemory(line: String) {
         val d = dir ?: return
-        val snapshot = synchronized(memLines) {
-            memLines.addLast("${clock.format(java.util.Date())} $line"); while (memLines.size > 8) memLines.removeFirst()
-            memLines.joinToString("\n")
+        val at = clock.format(java.util.Date())
+        io.execute { // the app's own figures are read here, off the main thread
+            val snapshot = synchronized(memLines) {
+                memLines.addLast("$at $line, ${ownMemory()}"); while (memLines.size > 8) memLines.removeFirst()
+                memLines.joinToString("\n")
+            }
+            try { File(d, "mem-last.txt").writeText(snapshot) } catch (e: Exception) { }
         }
-        io.execute { try { File(d, "mem-last.txt").writeText(snapshot) } catch (e: Exception) { } }
     }
+
+    /** The app's own memory in MB: Java heap, native heap (ONNX Runtime / QNN, codecs, the page engine's share), graphics (GL textures, surfaces), total PSS. */
+    private fun ownMemory(): String = try {
+        val rt = Runtime.getRuntime(); val mi = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
+        val gfx = mi.getMemoryStat("summary.graphics")?.toLongOrNull()?.let { "${it shr 10}" } ?: "?"
+        "app java ${(rt.totalMemory() - rt.freeMemory()) shr 20}, native ${android.os.Debug.getNativeHeapAllocatedSize() shr 20}, graphics $gfx, pss ${mi.totalPss shr 10} MB"
+    } catch (e: Throwable) { "app memory ?" }
 
     /** Call once at start (after ActionLog.init): logs an abnormal end of the previous process, once. */
     fun check(c: Context) {
@@ -54,19 +64,31 @@ object ExitReport {
                 val am = app.getSystemService(ActivityManager::class.java) ?: return@Thread
                 val infos = am.getHistoricalProcessExitReasons(null, 0, 5).filter { it.timestamp > seen }
                 if (infos.isNotEmpty()) prefs.edit().putLong("seen", infos.maxOf { it.timestamp }).apply()
-                val bad = infos.filter { abnormal(it.reason) }.maxByOrNull { it.timestamp } ?: return@Thread
-                val player = try { File(app.filesDir, "player-last.txt").takeIf { it.lastModified() > bad.timestamp - 15 * 60_000L }?.readText() } catch (e: Exception) { null }
-                val inPlayer = player != null && !player.trimEnd().endsWith("[player] closed") // the player was open when the process died
-                ActionLog.problem(ActionLog.Kind.CRASH, if (inPlayer) "مشغّل الذكاء الاصطناعي" else "التطبيق", describe(bad, player))
+                // the newest end of each kind, oldest first: a crash is not hidden by a later close in the background
+                val ends = infos.mapNotNull { i -> verdict(i.reason, i.importance)?.let { it to i } }
+                    .groupBy({ it.first }, { it.second }).map { (k, l) -> k to l.maxBy { it.timestamp } }.sortedBy { it.second.timestamp }
+                for ((kind, end) in ends) {
+                    val player = try { File(app.filesDir, "player-last.txt").takeIf { it.lastModified() in (end.timestamp - 15 * 60_000L)..(end.timestamp + 60_000L) }?.readText() } catch (e: Exception) { null }
+                    val inPlayer = player != null && !player.trimEnd().endsWith("[player] closed") // the player was open when the process died
+                    ActionLog.problem(kind, if (inPlayer) "مشغّل الذكاء الاصطناعي" else "التطبيق", describe(end, kind, player))
+                }
             } catch (e: Throwable) { }
         }, "exit-report-check").start()
     }
 
+    /**
+     * What an end of the process means for the person. CRASH: the app's own code broke (Java or native crash, ANR, failed start), or Android
+     * closed it while it was on screen or heard (lack of memory...). INFO: Android closed it while it sat unseen in the background (cached),
+     * which happens to every app: nothing broke and the tabs come back. null: a normal end (closed by the person, an update, a restart...).
+     */
     @android.annotation.TargetApi(30)
-    private fun abnormal(reason: Int) = reason == ApplicationExitInfo.REASON_CRASH_NATIVE || reason == ApplicationExitInfo.REASON_CRASH ||
-        reason == ApplicationExitInfo.REASON_ANR || reason == ApplicationExitInfo.REASON_LOW_MEMORY ||
-        reason == ApplicationExitInfo.REASON_SIGNALED || reason == ApplicationExitInfo.REASON_INITIALIZATION_FAILURE ||
-        reason == ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE
+    fun verdict(reason: Int, importance: Int): ActionLog.Kind? = when (reason) {
+        ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR,
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> ActionLog.Kind.CRASH
+        ApplicationExitInfo.REASON_LOW_MEMORY, ApplicationExitInfo.REASON_SIGNALED, ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE ->
+            if (importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED) ActionLog.Kind.INFO else ActionLog.Kind.CRASH
+        else -> null
+    }
 
     @android.annotation.TargetApi(30)
     private fun reasonName(r: Int) = when (r) {
@@ -95,18 +117,49 @@ object ExitReport {
     } catch (e: Exception) { null }
 
     @android.annotation.TargetApi(30) // ApplicationExitInfo: check() returns early before Android 11
-    private fun describe(i: ApplicationExitInfo, player: String?): String {
+    private fun describe(i: ApplicationExitInfo, kind: ActionLog.Kind, player: String?): String {
         val sb = StringBuilder()
+        if (kind == ActionLog.Kind.INFO) {
+            sb.append("ليس عطلاً: أغلق أندرويد التطبيق وهو في الخلفية لا يظهر على الشاشة، وهذا يحدث لكل التطبيقات، وتعود تبويباتك حين تفتحه.")
+            if (i.reason == ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE) sb.append(" لكن هذا السبب يعني أنه استهلك المعالج أو البطارية في الخلفية أكثر من المسموح.")
+            sb.append('\n')
+        }
         sb.append("سبب الإغلاق: ").append(reasonName(i.reason)).append('\n')
         sb.append("الوقت: ").append(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(i.timestamp)))
         sb.append(" | status ").append(i.status).append(" | ").append(i.processName)
         sb.append(" | pss ").append(i.pss / 1024).append(" MB, rss ").append(i.rss / 1024).append(" MB\n")
         sb.append("حالة التطبيق عند الإغلاق: ").append(importanceName(i.importance)).append('\n')
-        i.description?.takeIf { it.isNotBlank() }?.let { sb.append("الوصف: ").append(it.take(400)).append('\n') }
-        if (i.reason == ApplicationExitInfo.REASON_LOW_MEMORY) memoryTail(i.timestamp)?.let { sb.append("آخر أحداث الذاكرة قبله:\n").append(it).append('\n') }
-        trace(i)?.let { sb.append("الأثر:\n").append(it).append('\n') }
-        if (player != null) sb.append("آخر ما كتبه المشغّل:\n").append(player.lines().takeLast(40).joinToString("\n"))
-        return sb.toString().trimEnd()
+        i.description?.takeIf { it.isNotBlank() }?.let { sb.append("الوصف: ").append(it.take(300)).append('\n') }
+        return compose(sb.toString(), memoryTail(i.timestamp), trace(i), player)
+    }
+
+    /**
+     * The report within [limit] characters (what the problems log keeps). The head first; a share is kept for the player's NEWEST lines
+     * (cutting the whole text at its end dropped exactly the lines written just before the process died); the start of the trace and the
+     * newest memory events take what is left of their own shares; then the player's lines fill the rest.
+     */
+    fun compose(head: String, memory: String?, trace: String?, player: String?, limit: Int = ActionLog.DETAIL_MAX): String {
+        val h = head.trimEnd().take(limit * 2 / 5)
+        val title = "\nآخر ما كتبه المشغّل:\n"
+        val keep = if (player.isNullOrBlank()) 0 else limit / 4 + title.length
+        var room = limit - h.length - keep
+        val t = fit(trace, minOf(520, room - 8), newest = false)?.let { "\nالأثر:\n$it" } ?: ""
+        room -= t.length
+        val m = fit(memory, minOf(360, room - 28), newest = true)?.let { "\nآخر أحداث الذاكرة قبله:\n$it" } ?: ""
+        room -= m.length
+        val p = fit(player, room + keep - title.length, newest = true)?.let { title + it } ?: ""
+        return (h + m + t + p).take(limit)
+    }
+
+    /** The whole lines of [text] (each at most 200 characters) that fit in [room]: the first ones, or with [newest] the last ones; "…" marks the lines left out. */
+    private fun fit(text: String?, room: Int, newest: Boolean): String? {
+        val all = text?.lines()?.filter { it.isNotBlank() }?.map { it.take(200) } ?: return null
+        val kept = ArrayList<String>(); var used = 2 // the "…" line
+        for (l in if (newest) all.asReversed() else all) { if (used + l.length + 1 > room) break; kept.add(l); used += l.length + 1 }
+        if (kept.isEmpty()) return null
+        if (newest) kept.reverse()
+        val body = kept.joinToString("\n")
+        return when { kept.size == all.size -> body; newest -> "…\n$body"; else -> "$body\n…" }
     }
 
     /** ANR: text traces (main thread part). Native crash: the tombstone is a protobuf; its readable strings hold the signal,
