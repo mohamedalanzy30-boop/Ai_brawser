@@ -31,6 +31,28 @@ internal fun siteName(u: Uri): String = u.host?.lowercase()?.removePrefix("www."
 /** the site a problem is logged under: a private tab's is never named (PrivateTabs) */
 internal fun MainActivity.siteOf(view: WebView, u: Uri): String = if (isPrivate(view)) "علامة خاصة" else siteName(u)
 
+/**
+ * The app's files a page may load from https://$ASSET_HOST/ (plan 5.5), with their type; any other path is 404. Before, every
+ * file of assets/ went to any site that asked (the page scripts, the ad stand-ins, the self-test film, the NPU models). Listed:
+ * the start page's logo, and for the engine's in-page video path (cfg.video: the app sends false, engine-tests run it) ONNX
+ * Runtime's module and wasm (the bundle itself is injected, never fetched) and its 4x model. The start page, its page pictures
+ * and the WebView test page are answered before this list.
+ */
+internal fun assetMime(path: String): String? = when {
+    path == "brand/logo.webp" -> "image/webp"
+    path == "model/realesr-general-x4v3.onnx" -> "application/octet-stream"
+    path.startsWith("ort/ort-wasm-") && '/' !in path.substringAfter("ort/") && path.endsWith(".mjs") -> "text/javascript"
+    path.startsWith("ort/ort-wasm-") && '/' !in path.substringAfter("ort/") && path.endsWith(".wasm") -> "application/wasm"
+    else -> null
+}
+/** The answer to a page asking for the app file [path] (no leading "/"): a listed one from [open], anything else 404. */
+internal fun assetResponse(path: String, open: (String) -> java.io.InputStream): WebResourceResponse {
+    val cors = mapOf("Access-Control-Allow-Origin" to "*")
+    val mime = assetMime(path) ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", cors, "".byteInputStream())
+    return try { WebResourceResponse(mime, null, 200, "OK", cors, open(path)) }
+    catch (e: FileNotFoundException) { WebResourceResponse("text/plain", "utf-8", 404, "Not Found", cors, "".byteInputStream()) }
+}
+
 internal class PageClient(private val a: MainActivity) : WebViewClient() {
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         a.proxy.block(request, view)?.let { return it } // fail closed: a wanted proxy that is not in force means no page goes out (explanation page instead)
@@ -54,7 +76,6 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         if (u.host == "fonts.gstatic.com" && request.method == "GET") return a.proxyFont(request)
         if (u.host != ASSET_HOST) return null
         val path = u.path.orEmpty().trimStart('/')
-        val cors = mapOf("Access-Control-Allow-Origin" to "*")
         // the start page is built for each load; only it may show the page pictures (another site asking for one gets nothing)
         if (path == "start" && request.isForMainFrame) return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
             StartPage.html(a, a.hist, a.blockedTotal(), a.engineLabels[a.engine()], a.isPrivate(view)).byteInputStream())
@@ -68,17 +89,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
             return if (fromStart && f.parentFile == a.hist.thumbDir && f.isFile) WebResourceResponse("image/jpeg", null, 200, "OK", mapOf("Cache-Control" to "no-store"), f.inputStream())
                 else WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), "".byteInputStream())
         }
-        return try {
-            val mime = when {
-                path.endsWith(".wasm") -> "application/wasm"
-                path.endsWith(".js") || path.endsWith(".mjs") -> "text/javascript"
-                path.endsWith(".webp") -> "image/webp"
-                else -> "application/octet-stream"
-            }
-            WebResourceResponse(mime, null, 200, "OK", cors, a.assets.open(path))
-        } catch (e: FileNotFoundException) {
-            WebResourceResponse("text/plain", "utf-8", 404, "Not Found", cors, "".byteInputStream())
-        }
+        return assetResponse(path) { a.assets.open(it) }
     }
     override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
         if (req.isForMainFrame || req.url.host == ASSET_HOST) a.addLog("[LOAD ERROR] ${a.logUrl(view, req.url)} -> ${err.description}")
