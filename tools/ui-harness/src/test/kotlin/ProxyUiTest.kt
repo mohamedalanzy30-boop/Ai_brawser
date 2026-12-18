@@ -68,7 +68,7 @@ class ProxyUiTest {
     /** the proxy is process-wide state: every test starts and leaves the process as a fresh one (other test classes share it) */
     private fun clean() {
         ProxyNet.reset(); ProxyNet.box = null; ProxyNet.guardLoader = loader0; ProxyStub.reset(); WebViewCompat.scripts.clear(); WebViewCompat.failing = false
-        WebViewFeature.supported.clear(); WebViewFeature.supported += WebViewFeature.SAFE_BROWSING_ENABLE
+        WebViewFeature.supported.clear(); WebViewFeature.supported += WebViewFeature.defaults
     }
 
     private fun app() = RuntimeEnvironment.getApplication()

@@ -46,7 +46,7 @@ internal fun buildTag() = BuildConfig.CHANNEL + BuildConfig.COMMIT.take(12).let 
 internal fun buildLine() = "${BuildConfig.RUN} · ${BuildConfig.CHANNEL}" + BuildConfig.COMMIT.take(7).let { if (it.isEmpty()) "" else " · $it" }
 
 /** Blocking counters and tabs (no addresses). */
-internal fun MainActivity.browserText() = "adblock=${if (adblockOn) "on" else "off"} hosts=${adHosts.size} adult=${adultHosts.size} blocked=$blocked popups=$popupsBlocked\n" +
+internal fun MainActivity.browserText() = "adblock=${if (adblockOn) "on" else "off"} hosts=${adHosts.size} adult=${adultHosts.size} blocked=$blocked popups=$popupsBlocked workers=$workerSeen/$workerBlocked\n" +
     "tabs=${tabs.list.size} live=${tabs.liveViews().size}/${tabs.limit} sites=${policies.map.size}\n"
 
 /** The text of the phone report ([PhoneReport]): read when the person taps share; the files are a few KB each. */

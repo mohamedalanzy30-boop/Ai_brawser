@@ -145,6 +145,9 @@ class MainActivity : Activity() {
     @Volatile internal var adHosts: Set<String> = emptySet()
     @Volatile internal var adultHosts: Set<String> = emptySet()
     @Volatile internal var blocked = 0
+    /** requests of service workers seen and blocked (Workers; the phone report) */
+    @Volatile internal var workerSeen = 0
+    @Volatile internal var workerBlocked = 0
     /** Ads and trackers blocked since the app was installed (start page): saved when the app goes to the background. */
     internal fun blockedTotal(): Long = prefs.getLong("blockedTotal", 0L) + blocked - blockedSaved
     @Volatile private var blockedSaved = 0
@@ -422,6 +425,8 @@ class MainActivity : Activity() {
             (if (intent.getBooleanExtra("aib_webtest_noguard", false)) 2 else 1) else 0
         // a wanted proxy goes into WebView before the first WebView loads anything (the first page below also waits for its confirmation)
         proxy.begin()
+        // service workers fetch apart from the pages: their requests get the same lists and proxy gate (before the first WebView)
+        Workers.start(this)
         // tabs: the one on screen gets its WebView now, the others sleep until picked (first start after the update: the old page is tab 1)
         // a private profile left by a browser closed with private tabs open (once more a little later: after a recreate the old
         // screen's WebViews may still hold it for a moment)
@@ -808,7 +813,7 @@ class MainActivity : Activity() {
         val line = "trim level $level: free ${mi.availMem shr 20} of ${mi.totalMem shr 20} MB (low=${mi.lowMemory}), live pages $before -> ${tabs.liveViews().size}, ${if (resumed) "on screen" else "in background"}"
         addLog("[AIB] $line"); ExitReport.noteMemory(line)
     }
-    override fun onResume() { super.onResume(); resumed = true }
+    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this } // (two browser screens: the one in front)
     override fun onPause() { resumed = false; ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
          if (on("clearOnExit") && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
@@ -820,5 +825,5 @@ class MainActivity : Activity() {
     /** This copy finished in onCreate (launcher icon over a task a link started): nothing was set up, so nothing to clear or close. */
     private var steppedAside = false
 
-    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
+    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
 }

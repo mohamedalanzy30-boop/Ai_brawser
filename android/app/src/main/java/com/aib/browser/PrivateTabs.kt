@@ -34,7 +34,8 @@ internal class PrivateTabs(private val prefs: SharedPreferences, private val log
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             val n = name ?: (PREFIX + System.currentTimeMillis() + "-" + (++made)).also {
                 prefs.edit().putBoolean("privateLeft", true).commit()
-                ProfileStore.getInstance().getOrCreateProfile(it); name = it
+                // its service workers: the lists and the proxy gate of the normal profile (Workers)
+                ProfileStore.getInstance().getOrCreateProfile(it).serviceWorkerController.setServiceWorkerClient(Workers.client); name = it
             }
             WebViewCompat.setProfile(w, n)
             views.add(w)

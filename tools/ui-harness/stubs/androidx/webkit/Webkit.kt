@@ -13,8 +13,12 @@ object WebViewFeature {
     const val USER_AGENT_METADATA = "USER_AGENT_METADATA"
     const val PROXY_OVERRIDE = "PROXY_OVERRIDE"
     const val MULTI_PROFILE = "MULTI_PROFILE"
-    /** What the installed WebView supports: Safe Browsing only, as before. Tests of the proxy add PROXY_OVERRIDE / DOCUMENT_START_SCRIPT here. */
-    val supported: MutableSet<String> = mutableSetOf(SAFE_BROWSING_ENABLE)
+    const val SERVICE_WORKER_BASIC_USAGE = "SERVICE_WORKER_BASIC_USAGE"
+    const val SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST = "SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST"
+    /** What every WebView of Android 7+ supports (the app needs 8): Safe Browsing and service worker requests. */
+    val defaults = setOf(SAFE_BROWSING_ENABLE, SERVICE_WORKER_BASIC_USAGE, SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)
+    /** What the installed WebView supports. Tests of the proxy add PROXY_OVERRIDE / DOCUMENT_START_SCRIPT here. */
+    val supported: MutableSet<String> = defaults.toMutableSet()
     @JvmStatic fun isFeatureSupported(f: String) = f in supported
 }
 object WebViewCompat {
@@ -44,6 +48,7 @@ object WebViewCompat {
 interface Profile {
     val name: String
     val cookieManager: android.webkit.CookieManager
+    val serviceWorkerController: android.webkit.ServiceWorkerController
     companion object { const val DEFAULT_PROFILE_NAME = "Default" }
 }
 /** androidx.webkit.ProfileStore (UI thread) */
@@ -73,7 +78,24 @@ object ProfileStub : ProfileStore {
         return (profiles.remove(name) != null).also { if (it) deleted += name }
     }
 }
-class StubProfile(override val name: String) : Profile { override val cookieManager = StubCookies() }
+class StubProfile(override val name: String) : Profile { override val cookieManager = StubCookies(); override val serviceWorkerController = StubWorkers() }
+/** a profile's service worker controller: the client the app gave it (a test asks it as WebView would) */
+class StubWorkers : android.webkit.ServiceWorkerController() {
+    var client: android.webkit.ServiceWorkerClient? = null
+    override fun setServiceWorkerClient(client: android.webkit.ServiceWorkerClient?) { this.client = client }
+    override fun getServiceWorkerWebSettings(): android.webkit.ServiceWorkerWebSettings = throw UnsupportedOperationException("not used by the app")
+}
+
+/** androidx.webkit's service worker API for WebView's own profile: the client the app set (WorkerStub.client) */
+abstract class ServiceWorkerClientCompat { abstract fun shouldInterceptRequest(request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? }
+abstract class ServiceWorkerControllerCompat {
+    abstract fun setServiceWorkerClient(client: ServiceWorkerClientCompat?)
+    companion object { @JvmStatic fun getInstance(): ServiceWorkerControllerCompat = WorkerStub }
+}
+object WorkerStub : ServiceWorkerControllerCompat() {
+    var client: ServiceWorkerClientCompat? = null
+    override fun setServiceWorkerClient(client: ServiceWorkerClientCompat?) { this.client = client }
+}
 /** a cookie jar per host ("a=1; b=2"), enough to see whose cookies a request got */
 class StubCookies : android.webkit.CookieManager() {
     val jar = HashMap<String, String>()
