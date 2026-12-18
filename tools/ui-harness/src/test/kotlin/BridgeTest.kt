@@ -106,6 +106,9 @@ class BridgeTest {
 
     @Test fun pictureInPictureOnlyFromTheAppsButton() {
         val a = start(); val b = App.bridge(a); a.videoPlaying = true
+        // the button needs a finger on the screen: a page that clicks the engine's button by script has the secret's call but no tap
+        b.pip(a.tapNonce); ShadowLooper.idleMainLooper(); assertFalse(a.isInPictureInPictureMode)
+        touch(a)
         for (w in wrong(a)) b.pip(w)
         ShadowLooper.idleMainLooper(); assertFalse(a.isInPictureInPictureMode)
         b.pip(a.tapNonce); ShadowLooper.idleMainLooper(); assertTrue(a.isInPictureInPictureMode)
@@ -151,13 +154,17 @@ class BridgeTest {
         try {
             val a = App.start(scripts = true, engine = engineFile.readText()).get(); val w = App.web(a)
             val s = WebViewCompat.scripts[w].orEmpty().single { it.contains("const NONCE = ") }
+            // the secret goes in as NONCE_JS, which gives it only to a window no page reached first (engine-tests/bridge-kept.js)
+            val k = App.get<String>(a, "NONCE_JS")
+            assertEquals("the secret, once, in the expression", 1, k.split("'${a.tapNonce}'").size - 1)
             assertFalse("no placeholder is left (engine.js, tapguard.js)", s.contains("'AIB_NONCE'"))
-            assertTrue("the engine", s.contains("const NONCE = '${a.tapNonce}'"))
-            assertEquals("the pull and share snippets", 2, s.split("K='${a.tapNonce}'").size - 1)
-            assertTrue("the click guard", s.contains("var NONCE = '${a.tapNonce}'"))
+            assertTrue("the engine", s.contains("const NONCE = $k"))
+            assertEquals("the pull and share snippets", 2, s.split("K=$k").size - 1)
+            assertTrue("the click guard", s.contains("var NONCE = $k"))
+            assertEquals("nowhere else: the engine, the two snippets and the click guard", 4, s.split(a.tapNonce).size - 1)
             assertEquals(setOf("*"), WebViewCompat.lastOrigins)
             App.call(a, "newTab", "https://other.example/", true)
-            assertTrue("a new tab's frames too", WebViewCompat.scripts[App.web(a)].orEmpty().single { it.contains("const NONCE = ") }.contains("const NONCE = '${a.tapNonce}'"))
+            assertTrue("a new tab's frames too", WebViewCompat.scripts[App.web(a)].orEmpty().single { it.contains("const NONCE = ") }.contains("const NONCE = $k"))
             // a WebView without document-start scripts gets the engine late, after the page's own scripts: no secret there
             App.call(a, "injectFallback", w)
             val late = shadowOf(w).lastEvaluatedJavascript

@@ -117,9 +117,16 @@ rtcleak() { # <label> [more am arguments]
   adb exec-out screencap -p > "$OUT/rtcleak-$label.png" || true
   adb logcat -d -v time > "$OUT/rtcleak-$label-logcat.txt" || true
   echo "----- WebRTC leak test page, $label -----"; cat "$lines"
-  if ! grep -q '^result ' "$lines"; then # the page stopped: what WebView and the app said (the artifact has the whole log)
-    echo "::group::logcat of the WebRTC leak test page, $label (no result)"
-    grep -E 'chromium|cr_|AndroidRuntime|libc|DEBUG|ActivityManager|ActivityTaskManager|AIB' "$OUT/rtcleak-$label-logcat.txt" | tail -n 150
+  if ! grep -q '^result ' "$lines"; then # the page stopped: why, and what the app said last (the artifact has the whole log)
+    local log="$OUT/rtcleak-$label-logcat.txt" pid
+    pid=$(sed -n 's/.*Start proc \([0-9]*\):com\.aib\.browser\/.*/\1/p' "$log" | tail -n 1)
+    echo "::group::logcat of the WebRTC leak test page, $label (no result; app pid ${pid:-?})"
+    echo "--- crashes, ANRs and kills in the whole run ---"
+    grep -E 'FATAL EXCEPTION|Fatal signal|Abort message|ANR in|lowmemorykiller|/DEBUG *\(|crash_dump|Killing [0-9]+:com\.aib|com\.aib\.browser.*(died|[Kk]ill)|Render process' "$log" | head -n 80
+    if [ -n "$pid" ]; then
+      echo "--- the app's last lines (pid $pid) ---"
+      grep -E "\( *$pid\): " "$log" | grep -v -E 'Shader|GLES|EGL|nativeloader' | tail -n 120
+    fi
     echo "::endgroup::"
   fi
   { echo "## WebRTC leak test page, $label"; echo '```'; cat "$lines"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

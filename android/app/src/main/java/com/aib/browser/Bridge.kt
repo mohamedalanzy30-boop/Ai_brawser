@@ -8,7 +8,8 @@ import android.webkit.WebView
  * object, so every call but the blob: download's (keyed per download) carries the secret the app put into its own scripts
  * (MainActivity.tapNonce: engine.js, tapguard.js, the pull and share snippets) and a call without it is ignored. Those
  * scripts take the bridge and its functions at document start, before any page script, so a page that replaces them later
- * never gets the secret. Embedded players live in frames of other sites: the engine there calls with the secret too.
+ * never gets the secret. Embedded players live in frames of other sites: the engine there calls with the secret too
+ * (MainActivity.NONCE_JS: the top page and a frame of another origin than its parent's get it, other frames send '').
  * Each method stays limited to what the engine needs.
  */
 class Bridge(private val a: MainActivity, private val owner: WebView) {
@@ -78,7 +79,8 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
         if (next != cur) am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, next, 0)
         return next.toFloat() / max
     }
-    @android.webkit.JavascriptInterface fun pip(nonce: String) { if (!ours(nonce) || !a.resumed || !front()) return; a.ui.post { if (front() && a.resumed) a.enterPip() } } // only while the browser is in front
+    /** the engine's PiP button: a tap in the last 4 s (a page clicking the button by script gets nothing), browser in front */
+    @android.webkit.JavascriptInterface fun pip(nonce: String) { if (!ours(nonce) || !a.resumed || !front() || !a.touchedWithin(4_000)) return; a.ui.post { if (front() && a.resumed) a.enterPip() } }
     @android.webkit.JavascriptInterface fun pullOk(ok: Boolean, nonce: String) { if (ours(nonce)) a.pullOk = ok }
     /* blob: downloads (saveBlob): only with the one-time key the app gave the page for a download the person started */
     @android.webkit.JavascriptInterface fun blobStart(key: String, size: Double, type: String) {

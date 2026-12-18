@@ -5,15 +5,14 @@
 // Reflect.apply, Function.prototype.call / apply / bind, the array index setters and the video getters the engine reads
 // (climbing .caller from them into the engine's functions), never sees the secret and finds it in nothing it can read.
 // BRIDGE_JS=<engine.js> runs the same page against another engine copy (a broken one must fail here).
-const { run, check, ENGINE, fixture, serveMedia, fs, path } = require('./lib')
+const { run, check, ENGINE, fixture, serveMedia, fs, nonceJs, appSnippet, withSecret, path } = require('./lib')
 
 const SECRET = 'bridge-secret-5f0c2a9e'
-const KT = fs.readFileSync(path.resolve(__dirname, '../android/app/src/main/java/com/aib/browser/MainActivity.kt'), 'utf8')
-/** a snippet of MainActivity as the app registers it: its $tapNonce replaced by the secret */
-const snippet = (name) => { const m = new RegExp('private val ' + name + ' = """([\\s\\S]*?)"""').exec(KT); return m ? m[1].split('$tapNonce').join(SECRET) : '' }
+/** the scripts as the app registers them: the secret goes in through MainActivity.NONCE_JS (the top page and a frame of
+ *  another site than its parent get it: bridge-kept.js) */
 const engineText = process.env.BRIDGE_JS ? fs.readFileSync(process.env.BRIDGE_JS, 'utf8') : ENGINE
 const APP = 'window.__minCfg0 = { enabled: true, video: false, gestures: true, autoNative: true, images: false, neural: false };\n' +
-  engineText.replace("'AIB_NONCE'", "'" + SECRET + "'") + '\n;' + snippet('PULL_JS') + '\n;' + snippet('SHARE_JS')
+  withSecret(engineText, SECRET) + '\n;' + appSnippet('PULL_JS', SECRET) + '\n;' + appSnippet('SHARE_JS', SECRET)
 
 /** the app's bridge, in every frame before the app's scripts: records each call without running any page-replaceable code
  *  (no push, no index set, a captured defineProperty), so the page's hooks below see only what the app's scripts hand out */
@@ -88,8 +87,9 @@ const TOP = '<meta name=viewport content="width=device-width"><body style="margi
 const FRAME = '<meta name=viewport content="width=device-width"><body style="margin:0"><video id=v loop playsinline src="/media/long.webm" style="position:fixed;inset:0;width:100vw;height:100vh"></video>' + ATTACK + '</body>'
 
 run('bridge-secret: the app\'s scripts send the secret, a frame\'s own script never sees it (an embedded player on another site)', async (browser) => {
-  check(snippet('PULL_JS').includes("K='" + SECRET + "'") && snippet('SHARE_JS').includes("K='" + SECRET + "'"), 'the pull and share snippets take the secret from the app')
-  check(APP.includes("const NONCE = '" + SECRET + "'"), 'the engine takes the secret from the app')
+  const K = nonceJs(SECRET)
+  check(K.includes("'" + SECRET + "'") && appSnippet('PULL_JS', SECRET).includes('K=' + K) && appSnippet('SHARE_JS', SECRET).includes('K=' + K), 'the pull and share snippets take the secret from the app')
+  check(APP.includes('const NONCE = ' + K), 'the engine takes the secret from the app')
   const ctx = await browser.newContext({ viewport: { width: 400, height: 800 }, hasTouch: true, isMobile: true })
   await ctx.route('https://test.local/', r => r.fulfill({ contentType: 'text/html', body: TOP }))
   await ctx.route('https://test.local/story', r => r.fulfill({ contentType: 'text/html', body: 'story' }))
