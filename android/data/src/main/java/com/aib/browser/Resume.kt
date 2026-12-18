@@ -39,6 +39,9 @@ object Resume {
         if (file.isNotEmpty()) prefs(c).edit().putString("items", Backup.mergeResume(all(c), file).toString()).apply()
     }
 
+    /** «مسح عند الخروج» (MainActivity, plan 5.7): every film. */
+    fun clear(c: Context) { prefs(c).edit().remove("items").apply() }
+
     /** Writes only when there was something to remove (the page player reports the end of a film every 1.5 s for 20 s). */
     fun remove(c: Context, page: String) {
         val o = all(c)

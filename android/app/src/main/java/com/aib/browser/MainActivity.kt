@@ -119,7 +119,8 @@ class MainActivity : Activity() {
         "enabled" to true, "neural" to true, "tone" to true, "images" to true,
         "autoNative" to true, "gestures" to false, "brightness" to false,
         "adblock" to true, "popups" to true, "blockNotice" to false, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
-        "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false
+        "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false,
+        "clearHistoryOnExit" to false, "clearTabsOnExit" to false, "clearResumeOnExit" to false // «مسح عند الخروج» (ExitClear.kt; clearOnExit: site data)
     )
     /** search engines: Google keeps the old behaviour; DuckDuckGo and Startpage do not build a profile of your searches */
     internal val engineLabels = arrayOf("Google", "DuckDuckGo", "Startpage")
@@ -436,6 +437,10 @@ class MainActivity : Activity() {
         // a private profile left by a browser closed with private tabs open (once more a little later: after a recreate the old
         // screen's WebViews may still hold it for a moment)
         if (!privateTabs.sweep()) ui.postDelayed({ privateTabs.sweep() }, 5_000)
+        // «مسح عند الخروج»: the browser was closed without being left the usual way (swiped away, stopped in the background), so
+        // what was chosen goes now, before any page loads: the saved tabs before they are read, the rest below (ExitClear.kt)
+        val exitPending = prefs.getBoolean("clearPending", false) && exitClearOn()
+        if (exitPending && on("clearTabsOnExit")) forgetTabs()
         tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private) }, ::disposeWebView, ::addLog)
         tabs.limit = liveTabLimit()
         tabs.load(prefs.getString("sessUrl", null))
@@ -488,10 +493,10 @@ class MainActivity : Activity() {
         // the first page (and the restored tabs) wait while a wanted proxy is being put into WebView; whatever is loaded earlier by
         // accident is answered by the explanation page (ProxyRuntime.block), never sent out directly
         val first = { proxy.whenSettled { start() } }
-        // "clear on exit": the app was left (Home, swiped from recents, or killed) without a clean exit, so clear now, before any page loads
-        if (prefs.getBoolean("clearPending", false) && on("clearOnExit")) {
+        // "clear on exit": the app was closed without a clean exit (swiped from recents, or killed), so clear now, before any page loads
+        if (exitPending) {
             prefs.edit().putBoolean("clearPending", false).apply()
-            try { clearSiteData { ui.post { first() } } } catch (e: Exception) { first() }
+            try { clearExitData { ui.post { first() } } } catch (e: Exception) { first() }
         } else { prefs.edit().putBoolean("clearPending", false).apply(); first() }
         // CI / adb: am start -n com.aib.browser/.MainActivity --ez aib_selftest true
         val selfTest = intent?.getBooleanExtra("aib_selftest", false) == true
@@ -547,12 +552,13 @@ class MainActivity : Activity() {
     /**
      * Back with nothing left to go back to: the browser is left. Its own task (opened from the launcher or, through LinkActivity,
      * by a link) goes to the background with its tabs, like the system default, and Android shows what was there before: the
-     * app a link came from. A copy that another app started inside its own task closes. With "clear on exit" on, cookies and
-     * site data are cleared now (going to the background never runs onDestroy, so nothing was cleared before).
+     * app a link came from. A copy that another app started inside its own task closes. «مسح عند الخروج» clears what was chosen
+     * now (going to the background never runs onDestroy, so nothing was cleared before): ExitClear.kt.
      */
     private fun leaveApp(toBackground: Boolean) {
-        if (on("clearOnExit")) try {
-            clearSiteData(); prefs.edit().putBoolean("clearPending", false).apply() // tabs and the session are kept, only what sites stored goes
+        if (exitClearOn()) try {
+            if (on("clearTabsOnExit")) closeAllTabs() // the browser stays in the background: its tabs go now, a new start page waits (ExitClear.kt)
+            clearExitData(); prefs.edit().putBoolean("clearPending", false).apply()
         } catch (e: Exception) { }
         if (toBackground) moveTaskToBack(false) else finish()
     }
@@ -821,7 +827,7 @@ class MainActivity : Activity() {
     override fun onResume() { super.onResume(); resumed = true; Workers.screen = this } // (two browser screens: the one in front)
     override fun onPause() { resumed = false; ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
-         if (on("clearOnExit") && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
+         if (exitClearOn() && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
     override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers(); pollBadge() }
     private companion object {
         /** Safe start is done once per process (recreate() after a page crash must not open another new tab). */
@@ -830,5 +836,5 @@ class MainActivity : Activity() {
     /** This copy finished in onCreate (launcher icon over a task a link started): nothing was set up, so nothing to clear or close. */
     private var steppedAside = false
 
-    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
+    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
 }
