@@ -53,7 +53,7 @@ class PhoneReportTest {
         val r = App.call(a, "phoneReport") as String
         val titles = listOf("الجهاز", "الذكاء الاصطناعي", "المتصفح", "آخر اختبار ذاتي", "سجل المشاكل (الأحدث أولاً)", "المشغّل (آخر تشغيل)", "آخر التشغيلات (الأحدث آخراً)", "الذاكرة", "السجل التقني")
         assertEquals("every section, in order", titles, Regex("== (.+) ==").findAll(r).map { it.groupValues[1] }.toList())
-        for (part in listOf("Android 14 (API 34)", "soc=test htp=0", "config={", "الوسيط: إيقاف", "AIBSelfTest PASS", "FAIL  example.com\nالموقع ردّ بخطأ 403",
+        for (part in listOf("Android 14 (API 34)", "(ci 0123456789ab) |", "soc=test htp=0", "config={", "الوسيط: إيقاف", "AIBSelfTest PASS", "FAIL  example.com\nالموقع ردّ بخطأ 403",
             "[player] SR 640x360", "2400 frames: neural 97.0%", "graphics 120"))
             assertTrue(part, r.contains(part))
         assertFalse("no address of the page in view", r.contains("url="))
@@ -77,6 +77,21 @@ class PhoneReportTest {
         assertEquals("text/plain", send.type)
         val text = send.getStringExtra(Intent.EXTRA_TEXT)!!
         assertTrue(text.take(40), text.startsWith("== الجهاز ==\n") && text.contains("== السجل التقني =="))
+    }
+
+    /** Settings > About says which build this is (run · channel · commit, from BuildConfig) and a tap copies it for a report. */
+    @Test fun aboutShowsWhichBuildThisIs() {
+        val a = App.start().get()
+        App.call(a, "showSettings")
+        val decor = ShadowDialog.getLatestDialog().window!!.decorView
+        var v: View = all(decor) { it is TextView && it.text.toString() == "البناء" }.single()
+        while (!v.isClickable) v = v.parent as View
+        assertTrue(all(v) { it is TextView && it.text.toString() == "1234 · ci · 0123456" }.size == 1)
+        v.performClick(); ShadowLooper.idleMainLooper()
+        val clip = (a.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip!!
+        val copied = clip.getItemAt(0).text.toString()
+        assertTrue(copied, copied.startsWith("AI Browser") && copied.endsWith("(ci 0123456789ab)"))
+        assertEquals(1, all(decor) { it is TextView && it.text.toString() == "نُسخ رقم البناء" }.size)
     }
 
     private fun all(v: View, p: (View) -> Boolean): List<View> =

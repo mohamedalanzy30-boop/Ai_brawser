@@ -35,8 +35,15 @@ internal fun MainActivity.deviceText(): String {
     val size = if (android.os.Build.VERSION.SDK_INT >= 30) windowManager.maximumWindowMetrics.bounds.let { "${it.width()}x${it.height()}" }
         else @Suppress("DEPRECATION") android.util.DisplayMetrics().also { d.getRealMetrics(it) }.let { "${it.widthPixels}x${it.heightPixels}" }
     return "display=$size dpi=${resources.displayMetrics.densityDpi} refresh=${Math.round(d.refreshRate)}Hz hdr=$hdr\n" +
-        "AI Browser ${packageManager.getPackageInfo(packageName, 0).versionName} | ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) | WebView ${wv?.versionName}\n"
+        "AI Browser ${packageManager.getPackageInfo(packageName, 0).versionName} (${buildTag()}) | ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) | WebView ${wv?.versionName}\n"
 }
+
+/** This build, as CI wrote it into BuildConfig (build.gradle.kts): the channel (latest = the phone download, built from main;
+ *  preview = a manual run from another branch; ci = a check build; local = built on a computer), then the commit. */
+internal fun buildTag() = BuildConfig.CHANNEL + BuildConfig.COMMIT.take(12).let { if (it.isEmpty()) "" else " $it" }
+
+/** Settings > About: run number · channel · short commit. */
+internal fun buildLine() = "${BuildConfig.RUN} · ${BuildConfig.CHANNEL}" + BuildConfig.COMMIT.take(7).let { if (it.isEmpty()) "" else " · $it" }
 
 /** Blocking counters and tabs (no addresses). */
 internal fun MainActivity.browserText() = "adblock=${if (adblockOn) "on" else "off"} hosts=${adHosts.size} adult=${adultHosts.size} blocked=$blocked popups=$popupsBlocked\n" +

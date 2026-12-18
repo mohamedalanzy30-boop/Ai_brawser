@@ -15,6 +15,12 @@ permissions:
 concurrency:
   group: apk-build-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
+# which build this is, for the app's Settings > About and its phone report (android/app/build.gradle.kts). Gradle reads
+# ORG_GRADLE_PROJECT_<name> as -P<name>, in every job and step: a manual run from main is the phone download (latest), a manual
+# run from any other branch a preview (see the release job); pushes and pull requests only check the build (ci)
+env:
+  ORG_GRADLE_PROJECT_channel: ${{ github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' && 'latest' || 'preview') || 'ci' }}
+  ORG_GRADLE_PROJECT_commit: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
   build:
     runs-on: ubuntu-latest
