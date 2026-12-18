@@ -40,9 +40,9 @@ class DeviceProfileTest {
         val q = p.withNeural(640, 360, "npu-w8a8", 24.7).withNeural(854, 480, "npu-w8a8", 63.5)
         assertFalse(q.knownSlow(640, 360)); assertTrue(q.knownSlow(854, 480)); assertFalse(q.knownSlow(960, 540)) // not measured
         val st = SrPolicy.initialStates(SrPolicy.SIZES, q)
-        assertEquals(listOf(SrPolicy.State.IDLE, SrPolicy.State.SLOW, SrPolicy.State.IDLE, SrPolicy.State.IDLE), st)
-        assertEquals(List(4) { SrPolicy.State.IDLE }, SrPolicy.initialStates(SrPolicy.SIZES, q, skipKnownSlow = false))
-        assertEquals(List(4) { SrPolicy.State.IDLE }, SrPolicy.initialStates(SrPolicy.SIZES, null))
+        assertEquals(listOf(SrPolicy.State.IDLE, SrPolicy.State.SLOW, SrPolicy.State.IDLE, SrPolicy.State.IDLE, SrPolicy.State.IDLE), st)
+        assertEquals(List(SrPolicy.SIZES.size) { SrPolicy.State.IDLE }, SrPolicy.initialStates(SrPolicy.SIZES, q, skipKnownSlow = false))
+        assertEquals(List(SrPolicy.SIZES.size) { SrPolicy.State.IDLE }, SrPolicy.initialStates(SrPolicy.SIZES, null))
         // the player's pick then goes to the next size that fits (960x540), as after a failed load test
         assertEquals(2, SrPolicy.pick(SrPolicy.SIZES, st, 854f, 480f))
     }
@@ -62,9 +62,10 @@ class DeviceProfileTest {
 
     @Test fun statusLineNotes() {
         assertEquals("640×360  ${Governor.NOTE_HOT}", SrPolicy.statusText(640, 360, true, null, null, "", false, 0.0, note = Governor.NOTE_HOT))
-        // AI switched off by the user wins, and 720p+ sources keep their own line
+        // AI switched off by the user wins, and 1080p+ sources keep their own line (720p can be neural since the ladder, plan 3.5)
         assertEquals("640×360  AI مطفأ", SrPolicy.statusText(640, 360, false, null, null, "", false, 0.0, note = Governor.NOTE_HOT))
-        assertEquals("1280×720  مصدر عالي الدقة → تحسين GPU", SrPolicy.statusText(1280, 720, true, null, null, "", false, 0.0, note = Governor.NOTE_HOT))
+        assertEquals("1280×720  ${Governor.NOTE_HOT}", SrPolicy.statusText(1280, 720, true, null, null, "", false, 0.0, note = Governor.NOTE_HOT))
+        assertEquals("1920×1080  مصدر عالي الدقة → تحسين GPU", SrPolicy.statusText(1920, 1080, true, null, null, "", false, 0.0, note = Governor.NOTE_HOT))
         assertEquals("640×360  مصدر عالي الدقة → تحسين GPU", SrPolicy.statusText(640, 360, true, null, null, "", false, 0.0))
     }
 }

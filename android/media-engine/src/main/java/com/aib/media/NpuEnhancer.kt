@@ -54,6 +54,8 @@ class NpuEnhancer(
         @Volatile var state = State.IDLE
         var session: OrtSession? = null; var inBuf: FloatBuffer? = null; var inTensor: OnnxTensor? = null
         var backend = ""; var testMs = 0L; var lastUsed = 0L
+        /** The model family in use (SrPolicy.ModelFile.family: x4v3 or a ladder student), for the log and the per-film line. */
+        var family = ""
         /** The compiled copy's name ([NpuCache.fileName]): what [NpuWarm] keeps the model under when the player closes. */
         var key = ""
         /** 8-bit output: q stands for (q - [outZero]) * [outScale], [outLut] = its RGBA8 value. [outZero] -1: float output. */
@@ -62,7 +64,7 @@ class NpuEnhancer(
         override val label get() = Npu.Backend.ofTag(backend)?.label ?: ""
         fun close() {
             try { session?.close() } catch (e: Exception) { }; try { inTensor?.close() } catch (e: Exception) { }
-            session = null; inTensor = null; inBuf = null; outZero = -1; outLut = null; key = ""
+            session = null; inTensor = null; inBuf = null; outZero = -1; outLut = null; key = ""; family = ""
         }
     }
 
@@ -139,22 +141,23 @@ class NpuEnhancer(
         val e = env ?: return
         // the self-test measures what a film start costs without a model kept from the last film
         if (!useProfile) NpuWarm.drop("the self-test measures a cold start")
-        // 8-bit QAT model first (no 4x4 squares, fastest: 25 ms at 360p on the S25 Ultra), then 16-bit activations / 8-bit weights,
-        // then the float model on the NPU (fp16). No CPU: seconds per frame. The APK ships only 640x360, and the float copy only when
-        // both quantized ones failed in CI (the other sizes and fp16 never passed the 55 ms gate on the phone); a missing file is skipped.
-        val tries = listOf(Npu.Backend.W8A8 to "realesr-x4v3-${b.width}x${b.height}-w8a8qat.onnx", Npu.Backend.A16W8 to "realesr-x4v3-${b.width}x${b.height}-a16w8.onnx",
-            Npu.Backend.FP16 to "realesr-x4v3-${b.width}x${b.height}.onnx")
-        for ((be, file) in tries) {
-            val t = be.tag
-            val bytes = modelBytes(file) ?: continue
-            val tag = NpuCache.tag(t, b.width, b.height, Npu.SOC) // compiled for this chip only (Snapdragon 888 and 8 Elite differ)
+        // a ladder student from the NPU pack first (SrPolicy.modelFiles), then x4v3: 8-bit QAT (no 4x4 squares, fastest: 25 ms at 360p
+        // on the S25 Ultra), 16-bit activations / 8-bit weights, the float model on the NPU (fp16). No CPU: seconds per frame. The APK
+        // ships only x4v3 640x360, and its float copy only when both quantized ones failed in CI (the other sizes and fp16 never passed
+        // the 55 ms gate on the phone); a missing file is skipped.
+        val tries = SrPolicy.modelFiles(b.width, b.height)
+        for (m in tries) {
+            val be = m.backend; val t = be.tag
+            val bytes = modelBytes(m.file) ?: continue
+            // compiled for this chip only (Snapdragon 888 and 8 Elite differ); a ladder student has its own name next to x4v3's
+            val tag = NpuCache.tag(t, b.width, b.height, Npu.SOC, m.cacheFamily)
             val ctxFile = java.io.File(ctx.filesDir, NpuCache.fileName(tag, bytes)) // named after the model's content: an update gets a new compiled copy
             // the same model kept open by the last film (plan 2.7): no 4 s open. It still runs the speed test, so an NPU that was reset
             // meanwhile shows there, and the model is then opened again below
-            NpuWarm.take(ctxFile.name)?.let { m ->
-                log("[player] SR ${b.width}x${b.height} session on $t kept from the last film, ${memory()}")
-                try { if (tryModel(b, m.session, m.inBuf, m.inTensor, m.quant, t, ctxFile.name)) return }
-                catch (x: InterruptedException) { return } catch (x: Throwable) { m.close(); log("[player] SR ${b.width}x${b.height} kept model failed: ${x.message?.take(160)}") }
+            NpuWarm.take(ctxFile.name)?.let { k ->
+                log("[player] SR ${b.width}x${b.height} session on $t (${m.file}) kept from the last film, ${memory()}")
+                try { if (tryModel(b, k.session, k.inBuf, k.inTensor, k.quant, m, ctxFile.name)) return }
+                catch (x: InterruptedException) { return } catch (x: Throwable) { k.close(); log("[player] SR ${b.width}x${b.height} kept model failed: ${x.message?.take(160)}") }
             }
             try {
                 // the few layers the NPU cannot run (seen on the phone: the float model) run on the CPU instead of failing the whole model
@@ -175,11 +178,11 @@ class NpuEnhancer(
                     openMs = System.currentTimeMillis() - t0
                     made
                 }
-                log("[player] SR ${b.width}x${b.height} session on $t in ${openMs}ms (kept model: ${NpuWarm.missWhy()}), ${memory()}")
+                log("[player] SR ${b.width}x${b.height} session on $t (${m.file}) in ${openMs}ms (kept model: ${NpuWarm.missWhy()}), ${memory()}")
                 val quant = try { outQuant(s, bytes) } catch (x: Throwable) { s.close(); throw x }
                 val ib = ByteBuffer.allocateDirect(3 * b.width * b.height * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
                 val tin = try { OnnxTensor.createTensor(e, ib, longArrayOf(1, 3, b.height.toLong(), b.width.toLong())) } catch (x: Throwable) { s.close(); throw x }
-                if (tryModel(b, s, ib, tin, quant, t, ctxFile.name)) return
+                if (tryModel(b, s, ib, tin, quant, m, ctxFile.name)) return
             } catch (x: InterruptedException) { return // player closing: keep the compiled copy
             } catch (x: Throwable) { log("[player] SR ${b.width}x${b.height} on $t failed: ${x.message?.take(200)}"); ctxFile.delete() }
         }
@@ -194,7 +197,8 @@ class NpuEnhancer(
      * unless it is handed over. True: [b] is settled (READY or SLOW) or the player closed; false: the test run threw, so the next model
      * (A16W8, fp16), or a fresh open of a kept one, gets its turn. Throws InterruptedException when the player closes meanwhile.
      */
-    private fun tryModel(b: Bucket, s: OrtSession, ib: FloatBuffer, tin: OnnxTensor, quant: Pair<Float, Int>?, t: String, key: String): Boolean {
+    private fun tryModel(b: Bucket, s: OrtSession, ib: FloatBuffer, tin: OnnxTensor, quant: Pair<Float, Int>?, m: SrPolicy.ModelFile, key: String): Boolean {
+        val t = m.backend.tag
         fun drop() { try { s.close() } catch (x: Exception) { }; try { tin.close() } catch (x: Exception) { } }
         if (closed) { drop(); return true } // the player closed while the model was compiling (it used to stay open: NPU memory held until the app died)
         // speed test on the render thread (it owns the shared output buffers): two runs, the first warms the NPU up. Burst asked for
@@ -225,17 +229,18 @@ class NpuEnhancer(
         if (closed) { drop(); return true }
         // the run itself threw (logged above): that is not "too slow", so the next model (A16W8, fp16) still gets its turn
         if (testMs == Long.MAX_VALUE) { drop(); return false }
-        log("[player] SR ${b.width}x${b.height} test run on $t: ${testMs}ms per frame" + (quant?.let { ", 8-bit output (scale ${it.first}, zero ${it.second})" } ?: ""))
-        // remembered in the device profile (fastest time kept), unless the phone is already warm: a hot phone measures slow
+        log("[player] SR ${b.width}x${b.height} test run on $t (${m.file}): ${testMs}ms per frame" + (quant?.let { ", 8-bit output (scale ${it.first}, zero ${it.second})" } ?: ""))
+        // remembered in the device profile (fastest time kept), unless the phone is already warm: a hot phone measures slow.
+        // A ladder student under its own name (npu-w8a8-lite), so the profile shows which model ran
         if (ThermalWatch.now(ctx) < Governor.MODERATE)
-            try { DeviceProfiles.recordNeural(ctx, b.width, b.height, t, testMs.toDouble()) } catch (x: Exception) { }
+            try { DeviceProfiles.recordNeural(ctx, b.width, b.height, if (m.cacheFamily.isEmpty()) t else "$t-${m.cacheFamily}", testMs.toDouble()) } catch (x: Exception) { }
         if (testMs > SrPolicy.LOAD_TEST_MAX_MS) { // slower than a 24 fps movie needs: never stutter, a smaller model or the GPU path takes over
             drop(); b.testMs = testMs; b.state = State.SLOW; return true
         }
         // handed over on the render thread, where close() runs: stored from here, a session could land after close() and stay open
         val handed = render.post {
             if (closed) { drop(); return@post }
-            b.session = s; b.inBuf = ib; b.inTensor = tin; b.backend = t; b.testMs = testMs; b.key = key
+            b.session = s; b.inBuf = ib; b.inTensor = tin; b.backend = t; b.testMs = testMs; b.key = key; b.family = m.family
             b.outScale = quant?.first ?: 0f; b.outZero = quant?.second ?: -1
             b.outLut = quant?.let { (sc, z) -> IntArray(256) { q -> Enhancer.Planes.pixel(q, sc, z) } }
             b.state = State.READY

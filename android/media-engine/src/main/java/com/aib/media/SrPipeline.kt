@@ -55,7 +55,8 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     /** One line for this run when the pipeline stops ([FilmStats]: stage times, neural share, heat), on the render thread. Null: not kept (SR Bench). */
     @Volatile var onRunEnd: ((String) -> Unit)? = null
     private val film = FilmStats()
-    private var filmBucket: NpuEnhancer.Bucket? = null; private var filmModel = "" // the model's name, built when it changes, not per frame
+    // the model's name (size, backend, family), built when it changes, not per frame
+    private var filmBucket: NpuEnhancer.Bucket? = null; private var filmFamily = ""; private var filmModel = ""
     /** Optional listener for every shown frame (self-test): path label ("GPU" or the NPU label), frame ms, model size or null. */
     @Volatile var onFrameTimed: ((path: String, ms: Double, slot: Enhancer.Slot?, settled: Boolean) -> Unit)? = null
 
@@ -100,7 +101,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
             if (lastNeural != null || !gov.neural) log("[player] governor ${governor.mode}: ${if (gov.neural) "neural allowed again" else "GPU (${gov.note})"} thermal=${thermal.status} saver=${thermal.powerSave} headroom=${thermal.headroom}")
             lastNeural = gov.neural
         }
-        // neural path for sources up to 660p, each through the model of its own size; 720p+ is already sharp on this screen
+        // neural path for sources up to 720p, each through the model of its own size; 1080p+ is already sharp on this screen
         val b = if (neural) enhancer.select(vw * par, vh.toFloat()) else { enhancer.clearSelection(); null }
         if (b !== cur) { cur = b; gate.reset() }
         val t0 = System.nanoTime()
@@ -134,7 +135,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
             // too slow for this video's frame rate for 1 s -> this size is marked slow: a smaller model (if the picture
             // fits it) or the GPU shader takes over, so playback never stutters
             if (gate.feed(ms, budget, now)) enhancer.dropSlow(b, gate.emaMs, budget)
-            if (b !== filmBucket) { filmBucket = b; filmModel = "${b.width}x${b.height} ${b.label}" }
+            if (b !== filmBucket || filmFamily != b.family) { filmBucket = b; filmFamily = b.family; filmModel = "${b.width}x${b.height} ${b.label} ${b.family}" }
             film.neuralFrame(sRead, sIn, sNpu, sOut, ms, budget, filmModel)
             onFrameTimed?.invoke(b.label, ms, b, true)
         } else {
