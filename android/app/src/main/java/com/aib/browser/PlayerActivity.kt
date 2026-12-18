@@ -82,6 +82,7 @@ class PlayerActivity : Activity() {
     private lateinit var toast: TextView
     private val ui = Handler(Looper.getMainLooper())
     private var renderer: SrPipeline? = null
+    /** Starts as the browser's «neural upscaling» setting; the AI button in the player still switches it per film. */
     @Volatile private var aiWanted = true
     private var page = ""
     private val startedAt = System.currentTimeMillis()
@@ -142,7 +143,8 @@ class PlayerActivity : Activity() {
         qualityBtn = btn("تلقائي") { pickQuality() }
         ccBtn = btn("CC") { pickSubtitles() }
         eqBtn = btn(SOUND_LABELS[0]) { setSound((soundMode + 1) % SOUND_LABELS.size) }
-        aiBtn = btn("AI ✓") { aiWanted = !aiWanted; renderer?.aiWanted = aiWanted; aiBtn.text = if (aiWanted) "AI ✓" else "AI ✗" }
+        aiWanted = selfTest || getSharedPreferences("enhance", Context.MODE_PRIVATE).getBoolean("neural", true)
+        aiBtn = btn(if (aiWanted) "AI ✓" else "AI ✗") { aiWanted = !aiWanted; renderer?.aiWanted = aiWanted; aiBtn.text = if (aiWanted) "AI ✓" else "AI ✗" }
         seek = SeekBar(this).apply {
             max = 1000
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -295,6 +297,8 @@ class PlayerActivity : Activity() {
                 }
                 renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode, out10) { s -> ui.post { status.text = s } }.also { r ->
                     if (out10) r.onSettled = { prefs.edit().putBoolean(MediaGlue.PREF_OUT10_TRY, false).apply() }
+                    // the browser's settings: denoise and per-scene tone, which the page used to apply to videos itself
+                    r.finish = com.aib.media.Finish(prefs.getFloat("denoise", 0.35f).coerceIn(0f, 0.6f), prefs.getBoolean("tone", true))
                     r.aiWanted = aiWanted; r.pip = isInPictureInPictureMode && !selfTest
                     if (selfTest) startSelfTest(r)
                     // only while this pipeline is still the current one: a surface destroyed meanwhile released the decoder's surface

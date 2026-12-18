@@ -26,6 +26,11 @@ Reply to Basil in Arabic. **لا تبنِ ولا تنشر التطبيق (releas
 - المشغّل: النموذج المترجَم يُعاد استعماله (`ep.context_embed_mode=1`، اسم النسخة بـSHA-256 في `NpuCache`)؛ ترجمة NPU واحدة في وقت واحد؛ خطأ NPU أثناء الفيلم ← GPU (`Enhancer.dropFailed`)؛ PiP ← GPU؛ إعادة المحاولة لأخطاء 5xx فقط. ميزانية الإطار تبقى 1000/fps (قرار باسل).
 - CI: `engine-tests.yml` (وتُستدعى قبل النشر اليدوي)؛ وظيفة `release` وحدها تكتب وتبدّل ملف `latest` في مكانه؛ SHA-256 مثبّت لنموذج SR؛ `RELEASE_TOKEN`/`DOWNLOAD_REPO` اختياريان (بدونهما السلوك كما كان)؛ `LICENSE` نصّ قانوني يؤكده باسل.
 
+## نقل تحسين الفيديو من الصفحة إلى المشغّل (2026-12-15؛ لم يُجرَّب على هاتف ولم يُبنَ محلياً)
+- التطبيق يرسل للصفحة `video:false` (`MainActivity.config()`): `engine.js` لا يرسم فوق فيديو الصفحة ولا يحمّل نموذج WebGPU؛ يبقى يختار الفيلم لزر «AI ▶» والفتح التلقائي، ويكبّر الصور. `video` الافتراضي في الـJS `true` (اختبارات `engine-tests` كما هي، و`video-off.js` يغطي المسار الجديد).
+- المشغّل: `Finish(denoise, tone)` (media-engine) من pref `denoise`/`tone` نفسها في الإعدادات؛ `GlPresenter` يطبّق إزالة الضوضاء (حافة محفوظة) وHDR لكل مشهد (`SceneTone`، نفس أرقام `analyseTone`، عيّنة 32×18 كل 3 إطارات) على مساري GPU وNPU. على ناتج NPU: ضوضاء ×0.3 كالصفحة، **بلا شحذ إضافي** (قرار حذر من المربعات 4×4؛ الصفحة كانت تشحذ 0.18). الافتراضي `Finish()` لا يغيّر شيئاً (SR Bench). pref `neural` صارت تحدّد حالة زر AI في المشغّل عند فتحه.
+- التكلفة الجديدة على الإطار داخل الميزانية 1000/fps: يجب قياسها على الهاتف.
+
 ## الوسيط وحماية WebRTC (2026-12-08؛ لم يُجرَّب على هاتف)
 - وسيطان يُدخلهما المستخدم فقط (HTTP/HTTPS/SOCKS5)، مطفآن افتراضياً، بلا خادم لنا وبلا ترويسات مزيّفة (X-Forwarded-For مرفوض، قرار باسل). كلمة المرور مشفّرة بـKeystore (AES-GCM) ولا تُسجَّل. الكود: shield (`ProxyConfig/ProxyGate/ProxyStore`) وapp (`ProxyNet/ProxyRuntime/ProxySheet/ProxyProbe`).
 - الصفحات: `ProxyController.setProxyOverride` (androidx.webkit 1.18) و**مغلق عند الفشل**: أي حالة غير READY ← 503 وصفحة شرح (`ErrorPage.proxy`)، ونافذة بلا حارس WebRTC لا تحمّل شيئاً. حركة التطبيق نفسه (قوائم، مشغّل، حزم) عبر ProxySelector/Authenticator عامَّين (HTTP فقط؛ مع SOCKS5 تتوقف). التنزيلات وروابط التطبيقات الأخرى (intent:/market:) وSafe Browsing متوقفة أثناء الوسيط؛ `aib:proxyoff` من زر صفحة الشرح فقط.

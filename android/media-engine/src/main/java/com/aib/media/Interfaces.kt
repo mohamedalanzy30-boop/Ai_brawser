@@ -54,6 +54,10 @@ interface Enhancer {
 /** Shows frames on the screen. */
 interface Presenter {
     fun setViewSize(w: Int, h: Int)
+    /** Final touch-up of every picture (denoise, scene tone). The default [Finish] changes nothing. */
+    fun setFinish(f: Finish)
+    /** Looks at the source frame to follow the scene's brightness (a 2 KB readback): call every few frames, only matters when [Finish.tone]. */
+    fun sampleTone(source: FrameSource, matrix: FloatArray, nowMs: Long)
     /** Draws the source frame scaled into a w x h RGBA8 image (aspect kept, black bars) and returns its pixels, rows top-first. */
     fun readInput(source: FrameSource, w: Int, h: Int, aspect: Float, matrix: FloatArray): ByteBuffer
     /** Shows enhanced pixels (outWidth x outHeight), cropped to the real picture. */

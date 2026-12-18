@@ -126,14 +126,14 @@ internal fun MainActivity.printPage() {
 internal fun MainActivity.showSettings() {
     Ui.sheet(this, "الإعدادات", full = true) { col, dlg ->
         fun set(k: String, v: Boolean) { prefs.edit().putBoolean(k, v).apply() }
-        Ui.Group(this, col, "تحسين الفيديو والصور بالذكاء الاصطناعي", "يعمل على جهازك بدون إنترنت إضافي.").apply {
+        Ui.Group(this, col, "تحسين الفيديو والصور بالذكاء الاصطناعي", "يعمل على جهازك بدون إنترنت إضافي. الأفلام تُحسَّن في المشغّل الأصلي، والصفحة تحسّن صورها.").apply {
             toggle("تفعيل التحسين على كل المواقع", on("enabled")) { set("enabled", it); applyConfig() }
-            toggle("رفع الدقة العصبي (Real-ESRGAN)", on("neural")) { set("neural", it); applyConfig() }
-            toggle("HDR ديناميكي لكل مشهد (فكرة HDR10+)", on("tone")) { set("tone", it); applyConfig() }
+            toggle("رفع الدقة العصبي في المشغّل (Real-ESRGAN)", on("neural")) { set("neural", it); applyConfig() }
+            toggle("HDR ديناميكي لكل مشهد في المشغّل (فكرة HDR10+)", on("tone")) { set("tone", it); applyConfig() }
             toggle("تحسين الصور", on("images")) { set("images", it); applyConfig() }
         }
         Ui.Group(this, col, "الدقة المستهدفة").segmented(targetLabels, targets.indexOf(prefs.getInt("target", 0)).coerceAtLeast(0)) { i -> prefs.edit().putInt("target", targets[i]).apply(); applyConfig() }
-        Ui.Group(this, col, "إزالة الضوضاء وتكسّر الضغط").segmented(denoiseLabels, denoise.indexOfFirst { it == prefs.getFloat("denoise", 0.35f) }.let { if (it < 0) 2 else it }) { i -> prefs.edit().putFloat("denoise", denoise[i]).apply(); applyConfig() }
+        Ui.Group(this, col, "إزالة الضوضاء وتكسّر الضغط (في المشغّل)").segmented(denoiseLabels, denoise.indexOfFirst { it == prefs.getFloat("denoise", 0.35f) }.let { if (it < 0) 2 else it }) { i -> prefs.edit().putFloat("denoise", denoise[i]).apply(); applyConfig() }
         Ui.Group(this, col, "المشغّل", "المشغّل الأصلي يرفع الدقة على المعالج العصبي في جوالك.").apply {
             toggle("فتح الأفلام تلقائياً في المشغّل الأصلي", on("autoNative")) { set("autoNative", it); applyConfig() }
             toggle("أدوات إضافية فوق مشغّل الموقع (سرعة، قفل، إيماءات)", on("gestures")) { set("gestures", it); applyConfig() }

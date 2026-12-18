@@ -125,6 +125,8 @@ class MainActivity : Activity() {
     internal fun config(): JSONObject = JSONObject().apply {
         for (k in listOf("enabled", "neural", "tone", "images", "gestures", "autoNative")) put(k, on(k))
         put("target", prefs.getInt("target", 0)); put("denoise", prefs.getFloat("denoise", 0.35f).toDouble())
+        // films are enhanced in the native player (NPU/GPU + the same denoise and tone); the page only upscales its images
+        put("video", false)
     }
 
     /* ======================= blocking: ads, trackers, adult (bundled lists, no network; Blocking.kt) ======================= */
