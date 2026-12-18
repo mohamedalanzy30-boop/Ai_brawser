@@ -226,10 +226,10 @@ def estimate_ms(model, w, h):
     """ESTIMATE: measured x4v3 W8A8 time at the size the body runs at, times the MACs ratio. Ignores that the input Q/DQ on the
     CPU grows with the input size (720p input = 4x the 360p one) and any HTP efficiency change with fewer channels."""
     body = (w // 2, h // 2) if isinstance(model, UnshuffleSR) else (w, h)
-    ref = X4V3_W8A8_MS.get(body)
-    if ref is None:
-        return None
     t = SRVGGNetCompact().eval()
+    ref = X4V3_W8A8_MS.get(body)
+    if ref is None:  # a size nobody measured (426x240, 256x144 ...): scale the 360p measurement by the teacher's MACs (rougher)
+        ref = X4V3_W8A8_MS[(640, 360)] * macs(t, *body) / macs(t, 640, 360)
     return ref * macs(model, w, h) / macs(t, *body)
 
 

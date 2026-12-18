@@ -72,6 +72,29 @@ class TabsTest {
         ctl.pause().stop().destroy()
     }
 
+    @Test fun lowMemorySignalPutsThePagesNotOnScreenToSleep() {
+        val app = RuntimeEnvironment.getApplication()
+        File(app.filesDir, "tabs.json").delete()
+        val ctl = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val a = ctl.get()
+        val tabs = field<TabManager>(a, "tabs")
+        tabs.limit = 4
+        call(a, "newTab", "https://a.example/", true); call(a, "newTab", "https://b.example/", true); call(a, "newTab", "https://c.example/", true)
+        val onScreen = tabs.list.cur()!!.id
+        assertTrue("several pages live", tabs.liveViews().size >= 3)
+        a.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) // the app left the screen: no shortage, nothing sleeps
+        assertTrue(tabs.liveViews().size >= 3)
+        a.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+        assertEquals("only the page on screen stays live", 1, tabs.liveViews().size)
+        assertEquals(onScreen, tabs.list.cur()!!.id); assertEquals(onScreen, tabs.tabOf(field<WebView>(a, "web"))?.id)
+        assertEquals("the sleeping tabs are still in the list", 4, tabs.list.size)
+        assertEquals("the limit is back to what it was", 4, tabs.limit)
+        // a sleeping tab comes back when picked
+        call(a, "switchTab", tabs.list.tabs[0].id)
+        assertEquals(tabs.list.tabs[0].id, tabs.tabOf(field<WebView>(a, "web"))?.id)
+        ctl.pause().stop().destroy()
+    }
+
     @Test fun permissionGateAsksRemembersAndBlocks() {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)

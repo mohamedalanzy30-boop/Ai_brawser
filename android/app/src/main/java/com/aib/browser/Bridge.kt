@@ -28,9 +28,26 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
     @android.webkit.JavascriptInterface fun webgpu(ok: Boolean) { MediaGlue.webGpu(a, ok) }
     @android.webkit.JavascriptInterface fun playing(playing: Boolean, w: Int, h: Int) {
         if (!front()) return
-        a.videoPlaying = playing
+        a.videoPlaying = playing; if (playing) a.playingAt = android.os.SystemClock.uptimeMillis()
         if (w > 0 && h > 0) { val r = w.toDouble() / h; a.videoAspect = if (r > 2.39) android.util.Rational(239, 100) else if (r < 0.42) android.util.Rational(42, 100) else android.util.Rational(w, h) }
         a.ui.post { a.keepScreenOn(playing); a.updatePipParams(); if (playing) a.setBarCollapsed(true) } // the bar steps aside for the film
+    }
+    /*
+     * assets/tapguard.js, the three calls below. Every frame of every site can reach this object, so each call carries the secret the app put into
+     * its own script (MainActivity.tapNonce); a page cannot read it (it lives in that script's closure) and a call without it is ignored. They come
+     * from the tab on screen only. The script reports what it saw on TRUSTED events (a real finger, a real key), nothing a page script made up.
+     */
+    /** A tap landed on an invisible link / window: a NOTICE («حُظر انتقال إلى …» with «فتح»), and that address stops counting as a tapped link for a few seconds. Needs a real touch in the last 3 s. */
+    @android.webkit.JavascriptInterface fun tapBlocked(url: String, nonce: String) {
+        if (a.tapNonceOk(nonce) && front() && a.touchedWithin(3_000)) a.tapNotice(owner, url)
+    }
+    /** The person submitted a GET form (a trusted submit after a tap on its button / Enter, the soft keyboard's Go key included): that form's site may be opened by the one navigation that follows, for 5 s. */
+    @android.webkit.JavascriptInterface fun tapForm(action: String, nonce: String) {
+        if (a.tapNonceOk(nonce) && front() && action.length <= 2000) a.tapGuard.noteForm(action)
+    }
+    /** The finger (or Enter / TalkBack's double tap) was on this link, or on no link (""): what the hit test cannot tell for a linked picture. */
+    @android.webkit.JavascriptInterface fun tapLink(href: String, nonce: String) {
+        if (a.tapNonceOk(nonce) && front() && href.length <= 4000) a.tapGuard.noteLink(href)
     }
     /** brightness / volume belong to the swipe gestures of the extra player tools: nothing happens unless those are on, a
      *  film plays in the tab on screen and the browser is in front; one call moves at most [MAX_STEP] */

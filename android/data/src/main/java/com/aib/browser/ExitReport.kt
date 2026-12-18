@@ -32,6 +32,17 @@ object ExitReport {
         io.execute { try { File(d, "player-last.txt").writeText(snapshot) } catch (e: Exception) { } }
     }
 
+    /** Memory events of the running process (onTrimMemory, tabs put to sleep), the last few kept on disk: a kill for lack of memory leaves no trace of its own, this says what the app held and whether Android had already asked it to give memory back. */
+    private val memLines = ArrayDeque<String>()
+    fun noteMemory(line: String) {
+        val d = dir ?: return
+        val snapshot = synchronized(memLines) {
+            memLines.addLast("${clock.format(java.util.Date())} $line"); while (memLines.size > 8) memLines.removeFirst()
+            memLines.joinToString("\n")
+        }
+        io.execute { try { File(d, "mem-last.txt").writeText(snapshot) } catch (e: Exception) { } }
+    }
+
     /** Call once at start (after ActionLog.init): logs an abnormal end of the previous process, once. */
     fun check(c: Context) {
         if (Build.VERSION.SDK_INT < 30) return
@@ -69,6 +80,20 @@ object ExitReport {
         else -> "reason $r"
     }
 
+    /** What ActivityManager.RunningAppProcessInfo.importance said about the process when it ended: on screen, or a cached background process. */
+    private fun importanceName(v: Int) = when {
+        v <= 100 -> "في الواجهة (المستخدم يستعمله الآن)"
+        v <= 200 -> "ظاهر على الشاشة"
+        v <= 230 -> "محسوس (صوت أو تشغيل في الخلفية)"
+        v <= 300 -> "خدمة"
+        v < 1000 -> "خلفية مخزَّنة (cached): لم يكن على الشاشة"
+        else -> "انتهى (gone)"
+    } + " [$v]"
+
+    private fun memoryTail(deathAt: Long): String? = try {
+        dir?.let { File(it, "mem-last.txt") }?.takeIf { it.exists() && it.lastModified() <= deathAt + 60_000L && it.lastModified() > deathAt - 30 * 60_000L }?.readText()?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) { null }
+
     @android.annotation.TargetApi(30) // ApplicationExitInfo: check() returns early before Android 11
     private fun describe(i: ApplicationExitInfo, player: String?): String {
         val sb = StringBuilder()
@@ -76,7 +101,9 @@ object ExitReport {
         sb.append("الوقت: ").append(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(i.timestamp)))
         sb.append(" | status ").append(i.status).append(" | ").append(i.processName)
         sb.append(" | pss ").append(i.pss / 1024).append(" MB, rss ").append(i.rss / 1024).append(" MB\n")
+        sb.append("حالة التطبيق عند الإغلاق: ").append(importanceName(i.importance)).append('\n')
         i.description?.takeIf { it.isNotBlank() }?.let { sb.append("الوصف: ").append(it.take(400)).append('\n') }
+        if (i.reason == ApplicationExitInfo.REASON_LOW_MEMORY) memoryTail(i.timestamp)?.let { sb.append("آخر أحداث الذاكرة قبله:\n").append(it).append('\n') }
         trace(i)?.let { sb.append("الأثر:\n").append(it).append('\n') }
         if (player != null) sb.append("آخر ما كتبه المشغّل:\n").append(player.lines().takeLast(40).joinToString("\n"))
         return sb.toString().trimEnd()

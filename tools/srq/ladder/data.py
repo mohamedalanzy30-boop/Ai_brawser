@@ -155,6 +155,21 @@ def load(sources, height, every=15, per_video=200, verbose=True, max_gb=None):
     return frames
 
 
+def mix_heights(frames, heights):
+    """Adds area-downscaled copies of every frame at each of `heights` that is lower than the frame (even sizes, same aspect),
+    so one training sees 360p and every lower size (288p, 240p, 180p, 144p ...) instead of only one resolution."""
+    from PIL import Image
+    out = list(frames)
+    for h in sorted({int(v) for v in heights}, reverse=True):
+        nh = h // 2 * 2
+        for f in frames:
+            if nh >= f.shape[0]:
+                continue
+            nw = max(2, int(round(f.shape[1] * nh / f.shape[0] / 2)) * 2)
+            out.append(np.asarray(Image.fromarray(f).resize((nw, nh), Image.BOX)))
+    return out
+
+
 def save_rgb(frames, path):
     """All frames must have the same size; returns the 'path:WxH' spec quantize.py / qat_ladder.py read."""
     h, w = frames[0].shape[:2]

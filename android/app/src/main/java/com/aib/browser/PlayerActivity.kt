@@ -82,6 +82,7 @@ class PlayerActivity : Activity() {
     private lateinit var toast: TextView
     private val ui = Handler(Looper.getMainLooper())
     private var renderer: SrPipeline? = null
+    /** Starts as the browser's «neural upscaling» setting; the AI button in the player still switches it per film. */
     @Volatile private var aiWanted = true
     private var page = ""
     private val startedAt = System.currentTimeMillis()
@@ -142,7 +143,8 @@ class PlayerActivity : Activity() {
         qualityBtn = btn("تلقائي") { pickQuality() }
         ccBtn = btn("CC") { pickSubtitles() }
         eqBtn = btn(SOUND_LABELS[0]) { setSound((soundMode + 1) % SOUND_LABELS.size) }
-        aiBtn = btn("AI ✓") { aiWanted = !aiWanted; renderer?.aiWanted = aiWanted; aiBtn.text = if (aiWanted) "AI ✓" else "AI ✗" }
+        aiWanted = selfTest || getSharedPreferences("enhance", Context.MODE_PRIVATE).getBoolean("neural", true)
+        aiBtn = btn(if (aiWanted) "AI ✓" else "AI ✗") { aiWanted = !aiWanted; renderer?.aiWanted = aiWanted; aiBtn.text = if (aiWanted) "AI ✓" else "AI ✗" }
         seek = SeekBar(this).apply {
             max = 1000
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -280,7 +282,23 @@ class PlayerActivity : Activity() {
             override fun surfaceCreated(h: SurfaceHolder) {
                 if (hdrDirect) return
                 val mode = com.aib.media.Governor.Mode.of(getSharedPreferences("enhance", Context.MODE_PRIVATE).getInt(MediaGlue.PREF_MODE, 0))
-                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode) { s -> ui.post { status.text = s } }.also { r ->
+                val prefs = getSharedPreferences("enhance", Context.MODE_PRIVATE)
+                // a 10-bit surface is a driver path nobody has seen run on a phone: the mark is written (commit: before any native code can kill us) and removed
+                // when the attempt ended well; found still set, the last attempt died, and the 10-bit output goes off by itself
+                val out10 = when (com.aib.media.OutputFormat.guard(prefs.getBoolean(MediaGlue.PREF_OUT10, MediaGlue.OUT10_DEFAULT), prefs.getBoolean(MediaGlue.PREF_OUT10_TRY, false), prefs.getBoolean(MediaGlue.PREF_OUT10_OFF, false))) {
+                    com.aib.media.OutputFormat.Guard.TRY -> { prefs.edit().putBoolean(MediaGlue.PREF_OUT10_TRY, true).commit(); true }
+                    com.aib.media.OutputFormat.Guard.DISABLE_AFTER_CRASH -> {
+                        prefs.edit().putBoolean(MediaGlue.PREF_OUT10_OFF, true).putBoolean(MediaGlue.PREF_OUT10_TRY, false).commit()
+                        addLog("[player] 10-bit output switched off: the app closed during the last 10-bit start")
+                        ActionLog.problem(ActionLog.Kind.FALLBACK, "10bit", "أُطفئ إخراج 10bit تلقائياً: أُغلق التطبيق أثناء آخر تشغيل به (الإعدادات > ألوان المشغّل لإعادة تشغيله)")
+                        false
+                    }
+                    com.aib.media.OutputFormat.Guard.OFF -> false
+                }
+                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode, out10) { s -> ui.post { status.text = s } }.also { r ->
+                    if (out10) r.onSettled = { prefs.edit().putBoolean(MediaGlue.PREF_OUT10_TRY, false).apply() }
+                    // the browser's settings: denoise and per-scene tone, which the page used to apply to videos itself
+                    r.finish = com.aib.media.Finish(prefs.getFloat("denoise", 0.35f).coerceIn(0f, 0.6f), prefs.getBoolean("tone", true))
                     r.aiWanted = aiWanted; r.pip = isInPictureInPictureMode && !selfTest
                     if (selfTest) startSelfTest(r)
                     // only while this pipeline is still the current one: a surface destroyed meanwhile released the decoder's surface
@@ -528,6 +546,7 @@ class PlayerActivity : Activity() {
             notes.add("model ${b.width}x${b.height}: ${b.state}" + (if (b.testMs > 0) ", load test ${b.testMs} ms" else "") + (if (b.backend.isNotEmpty()) " (${b.backend})" else ""))
         }
         if (renderer?.enhancer?.available == false) notes.add("NPU runtime not available on this device: GPU path")
+        renderer?.outputNote?.takeIf { it.isNotEmpty() }?.let { notes.add("output: $it") }
         synchronized(log) { log.filter { it.startsWith("[player] SR ") }.takeLast(8) }.forEach { notes.add(it) }
         val text = (stats ?: SelfTestStats()).report(header, notes)
         try { java.io.File(filesDir, "selftest.txt").writeText(text) } catch (e: Exception) { }

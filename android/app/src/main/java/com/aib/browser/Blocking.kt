@@ -13,15 +13,20 @@ import com.aib.browser.shield.Stealth
 
 internal fun MainActivity.loadList(name: String): Set<String> = try { assets.open(name).bufferedReader().useLines(HostLists::hostSet) } catch (e: Exception) { emptySet() }
 
-internal fun MainActivity.loadLists() = Thread {
-    // the small adult list first, so that first page waits as little as possible
-    try { if (adultOn) { adultHosts = loadList("adulthosts.txt"); addLog("[AIB] adult filter: ${adultHosts.size} hosts") } } finally { adultReady.countDown() }
-    // the list updated on the phone (if any) is newer than the one bundled at build time
-    adHosts = updatedList.takeIf { it.length() > 0 }?.let { f -> try { f.bufferedReader().useLines(HostLists::hostSet) } catch (e: Exception) { null } }
-        ?.takeIf { it.size > 10000 } ?: loadList("adhosts.txt")
-    addLog("[AIB] ad blocker: ${adHosts.size} hosts")
-    if (System.currentTimeMillis() - prefs.getLong("listsAt", 0) > 7 * 86_400_000L && !metered()) updateLists(false)
-}.start()
+internal fun MainActivity.loadLists() {
+    adListUntil = System.nanoTime() + 3_000_000_000L // requests wait for the ad list at most this long (awaitAdList)
+    Thread {
+        // the small adult list first, so that first page waits as little as possible
+        try { if (adultOn) { adultHosts = loadList("adulthosts.txt"); addLog("[AIB] adult filter: ${adultHosts.size} hosts") } } finally { adultReady.countDown() }
+        try {
+            // the list updated on the phone (if any) is newer than the one bundled at build time
+            adHosts = updatedList.takeIf { it.length() > 0 }?.let { f -> try { f.bufferedReader().useLines(HostLists::hostSet) } catch (e: Exception) { null } }
+                ?.takeIf { it.size > 10000 } ?: loadList("adhosts.txt")
+            addLog("[AIB] ad blocker: ${adHosts.size} hosts")
+        } finally { adsReady.countDown() } // (the first page's requests were waiting: an unreadable list must not keep them waiting)
+        if (System.currentTimeMillis() - prefs.getLong("listsAt", 0) > 7 * 86_400_000L && !metered()) updateLists(false)
+    }.start()
+}
 
 private val listSources = listOf(
     "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",                          // ads + trackers (MIT)
