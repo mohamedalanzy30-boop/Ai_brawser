@@ -640,6 +640,7 @@ class MainActivity : Activity() {
             web.evaluateJavascript("window.__aibResume&&window.__aibResume($pos,$failed)", null)
             return
         }
+        if (requestCode == ROLE_REQ) { onDefaultBrowserResult(); return }
         if (requestCode == EXPORT_REQ || requestCode == IMPORT_REQ) {
             data?.data?.takeIf { resultCode == RESULT_OK }?.let { if (requestCode == EXPORT_REQ) writeBackup(it) else readBackup(it) }
             return

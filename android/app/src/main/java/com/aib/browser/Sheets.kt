@@ -64,6 +64,12 @@ internal fun MainActivity.showWelcome() {
             setOnClickListener { dlg.dismiss() }
             Ui.liquidPress(this)
         }, LinearLayout.LayoutParams(-1, dp(52)))
+        // asked once, here, and only on a tap (Settings > عام has it too)
+        if (!isDefaultBrowser()) col.addView(Ui.text(this, "اجعله المتصفح الافتراضي", 15f, Ui.LINK).apply {
+            gravity = Gravity.CENTER; isClickable = true; contentDescription = "اجعل AI Browser المتصفح الافتراضي"
+            background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(this@showWelcome, android.graphics.Color.WHITE, 22))
+            setOnClickListener { dlg.dismiss(); ActionLog.run("المتصفح الافتراضي") { askDefaultBrowser() } }
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
     }.show()
 }
 
@@ -185,6 +191,7 @@ internal fun MainActivity.showSettings() {
             prefs.edit().putInt("textZoom", zooms[i]).apply(); for (w in liveViews()) w.settings.textZoom = textZoomNow()
         }
         Ui.Group(this, col, "عام").apply {
+            link("المتصفح الافتراضي", if (isDefaultBrowser()) "AI Browser" else "متصفح آخر") { dlg.dismiss(); askDefaultBrowser() }
             toggle("الوضع الداكن لكل المواقع", on("dark")) { set("dark", it); applyDark(); web.reload() }
             toggle("إخفاء نوافذ الكوكيز", on("cookies")) { set("cookies", it); registerScript(); web.reload() }
             toggle("لا تشغّل الفيديو تلقائياً (توفير البيانات)", on("noAutoplay")) { set("noAutoplay", it); for (w in liveViews()) w.settings.mediaPlaybackRequiresUserGesture = it }
