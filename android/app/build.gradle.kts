@@ -12,6 +12,7 @@ dependencies {
     // native player: hardware decoding + HLS
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.11.1")
 }
 
 // -Ppacks=true -PpacksList=<packs.txt>: lean APK without the Qualcomm HTP libraries and the NPU video models; they come as

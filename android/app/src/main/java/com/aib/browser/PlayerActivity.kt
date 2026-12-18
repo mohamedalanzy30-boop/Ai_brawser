@@ -52,7 +52,13 @@ class PlayerActivity : Activity() {
         const val EXTRA_PRIVATE = "private"
         const val SELFTEST_CLIP = "asset:///selftest/clip360.mp4"
         const val SELFTEST_TAG = "AIBSelfTest"
-        fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; ExitReport.note(s); problemOf(s) }
+        /** CI (debug builds, from MainActivity's aib_playtest): play [url] a few seconds, every log line also in logcat [PLAYTEST_TAG] */
+        const val EXTRA_PLAYTEST = "playtest"
+        /** with [EXTRA_PLAYTEST]: switch to the audio track in this language (as the «مسار الصوت» button does) */
+        const val EXTRA_PLAYTEST_AUDIO = "playtestAudio"
+        const val PLAYTEST_TAG = "AIBPlayTest"
+        @Volatile private var mirror: ((String) -> Unit)? = null
+        fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; ExitReport.note(s); problemOf(s); mirror?.invoke(s) }
         private val srSlowTest = Regex("SR (\\d+x\\d+) test run on (\\S+): (\\d+)ms")
         /** The player's own diagnostics that are real problems also go to the problems log (AI fallbacks, playback errors). */
         private fun problemOf(s: String) {
@@ -102,6 +108,10 @@ class PlayerActivity : Activity() {
     private lateinit var eqBtn: TextView
     private lateinit var qualityBtn: TextView
     private lateinit var ccBtn: TextView
+    /** «مسار الصوت»: shown only when the film has two audio tracks or more (languages, or stereo and 5.1) */
+    private lateinit var audioBtn: TextView
+    private var playTest = false
+    private var playTestAudio: String? = null
     private lateinit var subView: TextView
     private var eq: android.media.audiofx.Equalizer? = null
     private var loud: android.media.audiofx.LoudnessEnhancer? = null
@@ -123,6 +133,8 @@ class PlayerActivity : Activity() {
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
         selfTest = intent.getBooleanExtra(EXTRA_SELFTEST, false)
+        playTest = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PLAYTEST, false)
+        if (playTest) { playTestAudio = intent.getStringExtra(EXTRA_PLAYTEST_AUDIO); mirror = { android.util.Log.i(PLAYTEST_TAG, it) } }
         val url = (if (selfTest) SELFTEST_CLIP else intent.getStringExtra("url")) ?: run { finish(); return }
         val ua = intent.getStringExtra("ua") ?: ""
         val headers = HashMap<String, String>()
@@ -145,6 +157,7 @@ class PlayerActivity : Activity() {
         speedBtn = btn("1×") { val i = (SPEEDS.indexOfFirst { it == player.playbackParameters.speed } + 1) % SPEEDS.size; player.setPlaybackSpeed(SPEEDS[i]); speedBtn.text = "${SPEEDS[i]}×" }
         qualityBtn = btn("تلقائي") { pickQuality() }
         ccBtn = btn("CC") { pickSubtitles() }
+        audioBtn = btn("الصوت") { pickAudio() }.apply { visibility = View.GONE; contentDescription = "مسار الصوت" }
         eqBtn = btn(SOUND_LABELS[0]) { setSound((soundMode + 1) % SOUND_LABELS.size) }
         aiWanted = selfTest || getSharedPreferences("enhance", Context.MODE_PRIVATE).getBoolean("neural", true)
         aiBtn = btn(if (aiWanted) "AI ✓" else "AI ✗") { aiWanted = !aiWanted; renderer?.aiWanted = aiWanted; aiBtn.text = if (aiWanted) "AI ✓" else "AI ✗" }
@@ -163,6 +176,7 @@ class PlayerActivity : Activity() {
         top.addView(btn("‹") { finish() }.apply { textSize = 24f }, LinearLayout.LayoutParams(dp(48), dp(44)))
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(12), 0, dp(12), 0) })
         top.addView(ccBtn, LinearLayout.LayoutParams(-2, dp(40)).apply { setMargins(0, 0, dp(8), 0) })
+        top.addView(audioBtn, LinearLayout.LayoutParams(-2, dp(40)).apply { setMargins(0, 0, dp(8), 0) })
         top.addView(qualityBtn, LinearLayout.LayoutParams(-2, dp(40)).apply { setMargins(0, 0, dp(8), 0) })
         top.addView(eqBtn, LinearLayout.LayoutParams(-2, dp(40)).apply { setMargins(0, 0, dp(8), 0) })
         top.addView(aiBtn, LinearLayout.LayoutParams(-2, dp(40)).apply { setMargins(0, 0, dp(8), 0) })
@@ -202,7 +216,7 @@ class PlayerActivity : Activity() {
         // instead of the film failing or playing without sound
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
         player = ExoPlayer.Builder(this, renderers).setLoadControl(load).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, http))).build()
-        if (selfTest) player.repeatMode = Player.REPEAT_MODE_ONE // loop until enough frames are measured
+        if (selfTest || playTest) player.repeatMode = Player.REPEAT_MODE_ONE // loop until enough frames are measured (the CI test's 8 s film too)
         // behave like a real media app: pause for calls / other audio, pause when headphones are unplugged
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         player.setHandleAudioBecomingNoisy(true)
@@ -220,7 +234,10 @@ class PlayerActivity : Activity() {
         }
         if (subUrls.isNotEmpty()) addLog("[player] subtitles from page: ${subUrls.size}")
         val item = MediaItem.Builder().setUri(url).setSubtitleConfigurations(subConfigs)
-            .apply { if (url.contains(".m3u8", true) || intent.getBooleanExtra("hls", false)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+            .apply {
+                if (url.contains(".m3u8", true) || intent.getBooleanExtra("hls", false)) setMimeType(MimeTypes.APPLICATION_M3U8)
+                else if (intent.getBooleanExtra("dash", false) || isDashUrl(url)) setMimeType(MimeTypes.APPLICATION_MPD) // DASH without DRM: protected films stay on the page
+            }.build()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setPreferredTextLanguage("ar").setSelectUndeterminedTextLanguage(true)
             .apply { if (dataSaver) setMaxVideoSize(640, 360) }.build() // data saver: at most 360p (a fixed quality picked by hand still wins)
@@ -235,7 +252,14 @@ class PlayerActivity : Activity() {
                 val t = cueGroup.cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
                 subView.text = t; subView.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
             }
-            override fun onRenderedFirstFrame() { everPlayed = true; checkHdr(player.videoFormat) /* HLS: the colours are known from the decoder only now */ }
+            override fun onRenderedFirstFrame() {
+                everPlayed = true; checkHdr(player.videoFormat) /* HLS: the colours are known from the decoder only now */
+                if (playTest && !playTestStarted) {
+                    playTestStarted = true; addLog("[playtest] first frame")
+                    playTestAudio?.let { lang -> ui.postDelayed({ audioChoices().firstOrNull { it.language == lang }?.let { selectAudio(it) } ?: addLog("[playtest] no audio track in $lang") }, 1500) }
+                    ui.postDelayed({ addLog("[playtest] playing ${player.isPlaying} at ${player.currentPosition / 1000}s"); android.util.Log.i(PLAYTEST_TAG, "PLAYTEST DONE"); finish() }, 6000)
+                }
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 val buffering = state == Player.STATE_BUFFERING
                 spinner.visibility = if (buffering) View.VISIBLE else View.GONE
@@ -243,13 +267,15 @@ class PlayerActivity : Activity() {
                 if (state == Player.STATE_ENDED) { if (!privateFilm) Resume.remove(this@PlayerActivity, page); finish() }
             }
             override fun onPlayerError(error: PlaybackException) {
-                addLog("[player] error ${error.errorCodeName} ${error.message}")
+                // the server's answer (403 expired link, 404, 451, 5xx...) and its host: what the problems log and a report need
+                val http = generateSequence<Throwable>(error.cause) { it.cause }.take(8).filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                val code = http?.let { " HTTP ${it.responseCode}" + if (privateFilm) "" else " from ${it.dataSpec.uri.host ?: "?"}" } ?: ""
+                addLog("[player] error ${error.errorCodeName}$code ${error.message}")
                 // network dropped or the server hiccuped: try again from the same second, waiting a bit longer each time
                 // only errors that a retry can fix: a dead link (404/403, file missing) is reported at once
                 val c = error.errorCode
                 // an expired link answers 403 / 404 / 410 and was retried twice too (6 s before the message): only a 5xx is a server hiccup
-                val http5xx = generateSequence<Throwable>(error.cause) { it.cause }.take(8)
-                    .any { it is HttpDataSource.InvalidResponseCodeException && it.responseCode in 500..599 }
+                val http5xx = http != null && http.responseCode in 500..599
                 val transient = c == PlaybackException.ERROR_CODE_IO_UNSPECIFIED || c == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     c == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT || c == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
                     (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && http5xx && retries < 2) // 5xx server hiccup: try twice
@@ -261,8 +287,12 @@ class PlayerActivity : Activity() {
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) player.seekToDefaultPosition()
                         player.prepare() // playWhenReady stays as the viewer left it: a pause (or onStop) during the wait is kept
                     }, wait)
-                } else if (!everPlayed) giveUp("${error.errorCodeName}")
-                else status.text = if (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || c == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) "انتهت صلاحية رابط الفيديو، ارجع للصفحة وشغّله من جديد" else "خطأ في التشغيل: ${error.errorCodeName}"
+                } else if (!everPlayed) giveUp("${error.errorCodeName}${http?.let { " HTTP ${it.responseCode}" } ?: ""}")
+                else {
+                    val msg = (if (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || c == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) "انتهت صلاحية رابط الفيديو، ارجع للصفحة وشغّله من جديد" else "خطأ في التشغيل: ${error.errorCodeName}") +
+                        (http?.let { " (HTTP ${it.responseCode})" } ?: "")
+                    status.text = msg
+                }
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 val f = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
@@ -272,6 +302,10 @@ class PlayerActivity : Activity() {
                 val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
                 audio.forEach { g -> for (i in 0 until g.length) { val a = g.getTrackFormat(i)
                     addLog("[player] audio ${a.sampleMimeType} ${a.channelCount}ch ${a.language ?: ""} ${if (g.isTrackSupported(i)) "supported" else "NOT supported"}${if (g.isTrackSelected(i)) " (playing)" else ""}") } }
+                val choices = audioChoices()
+                audioBtn.visibility = if (choices.size >= 2) View.VISIBLE else View.GONE
+                choices.firstOrNull { it.playing }?.let { audioBtn.text = it.short; audioBtn.contentDescription = "مسار الصوت: ${it.name}" }
+                if (choices.size >= 2) addLog("[player] audio choices ${choices.size}: ${choices.joinToString { (it.language ?: "?") + if (it.playing) "*" else "" }}")
                 if (audio.isNotEmpty() && audio.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) {
                     val mime = audio.first().getTrackFormat(0).sampleMimeType?.substringAfter('/') ?: "?"
                     status.text = "صوت هذا الفيلم ($mime) غير مدعوم في هذا الهاتف: يعمل بلا صوت"
@@ -323,6 +357,7 @@ class PlayerActivity : Activity() {
     private fun giveUp(why: String) {
         if (failed || isFinishing) return
         failed = true; addLog("[player] gave up before the first frame: $why")
+        if (playTest) android.util.Log.i(PLAYTEST_TAG, "PLAYTEST DONE")
         if (selfTest) { finishSelfTest("the clip did not play: $why"); return }
         finish()
     }
@@ -448,6 +483,35 @@ class PlayerActivity : Activity() {
         }
         if (names.size == 1) { flash("لم أجد ترجمة لهذا الفيديو. شغّل الترجمة في مشغّل الموقع أولاً ثم افتح AI ▶"); return }
         android.app.AlertDialog.Builder(this).setTitle("الترجمة").setItems(names.toTypedArray()) { _, w -> acts[w]() }.show()
+    }
+
+    /* ---------- audio track: the film's languages (DASH / HLS / mkv), or stereo and 5.1 of one language ---------- */
+    /** one entry of «مسار الصوت»: the tracks of [group] with the same language, name and channels (a DASH set's bitrates stay adaptive) */
+    private class AudioChoice(val group: androidx.media3.common.Tracks.Group, val tracks: List<Int>, val name: String, val short: String, val language: String?, val playing: Boolean)
+    private var playTestStarted = false
+
+    private fun audioChoices(): List<AudioChoice> {
+        val out = LinkedHashMap<String, AudioChoice>()
+        for (g in player.currentTracks.groups) {
+            if (g.type != C.TRACK_TYPE_AUDIO) continue
+            val byName = (0 until g.length).filter { g.isTrackSupported(it) }.groupBy { com.aib.media.TrackNames.audio(g.getTrackFormat(it).label, g.getTrackFormat(it).language, g.getTrackFormat(it).channelCount) }
+            for ((n, idx) in byName) {
+                val f = g.getTrackFormat(idx[0]); val playing = idx.any { g.isTrackSelected(it) }
+                if (n !in out || playing) out[n] = AudioChoice(g, idx, n, com.aib.media.TrackNames.audioShort(f.label, f.language), f.language, playing)
+            }
+        }
+        return out.values.toList()
+    }
+    private fun selectAudio(a: AudioChoice) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(androidx.media3.common.TrackSelectionOverride(a.group.mediaTrackGroup, a.tracks)).build()
+        addLog("[player] audio track: ${a.language ?: "?"} (${a.tracks.size} of its set)")
+    }
+    private fun pickAudio() {
+        val opts = audioChoices()
+        if (opts.size < 2) { flash("لهذا الفيلم مسار صوت واحد"); return }
+        android.app.AlertDialog.Builder(this).setTitle("مسار الصوت")
+            .setSingleChoiceItems(opts.map { it.name }.toTypedArray(), opts.indexOfFirst { it.playing }) { d, w -> selectAudio(opts[w]); d.dismiss() }.show()
     }
 
     /* ---------- stream quality: automatic, or a fixed height when the site offers several ---------- */
@@ -587,6 +651,7 @@ class PlayerActivity : Activity() {
         if (::player.isInitialized) player.release()
         renderer?.stop(); renderer = null
         ExitReport.note("[player] closed")
+        if (playTest) mirror = null
         super.onDestroy()
     }
 }

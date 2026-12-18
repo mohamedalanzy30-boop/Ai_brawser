@@ -489,7 +489,12 @@ class MainActivity : Activity() {
         // adb: am start -n com.aib.browser/.MainActivity --es aib_framebridge <url>  (frame bridge measurement, logcat tag AIBFrameBridge)
         // only from adb (the shell) or this app (fromShell, above): another app must not make the browser load its URL with the measurement bridge on
         val bridge = if (fromShell) intent?.getStringExtra(FrameBridgeProbe.EXTRA)?.also { startFrameBridge(it) } else null
-        if (!selfTest && bridge == null && webTest == 0) ui.postDelayed({ if (!isFinishing) startNotices(safe, restore != null) }, 700)
+        // CI / adb, debug builds only (.github/scripts/emulator-selftest.sh): the native player on a stream for a few seconds, its log
+        // in logcat AIBPlayTest: am start -n com.aib.browser/.MainActivity --es aib_playtest <url> [--es aib_playtest_audio <language>]
+        val playTest = if (BuildConfig.DEBUG && fromShell) intent?.getStringExtra("aib_playtest") else null
+        if (playTest != null) startActivity(Intent(this, PlayerActivity::class.java).putExtra("url", playTest).putExtra("dash", isDashUrl(playTest))
+            .putExtra(PlayerActivity.EXTRA_PLAYTEST, true).putExtra(PlayerActivity.EXTRA_PLAYTEST_AUDIO, intent.getStringExtra("aib_playtest_audio")))
+        if (!selfTest && bridge == null && webTest == 0 && playTest == null) ui.postDelayed({ if (!isFinishing) startNotices(safe, restore != null) }, 700)
     }
 
     /** Settings > التشخيص > «قياس جسر الإطارات (تجريبي)»: measurement only (phase 3 step A), see FrameBridgeProbe. */

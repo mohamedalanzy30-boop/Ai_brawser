@@ -311,6 +311,15 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # plan 4: the player test's DASH film with two audio languages, made here from the self-test clip (not shipped in the app)
+      - name: DASH test film
+        run: |
+          command -v ffmpeg > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
+          mkdir -p "$RUNNER_TEMP/dash"
+          ffmpeg -v error -i android/app/src/main/assets/selftest/clip360.mp4 -f lavfi -i "sine=frequency=440:duration=8" -f lavfi -i "sine=frequency=880:duration=8" \
+            -map 0:v -map 1:a -map 2:a -c:v copy -c:a aac -b:a 48k -ac 2 -metadata:s:a:0 language=ara -metadata:s:a:1 language=eng \
+            -f dash -seg_duration 2 -use_template 1 -use_timeline 0 -adaptation_sets "id=0,streams=v id=1,streams=1 id=2,streams=2" "$RUNNER_TEMP/dash/clip.mpd"
+          ls -la "$RUNNER_TEMP/dash"
       - name: Run self-test on the emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -320,7 +329,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           # one line: the action runs every script line as its own shell
-          script: bash .github/scripts/emulator-selftest.sh android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/selftest"
+          script: bash .github/scripts/emulator-selftest.sh android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/selftest" "$RUNNER_TEMP/dash"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         continue-on-error: true

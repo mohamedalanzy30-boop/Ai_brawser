@@ -4,9 +4,11 @@
 # prints the report and fails unless the player used its GPU path (no NPU on an x86_64 emulator).
 # Then the WebView test (plan 1.5, debug builds): a real page whose frames of every kind must carry both guards (WebRTC and
 # click-hijack), whose ad request must be blocked, and which must notice when the guards are left out.
-# Usage: emulator-selftest.sh <apk> <output dir>
+# Then the player test (plan 4, debug builds), when a DASH film is given: DASH playback, the audio track switch, and the HTTP status
+# of a missing address in the player's log.
+# Usage: emulator-selftest.sh <apk> <output dir> [DASH film dir: clip.mpd and its pieces]
 set -u
-APK="$1"; OUT="$2"; PKG=com.aib.browser; TIMEOUT=180
+APK="$1"; OUT="$2"; DASH="${3:-}"; PKG=com.aib.browser; TIMEOUT=180
 mkdir -p "$OUT"
 adb wait-for-device
 adb install -r -g "$APK" || { echo "::error::install failed"; exit 1; }
@@ -92,4 +94,41 @@ done
 # covered (Chromium can keep that window object for the new document)? Each guard covers these windows either way.
 echo "::notice::WebView test: injection in kept windows: $(grep -E '^(srcdoc|blob) ' "$G" | sed 's/ tap=.* inj=/ inj=/' | tr '\n' ' ')"
 [ "$status" = 0 ] && echo "WebView test passed"
+
+# ---------------- player test (plan 4) ----------------
+# The film (made by the workflow from the self-test clip: two audio languages, ara and eng) is served from this machine; the
+# emulator reaches it at its own 127.0.0.1 through adb reverse. The player plays it a few seconds and switches to the Arabic
+# track the way its «مسار الصوت» button does (the emulator's English locale picks English first). Its log lines go to logcat
+# AIBPlayTest. A missing address must give up with the server's status in the log.
+if [ -n "$DASH" ] && [ -f "$DASH/clip.mpd" ]; then
+  PORT=8765
+  python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$DASH" > "$OUT/playtest-server.txt" 2>&1 &
+  SERVER=$!
+  adb reverse tcp:$PORT tcp:$PORT || echo "::warning::adb reverse failed"
+  playtest() { # <label> <url> [am arguments]
+    local label=$1 url=$2; shift 2
+    adb shell am force-stop "$PKG"; adb logcat -c || true
+    adb shell am start -W -n "$PKG/.MainActivity" --es aib_playtest "$url" "$@" > /dev/null
+    for ((t = 0; t < 60; t++)); do adb logcat -d -v raw -s AIBPlayTest:V | grep -q 'PLAYTEST DONE' && break; sleep 1; done
+    adb logcat -d -v raw -s AIBPlayTest:V | tr -d '\r' > "$OUT/playtest-$label.txt"
+    adb logcat -d -v time > "$OUT/playtest-$label-logcat.txt" || true
+    echo "----- player test, $label -----"; cat "$OUT/playtest-$label.txt"
+    { echo "## Player test, $label"; echo '```'; cat "$OUT/playtest-$label.txt"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  }
+  pfail() { echo "::error::player test: $1"; status=1; }
+  playtest dash "http://127.0.0.1:$PORT/clip.mpd" --es aib_playtest_audio ar
+  P="$OUT/playtest-dash.txt"
+  grep -q 'PLAYTEST DONE' "$P" || pfail "the DASH film did not finish within 60 s"
+  grep -qx '\[playtest\] first frame' "$P" || pfail "the DASH film showed no frame"
+  grep -qE '^\[player\] audio choices 2: ' "$P" || pfail "the two audio languages were not offered"
+  grep -qE '^\[player\] audio track: ar ' "$P" || pfail "the switch to Arabic was not made: $(grep -E '^\[(player|playtest)\] (audio track|no audio)' "$P" | tr '\n' ' ')"
+  grep -qE '^\[player\] audio \S+ 2ch ar supported \(playing\)$' "$P" || pfail "the Arabic track is not the one playing"
+  grep -qE '^\[playtest\] playing true ' "$P" || pfail "the DASH film was not playing at the end: $(grep '^\[playtest\] playing' "$P")"
+  playtest missing "http://127.0.0.1:$PORT/missing.mpd"
+  M="$OUT/playtest-missing.txt"
+  grep -qE '^\[player\] error ERROR_CODE_IO_BAD_HTTP_STATUS HTTP 404 from 127\.0\.0\.1 ' "$M" || pfail "the HTTP status is not in the error line: $(grep '^\[player\] error' "$M")"
+  grep -q 'gave up before the first frame: ERROR_CODE_IO_BAD_HTTP_STATUS HTTP 404$' "$M" || pfail "the player did not give up with the status"
+  kill "$SERVER" 2> /dev/null || true
+  grep -q 'PLAYTEST DONE' "$M" && grep -q 'PLAYTEST DONE' "$P" && [ "$status" = 0 ] && echo "player test passed"
+else echo "::notice::player test skipped: no DASH film given"; fi
 exit "$status"
