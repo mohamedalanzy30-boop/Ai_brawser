@@ -1,9 +1,12 @@
 // The player's 10-bit output shaders (android/media-engine/.../GlPresenter.kt) in headless Chromium WebGL2 (GLSL ES 3.00, SwiftShader):
-//  (a) the 8-bit shaders that the player falls back to are byte-identical to the ones of before the 10-bit work (SHA-256 of the text)
+//  (a) the 8-bit shaders that the player falls back to are byte-identical to the ones of the denoise + scene tone work, their last
+//      change: the 10-bit work leaves them alone (SHA-256 of the text, Kotlin templates expanded)
 //  (b) every shader compiles and links (only change for WebGL: samplerExternalOES -> sampler2D, no OES extension line)
-//  (c) numbers on an RGB10_A2 target: smooth gradients lose their bands, black stays black, edges / texture stay, the dither moves per frame
-//      and is triangular, and a pixel never moves further than the tap gate (2.4 codes) + dither from the plain picture, also for detail below
-//      the gate (a 1-px dot and a 64-px line of +2 codes keep about half of their 8-bit amplitude) and for light film grain (not wiped out)
+//  (c) numbers on an RGB10_A2 target with denoise and tone off (Finish(), as SR Bench): smooth gradients lose their bands, black stays
+//      black, edges / texture stay, the dither moves per frame and is triangular, and a pixel never moves further than the tap gate
+//      (2.4 codes) + dither from the plain picture, also for detail below the gate (a 1-px dot and a 64-px line of +2 codes keep about
+//      half of their 8-bit amplitude) and for light film grain (not wiped out)
+//  (d) with the browser's denoise and a scene tone on: the bands still go (the tone comes after the deband) and black stays exactly 0
 // Run: npm test glsl   (GLPRESENTER=<file> tests another copy of GlPresenter.kt)
 const { run, check, newPage } = require('./lib')
 const fs = require('fs'); const path = require('path'); const crypto = require('crypto')
@@ -11,16 +14,24 @@ const KT = process.env.GLPRESENTER || path.resolve(__dirname, '../android/media-
 const src = fs.readFileSync(KT, 'utf8')
 const raw = (re) => { const m = src.match(re); if (!m) throw new Error('GlPresenter.kt: no match for ' + re); return m }
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16)
-const vsOes = raw(/val vsOes = """([\s\S]*?)"""/)[1]
-const oesFs = raw(/progOes = program\(vsOes, """([\s\S]*?)"""\)/)[1]
-const head = raw(/val directHead = """([\s\S]*?)"""/)[1]
-const main8 = raw(/val direct8 = directHead \+ """([\s\S]*?)"""/)[1]
-const main10 = raw(/val direct10 = directHead \+ """([\s\S]*?)"""/)[1]
-const vsPlanes = raw(/val vsPlanes = """([\s\S]*?)"""/)[1]
-const planes10 = raw(/val planes10Src = """([\s\S]*?)"""/)[1]
-const planes8 = raw(/if \(!planes10\) progPlanes = program\(vsPlanes, """([\s\S]*?)"""\)/)[1]
-// text hashes of the 8-bit shaders as they were in the repo before the 10-bit work (git show f5a092c:android/media-engine/.../GlPresenter.kt)
-const BEFORE = { vsOes: '7aa21c08277cdee9', oesFs: '001b48fc86721445', direct8: '66d59d756d25db61', vsPlanes: '1b5412f83dc59284', planes8: 'd29df5a6ae104b6d' }
+// Kotlin string templates ($NAME) expanded with the file's own constants, as the compiler does: this is the GLSL that runs.
+// A template that is not a constant of the file (or a ${...} expression) stops the test instead of being sent to GL as text
+const KC = {}
+for (const m of src.matchAll(/const val (\w+) = """([\s\S]*?)"""/g)) KC[m[1]] = m[2]
+for (const m of src.matchAll(/const val (\w+) = (-?\d[\d.]*)f?\b/g)) KC[m[1]] = m[2]
+const kt = (s) => s.replace(/\$([A-Za-z_]\w*|\{)/g, (_, n) => { if (!(n in KC)) throw new Error('GlPresenter.kt: template $' + n + ' is not a constant of the file'); return KC[n] })
+const vsOes = kt(raw(/val vsOes = """([\s\S]*?)"""/)[1])
+const oesFs = kt(raw(/progOes = program\(vsOes, """([\s\S]*?)"""\)/)[1])
+const head = kt(raw(/val directHead = """([\s\S]*?)"""/)[1])
+const main8 = kt(raw(/val direct8 = directHead \+ """([\s\S]*?)"""/)[1])
+const main10 = kt(raw(/val direct10 = directHead \+ """([\s\S]*?)"""/)[1])
+const vsPlanes = kt(raw(/val vsPlanes = """([\s\S]*?)"""/)[1])
+const planes10 = kt(raw(/val planes10Src = """([\s\S]*?)"""/)[1])
+const planes8 = kt(raw(/if \(!planes10\) progPlanes = program\(vsPlanes, """([\s\S]*?)"""\)/)[1])
+const [vsTone, toneFs] = raw(/progTone = program\("""([\s\S]*?)""", """([\s\S]*?)"""\)/).slice(1).map(kt)
+// text hashes (templates expanded) of the shaders the 10-bit work must not touch. The 8-bit pair as the denoise + scene tone work left
+// them (git show 062b1e4:android/media-engine/.../GlPresenter.kt; before that work, at f5a092c: direct8 66d59d756d25db61, planes8 d29df5a6ae104b6d)
+const BEFORE = { vsOes: '7aa21c08277cdee9', oesFs: '001b48fc86721445', direct8: 'ab90d0413810828a', vsPlanes: '1b5412f83dc59284', planes8: '518b6c3b4e8e05e9' }
 const webgl = (s) => s.replace('#extension GL_OES_EGL_image_external_essl3 : require\n', '').replace(/samplerExternalOES/g, 'sampler2D')
 
 const PAGE = ({ S }) => {
@@ -30,7 +41,7 @@ const PAGE = ({ S }) => {
   const prog = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p)
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p }
   const P = {}
-  for (const [k, vs, fs] of [['oes', S.vsOes, S.oesFs], ['direct8', S.vsOes, S.direct8], ['direct10', S.vsOes, S.direct10], ['planes8', S.vsPlanes, S.planes8], ['planes10', S.vsPlanes, S.planes10]]) {
+  for (const [k, vs, fs] of [['oes', S.vsOes, S.oesFs], ['direct8', S.vsOes, S.direct8], ['direct10', S.vsOes, S.direct10], ['planes8', S.vsPlanes, S.planes8], ['planes10', S.vsPlanes, S.planes10], ['tone', S.vsTone, S.toneFs]]) {
     try { P[k] = prog(vs, fs); out[k + 'Linked'] = true } catch (e) { out[k + 'Linked'] = false; out.err.push(k + ': ' + String(e.message).slice(0, 300)) } }
   if (out.err.length) return out
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
@@ -47,6 +58,9 @@ const PAGE = ({ S }) => {
     const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0)
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('RGB10_A2 target incomplete'); return { t, f } }
   const set1 = (p, n, v) => { const l = gl.getUniformLocation(p, n); if (l !== null) gl.uniform1f(l, v) }
+  // the finish uniforms as GlPresenter.finishUniforms sets them: o.dn (default 0) and o.tone = [lo, hi, contrast, saturation, gamma]
+  // (default off: hi <= lo), so without them the shaders draw as for Finish(), the default
+  const OFF = [0, 0, 0, 1, 1]
   // draws program p with source texture t into a w x h RGB10_A2 target, returns the red channel in 0..1 (10-bit steps)
   const draw = (p, t, w, h, o) => { const T = target(w, h); gl.viewport(0, 0, w, h); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.useProgram(p)
     for (const n of ['tex', 'img']) { const l = gl.getUniformLocation(p, n); if (l !== null) gl.uniform1i(l, 0) }
@@ -54,6 +68,8 @@ const PAGE = ({ S }) => {
     const tl = gl.getUniformLocation(p, 'texel'); if (tl !== null) gl.uniform2f(tl, 1 / o.texW, 1 / o.texH)
     const cl = gl.getUniformLocation(p, 'crop'); if (cl !== null) gl.uniform4f(cl, 0, 0, 1, 1)
     set1(p, 'seed', o.seed || 0)
+    const F = o.tone || OFF; set1(p, 'dn', o.dn || 0); set1(p, 'gammaV', F[4])
+    const fl = gl.getUniformLocation(p, 'tone'); if (fl !== null) gl.uniform4f(fl, F[0], F[1], F[2], F[3])
     const l = gl.getAttribLocation(p, 'pos'); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     const r = new Uint32Array(w * h); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_INT_2_10_10_10_REV, r); const R = new Float32Array(w * h)
     for (let i = 0; i < w * h; i++) R[i] = (r[i] & 1023) / 1023
@@ -117,20 +133,39 @@ const PAGE = ({ S }) => {
     const E = tex8(W, H, mk(W, H, (x) => x < 1000 ? 0.15 : x < 1500 ? 0.15 + 30 / 255 : 0.15)); out.npuEdgeMaxDiff = maxDiff(draw(P.planes8, E, W, H, o), draw(P.planes10, E, W, H, o))
     const K = tex8(W, H, mk(W, H, () => 0)); const k10 = draw(P.planes10, K, W, H, o); let nz = 0; for (let i = 0; i < k10.length; i++) if (k10[i] !== 0) nz++; out.npuBlackNonZero = nz
     out.npuDither = ditherStat(draw(P.planes10, tex8(256, 256, mk(256, 256, () => 85 / 255)), 256, 256, { texW: 256, texH: 256, seed: 3 })) }
+  // ---- the browser's finish on: denoise 0.35 (the setting's default; the neural picture gets 30 % of it, as in the app) and a scene
+  // tone of an ordinary scene (black point 0.04, white point 0.80, gamma 0.9, SceneTone's fixed contrast 0.22 and saturation 1.1).
+  // The truth is the true gradient through the same tone curve (grey pictures: the saturation changes nothing) ----
+  { const TN = [0.04, 0.80, 0.22, 1.1, 0.9]
+    const tm = (v) => { let r = Math.min(1, Math.max(0, (v - TN[0]) / (TN[1] - TN[0]))); r = Math.pow(r, TN[4]); return r + (r * r * (3 - 2 * r) - r) * TN[2] }
+    const zeros = (img) => { let nz = 0; for (let i = 0; i < img.length; i++) if (img[i] !== 0) nz++; return nz }
+    { const W = 1280, H = 96; const g = (x) => 0.30 + 0.0588 * (x + 0.5) / W; const o = { texW: W, texH: H, seed: 3, dn: 0.35, tone: TN }
+      const T = tex8(W, H, mk(W, H, (x) => q8(g(x))))
+      out.gpuFinishRamp = { old: stats(draw(P.direct8, T, W, H, o), W, H, (x) => tm(g(x)), 100), neu: stats(draw(P.direct10, T, W, H, o), W, H, (x) => tm(g(x)), 100) }
+      out.gpuFinishBlack = zeros(draw(P.direct10, tex8(W, H, mk(W, H, () => 0)), W, H, o)) }
+    { const W = 2560, H = 144; const g = (x) => 0.30 + 0.06 * (x + 0.5) / W; const o = { texW: W, texH: H, seed: 3, dn: 0.35 * 0.3, tone: TN }
+      const T = tex8(W, H, mk(W, H, (x) => qnpu(g(x))))
+      out.npuFinishRamp = { old: stats(draw(P.planes8, T, W, H, o), W, H, (x) => tm(g(x)), 300), neu: stats(draw(P.planes10, T, W, H, o), W, H, (x) => tm(g(x)), 300) }
+      out.npuFinishBlack = zeros(draw(P.planes10, tex8(W, H, mk(W, H, () => 0)), W, H, o)) }
+    // the denoise works on the 10-bit pictures as on the 8-bit ones: grain of 3 codes, above the 2.4-code gate, so the deband leaves
+    // most of it (rms error against the true gradient with the denoise on / off)
+    { const W = 512, H = 128; const G = tex8(W, H, grain(W, H, 3)); const rms = (p, dn) => grainRms(draw(p, G, W, H, { texW: W, texH: H, seed: 3, dn }), W, H)
+      out.gpuDenoise = { old: rms(P.direct8, 0.35) / rms(P.direct8, 0), neu: rms(P.direct10, 0.35) / rms(P.direct10, 0) }
+      out.npuDenoise = { old: rms(P.planes8, 0.35 * 0.3) / rms(P.planes8, 0), neu: rms(P.planes10, 0.35 * 0.3) / rms(P.planes10, 0) } } }
   return out
 }
 
 run('10-bit output shaders (GlPresenter.kt)', async (browser) => {
   const page = await newPage(browser, '<!doctype html><title>glsl</title>')
-  const S = { vsOes, oesFs: webgl(oesFs), direct8: webgl(head + main8), direct10: webgl(head + main10), vsPlanes, planes8, planes10 }
+  const S = { vsOes, oesFs: webgl(oesFs), direct8: webgl(head + main8), direct10: webgl(head + main10), vsPlanes, planes8, planes10, vsTone, toneFs: webgl(toneFs) }
   check(sha(vsOes) === BEFORE.vsOes, 'vsOes is the shader of before', sha(vsOes))
   check(sha(oesFs) === BEFORE.oesFs, 'progOes fragment shader is the one of before', sha(oesFs))
-  check(sha(head + main8) === BEFORE.direct8, 'the 8-bit GPU shader (fallback) is byte-identical to the one of before', sha(head + main8))
+  check(sha(head + main8) === BEFORE.direct8, 'the 8-bit GPU shader (fallback) is byte-identical to the one of the denoise + tone work', sha(head + main8))
   check(sha(vsPlanes) === BEFORE.vsPlanes, 'vsPlanes is the shader of before', sha(vsPlanes))
-  check(sha(planes8) === BEFORE.planes8, 'the plain NPU pass (fallback) is byte-identical to the one of before', sha(planes8))
+  check(sha(planes8) === BEFORE.planes8, 'the plain NPU pass (fallback) is byte-identical to the one of the denoise + tone work', sha(planes8))
   check(!/seed|ign\(/.test(head + main8 + planes8), 'the 8-bit shaders have no dither')
   const r = await page.evaluate(PAGE, { S })
-  check(!r.err.length, 'all five programs compile and link as GLSL ES 3.00', r.err.length ? r.err : undefined)
+  check(!r.err.length, 'all six programs (with the scene tone sample) compile and link as GLSL ES 3.00', r.err.length ? r.err : undefined)
   if (r.err.length) return
   const g = r.gpuRamp, n = r.npuRamp
   check(g.old.step > 0.8, 'GPU path: today the 8-bit staircase shows as a band step of about 1 code', g.old)
@@ -153,4 +188,11 @@ run('10-bit output shaders (GlPresenter.kt)', async (browser) => {
   check(r.npuBlackNonZero === 0, 'NPU pass: pure black stays exactly 0', r.npuBlackNonZero)
   check(r.npuDither.centre > 0.68 && r.npuDither.centre < 0.82 && Math.abs(r.npuDither.mean) < 0.03, 'NPU pass: the dither is triangular (75% of a flat picture on its own code, mean 0)', r.npuDither)
   check(Object.values(r.npuGrain).every(v => v >= 0.6), 'NPU pass: light grain (0.5 to 2 codes) is not wiped out (rms error against the true gradient, 10-bit / 8-bit pass)', r.npuGrain)
+  const gf = r.gpuFinishRamp, nf = r.npuFinishRamp
+  check(gf.neu.step < 0.45 && gf.neu.step < gf.old.step / 2.5 && gf.neu.rms < gf.old.rms * 0.8, 'GPU path, denoise + scene tone on: band step still at least 2.5x smaller than the 8-bit shader with the same finish, and closer to the toned gradient (rms)', gf)
+  check(r.gpuFinishBlack === 0, 'GPU path, denoise + scene tone on: pure black stays exactly 0', r.gpuFinishBlack)
+  check(nf.neu.step < 0.7 && nf.neu.step < nf.old.step / 2.5 && nf.neu.rms < nf.old.rms * 0.7, 'NPU pass, denoise + scene tone on: band step still at least 2.5x smaller than the 8-bit pass with the same finish, and closer to the toned gradient (rms)', nf)
+  check(r.npuFinishBlack === 0, 'NPU pass, denoise + scene tone on: pure black stays exactly 0', r.npuFinishBlack)
+  check(Math.abs(r.gpuDenoise.neu - r.gpuDenoise.old) < 0.1, 'GPU path: the denoise smooths 3-code grain on the 10-bit surface as much as on the 8-bit one (rms on / off)', r.gpuDenoise)
+  check(Math.abs(r.npuDenoise.neu - r.npuDenoise.old) < 0.1, 'NPU pass: the denoise smooths 3-code grain on the 10-bit surface as much as on the 8-bit one (rms on / off)', r.npuDenoise)
 })
