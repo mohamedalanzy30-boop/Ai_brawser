@@ -29,7 +29,7 @@
 - `android/app/.../StartPage.kt` و `History.kt` و `ErrorPage.kt` و `Saver.kt`: صفحة البداية، السجل وصوره المصغّرة، صفحات الخطأ، حفظ ملفات الصفحات.
 - `tools/`: تثبيت أبعاد النموذج وتكميمه للمعالج العصبي وقت البناء، وتدريب سلّم النماذج (`tools/srq/ladder`)، و`tools/brand/make_icons.py` (أيقونات التطبيق من الشعار).
 - `engine-tests/`: اختبارات المحرك في Chromium (Playwright)، كل ما تحتاجه داخل المجلد: `cd engine-tests && npm ci && npx playwright install chromium && npm test`.
-- `tools/ui-harness/`: يشغّل واجهة المتصفح الحقيقية (MainActivity و Ui.kt) على Robolectric بدون جهاز ولا Android SDK، ويصوّرها بالعربي (RTL) والإنجليزي: `cd tools/ui-harness && gradle test` ثم الصور في `build/shots/` (`SEED=1` يضيف سجلاً وأفلاماً تجريبية). يتحقق أيضاً من أن الكود يُترجم.
+- `tools/ui-harness/`: يشغّل واجهة المتصفح الحقيقية (MainActivity و Ui.kt) على Robolectric بدون جهاز ولا Android SDK، ويصوّرها بالعربي (RTL) والإنجليزي: `android/gradlew -p tools/ui-harness test` ثم الصور في `build/shots/` (`SEED=1` يضيف سجلاً وأفلاماً تجريبية). يتحقق أيضاً من أن الكود يُترجم.
 
 ## البناء
 كل دفع إلى `main` يبني التطبيق ويشغّل اختبارات الوحدة وui-harness والاختبار الذاتي على محاكي و Android lint للتحقق فقط، واختبارات المحرك تعمل وحدها كلما تغيّرت ملفات الصفحة (`android/app/src/main/assets`) أو الاختبارات.
