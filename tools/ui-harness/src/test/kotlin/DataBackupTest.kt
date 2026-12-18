@@ -160,7 +160,7 @@ class DataBackupTest {
             Regex("""\.put(?:Boolean|Int|Float|Long|String)\((?:"([A-Za-z0-9_]+)"|(?:MediaGlue\.)?(PREF_[A-Z0-9_]+))|[^A-Za-z]set\("([A-Za-z0-9_]+)"""")
                 .findAll(f.readText()).map { m -> m.groupValues[1].ifEmpty { m.groupValues[3] }.ifEmpty { consts.getValue(m.groupValues[2]) } }.toList()
         }.toSet()
-        val own = setOf("clearPending", "welcomed", "crashSeen", "listsAt", "restoreAt", "restoreUrl", "sessSeek", "sessUrl", "blockedTotal", "out10Try", "out10Off", "privateLeft")
+        val own = setOf("clearPending", "welcomed", "crashSeen", "listsAt", "restoreAt", "restoreUrl", "sessSeek", "sessUrl", "blockedTotal", "out10Try", "out10Off", "privateLeft", "webViewWarned")
         @Suppress("UNCHECKED_CAST") val backed = (App.call(a, "backupSettings") as List<Backup.Setting>).map { it.key }.toSet()
         assertEquals("written but neither backed up nor the app's own", emptySet<String>(), written - backed - own)
         assertEquals("backed up but never written (a typo?)", emptySet<String>(), backed - written)

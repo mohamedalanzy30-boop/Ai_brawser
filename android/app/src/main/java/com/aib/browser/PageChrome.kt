@@ -11,7 +11,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
-import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
@@ -88,7 +87,7 @@ internal class PageChrome(private val a: MainActivity, private val owner: WebVie
         val pw = WebView(a)
         if (a.isPrivate(view)) a.privateTabs.attach(pw) // a private tab's pop-up shares its profile (before anything else is done with the WebView)
         pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = a.web.settings.userAgentString; setSupportMultipleWindows(false) }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
+        a.applySite(pw, a.tabHost(view)) // third-party cookies, dark mode and desktop site follow the site rules, as in a tab (always allowed before, plan 5.6): the opener's until the window has an address
         a.applySafeBrowsing(pw) // (a pop-up starts with Safe Browsing on: its lookups would leave outside a wanted proxy)
         a.proxy.registerGuard(pw) // the WebRTC guard runs in a pop-up's pages too; without it the pop-up loads nothing (block)
         var decided = false
@@ -108,7 +107,7 @@ internal class PageChrome(private val a: MainActivity, private val owner: WebVie
                         else { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up ($scheme:)") }
                         a.ui.post { v.destroy() }; true
                     }
-                    host in authHosts -> { a.showPopup(pw); false }
+                    host in authHosts -> { a.applySite(pw, host); a.showPopup(pw); false } // (from here the sign-in window's own client: showPopup)
                     a.isAd(host) || a.isAdult(host) -> { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up -> $host"); a.ui.post { v.destroy() }; true }
                     // target=_blank: a new tab, as in Chrome. Not to another site from a page with a video: movie sites lay a
                     // transparent target=_blank ad link over the player, so a tap on the film "taps" the ad (blocked below, «فتح» offered)
@@ -197,12 +196,13 @@ internal fun MainActivity.showPopup(pw: WebView) {
         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
             if (!r.isForMainFrame) return false
             val host = r.url.host; val ok = (r.url.scheme == "https" || r.url.scheme == "http") && host != null && site(host) in allowed && !isAd(host) && !isAdult(host)
-            if (ok) return false
+            if (ok) { applySite(v, host); return false } // the rules of the page about to open, as in a tab (PageClient)
             addLog("[AIB] sign-in window refused ${r.url.scheme}://$host")
             val u = r.url.toString(); ui.post { if (dlg.isShowing) dlg.dismiss(); if (u.startsWith("http")) snack("نافذة الدخول حاولت فتح موقع آخر: ${host?.removePrefix("www.") ?: ""}", "فتح") { newTab(u) } }
             return true
         }
         override fun onPageStarted(v: WebView, url: String, f: Bitmap?) {
+            applySite(v, Uri.parse(url).host) // (also for pages that never asked shouldOverrideUrlLoading: back, reload)
             val h = Uri.parse(url).host?.removePrefix("www.")
             title.text = if (h == null) "تسجيل الدخول" else (if (url.startsWith("https://")) "🔒 " else "") + h
         }

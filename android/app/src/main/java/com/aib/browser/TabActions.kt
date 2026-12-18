@@ -89,11 +89,7 @@ private fun MainActivity.noPrivateTabs() {
         .setTitle("العلامات الخاصة غير متاحة على هذا الهاتف")
         .setMessage("تحتاج نسخة أحدث من «Android System WebView» تفصل ملفات تعريف الارتباط وبيانات المواقع لكل علامة خاصة. لن يفتح المتصفح علامة تبدو خاصة وهي ليست كذلك.\n\nحدّث WebView من متجر Play ثم أعد فتح المتصفح.")
         .setNegativeButton("حسناً", null)
-        .setPositiveButton("فتح المتجر") { _, _ ->
-            val pkg = androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this)?.packageName ?: "com.google.android.webview"
-            try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))) }
-            catch (e: Exception) { snack("لم أجد متجر التطبيقات") }
-        }.show()
+        .setPositiveButton("فتح المتجر") { _, _ -> openWebViewStore() }.show()
 }
 
 /** After a tab closed: when no private tab is left, their profile goes (cookies, site storage, cache), once WebView lets go of it. */

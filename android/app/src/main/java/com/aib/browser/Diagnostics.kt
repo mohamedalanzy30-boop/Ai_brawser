@@ -35,7 +35,8 @@ internal fun MainActivity.deviceText(): String {
     val size = if (android.os.Build.VERSION.SDK_INT >= 30) windowManager.maximumWindowMetrics.bounds.let { "${it.width()}x${it.height()}" }
         else @Suppress("DEPRECATION") android.util.DisplayMetrics().also { d.getRealMetrics(it) }.let { "${it.widthPixels}x${it.heightPixels}" }
     return "display=$size dpi=${resources.displayMetrics.densityDpi} refresh=${Math.round(d.refreshRate)}Hz hdr=$hdr\n" +
-        "AI Browser ${packageManager.getPackageInfo(packageName, 0).versionName} (${buildTag()}) | ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) | WebView ${wv?.versionName}\n"
+        "AI Browser ${packageManager.getPackageInfo(packageName, 0).versionName} (${buildTag()}) | ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} | Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) | WebView ${wv?.versionName}\n" +
+        WEBVIEW_NEEDS.filterNot(androidx.webkit.WebViewFeature::isFeatureSupported).let { if (it.isEmpty()) "" else "webview missing=${it.joinToString()}\n" }
 }
 
 /** This build, as CI wrote it into BuildConfig (build.gradle.kts): the channel (latest = the phone download, built from main;

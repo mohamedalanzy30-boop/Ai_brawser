@@ -18,7 +18,8 @@ import androidx.webkit.WebViewFeature
 
 /**
  * Once the first page is on its way: the welcome sheet on the very first start, otherwise a short note when the last run
- * ended badly (crash, freeze, crash loop, page engine died), with «التفاصيل» opening the problems log.
+ * ended badly (crash, freeze, crash loop, page engine died), with «التفاصيل» opening the problems log; else, once for each
+ * WebView version, what does not work with an old WebView (OldWebView.kt).
  */
 internal fun MainActivity.startNotices(safe: Boolean, pageRestarted: Boolean) {
     val seen = prefs.getLong("crashSeen", 0L)
@@ -31,6 +32,7 @@ internal fun MainActivity.startNotices(safe: Boolean, pageRestarted: Boolean) {
         seen > 0 && severe.isNotEmpty() -> snack(
             if (severe.last().kind == ActionLog.Kind.FREEZE) "علِق المتصفح في المرة السابقة، وسُجّل السبب" else "أُغلق المتصفح بشكل غير متوقع في المرة السابقة، وسُجّل السبب",
             "التفاصيل") { showProblems() }
+        oldWebViewDue() -> oldWebViewNotice()
     }
 }
 
