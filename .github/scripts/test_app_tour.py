@@ -167,5 +167,55 @@ expect(t.tabs_button([node(desc="إغلاق كل علامات التبويب", c
 b = t.tabs_button([node(text="علامات التبويب"), node(desc="علامات التبويب: 2", clickable=True, bounds="[10,20][30,60]")])
 expect(b is not None and (b.cx, b.cy) == (20, 40), "the button is found among other nodes, with its centre")
 
+
+# ------------------------------------------------------------------------------------------------ a search that scrolls
+class FakeClock:
+    """the CI emulator's pace without waiting for it: reading a screen takes seconds, a swipe about a second and a half"""
+    now = 1000.0
+
+    @classmethod
+    def time(cls):
+        return cls.now
+
+    @classmethod
+    def sleep(cls, s):
+        cls.now += s
+
+
+def scroll_search(row_at, dump_cost, timeout=10.0, list_ends=10 ** 6):
+    """a sheet whose «the row» shows after [row_at] swipes; the list stops moving after [list_ends] swipes"""
+    state = {"swipes": 0, "taps": []}
+
+    def fake_dump(tries=3):
+        FakeClock.now += dump_cost
+        n = min(state["swipes"], list_ends)
+        rows = [node(text=f"label {n}-{i}") for i in range(6)]
+        if state["swipes"] >= row_at:
+            rows.append(node(text="the row", bounds="[0,0][100,100]"))
+        return rows
+
+    def fake_scroll(nodes, down=True):
+        state["swipes"] += 1
+        FakeClock.now += 1.4
+
+    real = (t.time, t.dump, t.scroll, t.tap_xy)
+    t.time, t.dump, t.scroll, t.tap_xy = FakeClock, fake_dump, fake_scroll, lambda x, y: state["taps"].append((x, y))
+    msg = ""
+    try:
+        t.tap("the row", timeout, scroll_to=True, exact=True)
+    except t.Fail as e:
+        msg = str(e)
+    finally:
+        t.time, t.dump, t.scroll, t.tap_xy = real
+    return state, msg
+
+
+st, msg = scroll_search(row_at=9, dump_cost=6.0)
+expect(st["taps"] and not msg, "a row nine swipes down is found although every screen read takes 6 s (the first tour gave up after two)")
+st, msg = scroll_search(row_at=30, dump_cost=1.0)
+expect(not st["taps"] and "not on screen" in msg and st["swipes"] == t.SCROLL_LIMIT, "a row that never comes stops at the swipe limit and says so")
+st, msg = scroll_search(row_at=99, dump_cost=1.0, list_ends=4)
+expect(not st["taps"] and "not on screen" in msg and 4 <= st["swipes"] <= 6, "at the end of the list (the screen stops changing) the search ends, it does not swipe on")
+
 print("ALL OK" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)
