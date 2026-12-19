@@ -486,13 +486,19 @@ def norm(s):
     return re.sub(r"\s+", " ", s or "").strip()
 
 
+LAST_DUMP_ERROR = ""  # what uiautomator said the last time it gave no screen («could not get idle state» when the screen never rests)
+
+
 def dump(tries=3):
     """the screen as a list of nodes; [] when it cannot be read; Gone when adb lost the emulator or three full tries in a row failed"""
-    global EMPTY
+    global EMPTY, LAST_DUMP_ERROR
     for _ in range(tries):
-        rc, out, err = adb("shell", "rm -f /sdcard/tour-ui.xml; uiautomator dump /sdcard/tour-ui.xml >/dev/null 2>&1 && cat /sdcard/tour-ui.xml", timeout=45)
+        rc, out, err = adb("shell", "rm -f /sdcard/tour-ui.xml; uiautomator dump /sdcard/tour-ui.xml 2>&1 | head -c 300 >/sdcard/tour-ui.msg; "
+                                    "cat /sdcard/tour-ui.xml 2>/dev/null || cat /sdcard/tour-ui.msg", timeout=45)
         s = out.decode("utf-8", "replace")
         a, b = s.find("<hierarchy"), s.rfind("</hierarchy>")
+        if a < 0:
+            LAST_DUMP_ERROR = " ".join(s.split())[:200] or f"nothing (adb rc {rc})"
         if a >= 0 and b > a:
             try:
                 nodes = []
@@ -576,8 +582,13 @@ def scroll(nodes, down=True):
     time.sleep(0.9)
 
 
+SCROLL_LIMIT = 26  # swipes a search may make: the settings sheet is 13 screens long
+
+
 def tap(label, timeout=10.0, scroll_to=False, long=False, after=1.0, must=True, **kw):
-    """tap the thing named [label] (its text or its TalkBack name) as a finger would; fail when it never shows (or None)"""
+    """tap the thing named [label] (its text or its TalkBack name) as a finger would; fail when it never shows (or None).
+    [timeout] is the time without progress: a screen dump takes seconds on the CI emulator, so a search that scrolls gets the
+    time again after every swipe (the first CI tour gave up on settings rows after one or two swipes of a fixed 10 s)"""
     end, swipes, last = time.time() + timeout, 0, None
     while True:
         nodes = dump()
@@ -588,14 +599,15 @@ def tap(label, timeout=10.0, scroll_to=False, long=False, after=1.0, must=True, 
             time.sleep(after)
             return n
         sig = tuple(labels(nodes)[-6:])
-        if time.time() > end:
-            if not must:
-                return None
-            raise Fail(f"«{label}» is not on screen")
-        if scroll_to and swipes < 14 and sig != last:
+        if scroll_to and swipes < SCROLL_LIMIT and sig != last:
             last = sig
             scroll(nodes)
             swipes += 1
+            end = time.time() + timeout
+        elif time.time() > end:
+            if not must:
+                return None
+            raise Fail(f"«{label}» is not on screen" + (f" (after {swipes} swipes)" if scroll_to else ""))
         else:
             time.sleep(0.8)
 
@@ -1314,7 +1326,7 @@ def film_native_run():
         shot("film page, no player")
         raise Fail(f"the native player did not open (page video: {got('film', t0)}); on top: {resumed()}")
     pos, seen_labels = {}, []
-    end = time.time() + 7
+    end = time.time() + 9
     while time.time() < end and "CC" not in pos:
         nodes = dump(tries=1)
         if nodes:
@@ -1330,7 +1342,8 @@ def film_native_run():
                 tap_xy(max(w, h) // 2, min(w, h) // 2)  # buttons up (landscape)
                 time.sleep(0.6)
     shot("native player, film loading")
-    log(f"  player buttons: {pos}; on screen: " + " | ".join(seen_labels[:30]))
+    log(f"  player buttons: {pos}; on screen: " + " | ".join(seen_labels[:30])
+        + ("" if seen_labels else f"; the screen could not be read: {LAST_DUMP_ERROR}"))
     h1 = screen_hash()
     time.sleep(9)
     shot("native player playing")
@@ -1401,16 +1414,21 @@ def ai_button_run():
 
 @check("Continue watching: the film is listed after leaving the player", late=True)
 def continue_watching():
+    # the list is a section of the start page (a new tab shows it), not a row of the ✨ menu: the first tour run looked there
     home()
-    menu("أكمل المشاهدة", timeout=6, exact=True)
-    ok = wait_for("أكمل المشاهدة", 5)
+    open_tabs()
+    if not wait_for(TABS, 6, exact=True, text_only=True):
+        raise Fail("the tab sheet did not open")
+    tap("علامة تبويب جديدة", exact=False)
+    time.sleep(3)
+    ok = wait_for("أكمل المشاهدة", 10)
     nodes = dump()
-    shot("continue watching sheet")
+    shot("continue watching on the start page")
     names = labels(nodes)
     home()
-    if any("long" in s or "Film" in s or "AIB Tour" in s for s in names):
-        return "PASS", "the film is in «أكمل المشاهدة»"
-    raise Fail("«أكمل المشاهدة» lists: " + " | ".join(names[:12]) if ok else "no «أكمل المشاهدة» in the menu")
+    if ok and any("long" in s or "Film" in s or "AIB Tour" in s for s in names):
+        return "PASS", "the film is in «أكمل المشاهدة» on the start page"
+    raise Fail(("«أكمل المشاهدة» lists: " + " | ".join(names[:12])) if ok else "the start page has no «أكمل المشاهدة» section: " + " | ".join(names[:12]))
 
 
 @check("Download a file")
@@ -1418,18 +1436,27 @@ def download():
     t0 = open_url(f"{BASE}/p/dl", "/p/dl")
     time.sleep(1.5)
     tap_page(*BLK)
-    snack = wait_for("بدأ التحميل", 8)
+    # the snackbar stays 4 s and one screen read takes about that long on the CI emulator, so it is looked for once, quickly,
+    # and only reported: the system's own download notification and the request below are what prove the download started
+    snack = wait_for("بدأ التحميل", 3)
     shot("download started")
-    r = wait_seen("/download/tour.txt", t0, 20)
-    dm = [x for x in r if "AndroidDownloadManager" in x["ua"] or "Dalvik" in x["ua"]]
+    # two requests for the file: the page's own navigation (the answer says «attachment»), then the download manager's
+    end = time.time() + 25
+    while time.time() < end and len(seen("/download/tour.txt", t0)) < 2:
+        time.sleep(0.5)
+    r = seen("/download/tour.txt", t0)
+    # the app gives its download request the browser's own User-Agent (a site must see the same one), so the system's download
+    # manager is told apart from the page's navigation by the Referer the app writes: the page's origin only, not its address
+    dm = [x for x in r[1:] if "AndroidDownloadManager" in x["ua"] or "Dalvik" in x["ua"] or x["referer"].rstrip("/") == BASE]
     time.sleep(3)
     menu("التحميلات", exact=True)
     listed = wait_for("tour", 6)
     shot("downloads sheet")
     home()
-    if snack and dm and listed:
-        return "PASS", "started, fetched by the system's download manager, listed in «التحميلات»"
-    raise Fail(f"snackbar: {bool(snack)}, fetched by the download manager: {bool(dm)} ({[x['ua'][:40] for x in r]}), listed: {bool(listed)}")
+    if dm and listed:
+        return "PASS", ("started, fetched by the system's download manager (Referer: the page's origin), listed in «التحميلات»; "
+                        + ("snackbar «بدأ التحميل» seen" if snack else "the snackbar went before the screen could be read"))
+    raise Fail(f"snackbar: {bool(snack)}, fetched by the download manager: {bool(dm)} ({[(x['ua'][:30], x['referer'][:30]) for x in r]}), listed: {bool(listed)}")
 
 
 @check("Save a page for offline")
@@ -1821,6 +1848,12 @@ def main():
         out = sh(f"pm disable-user --user 0 {p} 2>&1").strip()
         log(f"  pm disable-user {p}: {out[:160]}")
     log("  disabled packages: " + " ".join(sh("pm list packages -d").split()))
+    # With Play services off, every Google app that links its client library posts «Enable Google Play services» (Settings Services,
+    # Digital Wellbeing...). As a heads-up card over the top of the screen it took the taps meant for the app's own bars and opened
+    # the system's «App info» for Play services (the first tour run, in Find in page). No heads-up cards: the notifications stay in
+    # the shade, where nothing taps.
+    sh("settings put global heads_up_notifications_enabled 0")
+    log("  heads-up notifications: " + sh("settings get global heads_up_notifications_enabled").strip())
     rc, out, err = adb("install", "-r", "-g", APK, timeout=300)
     if rc != 0:
         log(f"::error::install failed: {out!r} {err!r}")
