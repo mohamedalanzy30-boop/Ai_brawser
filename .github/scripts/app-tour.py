@@ -441,7 +441,7 @@ EMPTY = 0  # screen dumps in a row (with their retries) that gave nothing
 
 
 class Node:
-    __slots__ = ("text", "desc", "cls", "pkg", "checked", "clickable", "scrollable", "focused", "selected", "parent",
+    __slots__ = ("text", "desc", "cls", "pkg", "rid", "checked", "clickable", "scrollable", "focused", "selected", "parent",
                  "x1", "y1", "x2", "y2")
 
     def __init__(self, e, parent):
@@ -449,6 +449,7 @@ class Node:
         self.desc = e.get("content-desc", "") or ""
         self.cls = e.get("class", "") or ""
         self.pkg = e.get("package", "") or ""
+        self.rid = e.get("resource-id", "") or ""
         self.checked = e.get("checked") == "true"
         self.clickable = e.get("clickable") == "true"
         self.scrollable = e.get("scrollable") == "true"
@@ -479,12 +480,34 @@ def norm(s):
 
 
 LAST_DUMP_ERROR = ""  # what uiautomator said the last time it gave no screen («could not get idle state» when the screen never rests)
+SYSTEM_DIALOGS = []  # the titles of the system's «isn't responding» / «keeps stopping» windows of other apps that the tour closed, in order
+STOP_TITLE = re.compile(r"isn.t responding|keeps stopping|has stopped", re.I)
+
+
+def system_dialog(nodes):
+    """(title, button) of Android's «X isn't responding» (button «Wait») or «X keeps stopping» (button «Close app») window of an
+    app other than ours, or None. The system draws it over whatever is on screen: it takes every tap, and uiautomator reads that
+    window alone, so the app's own screen is «not on screen» for as long as it stays. The Pixel Launcher's one stood over the
+    first screenshot of the tour of e6ba7e7 and failed all 34 checks that way, with the app itself healthy behind it."""
+    title = next((norm(n.text) for n in nodes if n.pkg != PKG and STOP_TITLE.search(n.text or "")), None)
+    if title is None:
+        return None
+    for want, rid in (("Wait", "aerr_wait"), ("Close app", "aerr_close")):
+        hit = [n for n in nodes if n.pkg != PKG and n.w > 0 and n.h > 0 and (n.rid.endswith(":id/" + rid) or norm(n.text) == want)]
+        if hit:
+            return title, hit[0]
+    return None
+
+
+MAX_DIALOGS_PER_DUMP = 4  # a window that comes back at once, again and again, is reported by the checks, not closed for ever
 
 
 def dump(tries=3):
-    """the screen as a list of nodes; [] when it cannot be read; Gone when adb lost the emulator or three full tries in a row failed"""
+    """the screen as a list of nodes; [] when it cannot be read; Gone when adb lost the emulator or three full tries in a row failed.
+    A system window about another app that stopped (system_dialog) is closed first and the screen read again."""
     global EMPTY, LAST_DUMP_ERROR
-    for _ in range(tries):
+    closed = attempt = 0
+    while attempt < tries:
         rc, out, err = adb("shell", "rm -f /sdcard/tour-ui.xml; uiautomator dump /sdcard/tour-ui.xml 2>&1 | head -c 300 >/sdcard/tour-ui.msg; "
                                     "cat /sdcard/tour-ui.xml 2>/dev/null || cat /sdcard/tour-ui.msg", timeout=45)
         s = out.decode("utf-8", "replace")
@@ -502,10 +525,20 @@ def dump(tries=3):
                             nodes.append(n)
                             walk(c, n)
                 walk(ET.fromstring(s[a:b + len("</hierarchy>")]), None)
-                EMPTY = 0
-                return nodes
             except ET.ParseError as e:
                 log(f"  (screen dump unreadable: {e})")
+            else:
+                EMPTY = 0
+                d = system_dialog(nodes) if closed < MAX_DIALOGS_PER_DUMP else None
+                if d is None:
+                    return nodes
+                closed += 1
+                SYSTEM_DIALOGS.append(d[0])
+                log(f"  (a window of the system stood over the app: «{d[0]}»; tapped «{norm(d[1].text)}»)")
+                tap_xy(d[1].cx, d[1].cy)
+                time.sleep(1.5)
+                continue  # the screen is read again, and that does not use up one of the tries
+        attempt += 1
         time.sleep(1)
     if tries >= 2:
         EMPTY += 1
@@ -2013,6 +2046,12 @@ def main():
         log(f"[tour] {status}: {name}: {detail}")
         log("::endgroup::")
 
+    if SYSTEM_DIALOGS:
+        seen = sorted(set(SYSTEM_DIALOGS))
+        own = [x for x in seen if x.startswith("AI Browser")]  # the app's own «isn't responding» / «keeps stopping»: that is a defect
+        what = ", ".join(f"«{x}» ×{SYSTEM_DIALOGS.count(x)}" for x in seen)
+        RESULTS.append(("System windows over the tour", "FAIL" if own else "INFO",
+                        f"{len(SYSTEM_DIALOGS)} closed: {what}; " + ("one of them is the app's own" if own else "other apps' windows on a slow emulator, not the app's"), 0))
     scan = crash_scan()
     if scan is None:
         RESULTS.append(("No crash and no freeze in the whole tour", "FAIL", "the log could not be read: " + (gone or "adb gave no log"), 0))

@@ -285,5 +285,79 @@ expect(pos == {"CC": (1620, 90), "⏸": (1200, 540), "AI": (2160, 90)}, "the pla
 pos = t.player_buttons([node(text="▶", bounds="[0,0][100,100]"), node(text="CC (2)", bounds="[10,10][30,30]")])
 expect(pos == {"▶": (50, 50), "CC": (20, 20)}, "paused shows ▶ and the CC button may carry a count")
 
+# ------------------------------------------------------------------------------------------------ a system window over the app
+def norm_text(n):
+    return t.norm(n.text)
+
+
+def sysnode(text, rid="", pkg="android", bounds="[0,0][10,10]"):
+    return t.Node({"text": text, "content-desc": "", "class": "android.widget.TextView", "package": pkg, "resource-id": rid,
+                   "clickable": "true", "bounds": bounds}, None)
+
+
+def window(title, *buttons):
+    """what uiautomator reads while the system's window about an app that stopped is up: that window only"""
+    y = 900
+    out = [sysnode(title, "android:id/alertTitle", bounds="[100,800][900,880]")]
+    for text, rid in buttons:
+        out.append(sysnode(text, rid, bounds=f"[100,{y}][900,{y + 100}]"))
+        y += 120
+    return out
+
+
+anr = window("Pixel Launcher isn't responding", ("Close app", "android:id/aerr_close"), ("Wait", "android:id/aerr_wait"))
+d = t.system_dialog(anr)
+expect(d is not None and d[0] == "Pixel Launcher isn't responding" and (d[1].cx, d[1].cy) == (500, 1070), "«isn't responding» of another app: its button is «Wait»")
+d = t.system_dialog(window("Pixel Launcher isn\u2019t responding", ("Close app", ""), ("Wait", "")))
+expect(d is not None and norm_text(d[1]) == "Wait", "the same with the curly apostrophe and with no resource ids: found by the texts")
+d = t.system_dialog(window("Pixel Launcher keeps stopping", ("App info", "android:id/aerr_app_info"), ("Close app", "android:id/aerr_close")))
+expect(d is not None and norm_text(d[1]) == "Close app", "«keeps stopping» has no Wait: its button is «Close app»")
+expect(t.system_dialog([sysnode("Pixel Launcher isn't responding", "android:id/alertTitle")]) is None, "a title with no button to press is left alone")
+app = [sysnode("Wait", pkg=t.PKG), sysnode("Close app", pkg=t.PKG), sysnode("isn't responding", pkg=t.PKG)]
+expect(t.system_dialog(app) is None, "the app's own texts are never taken for the system's window")
+expect(t.system_dialog([sysnode("isn't responding", pkg=t.PKG), sysnode("Wait", "android:id/aerr_wait")]) is None,
+       "a title in the app's own screen is not the system's, whatever button is near it")
+expect(t.system_dialog([sysnode("Pixel Launcher isn't responding", "android:id/alertTitle"), sysnode("Wait", pkg=t.PKG)]) is None,
+       "a «Wait» in the app's own screen is not the system's button")
+expect(t.system_dialog([sysnode("ابدأ التصفح", pkg=t.PKG), sysnode("Wait", "android:id/aerr_wait")]) is None, "a «Wait» button with no «isn't responding» title is not a stop window")
+
+
+def xml(nodes):
+    return ('<?xml version="1.0"?><hierarchy rotation="0">' + "".join(
+        f'<node text="{n.text}" resource-id="{n.rid}" class="{n.cls}" package="{n.pkg}" content-desc="{n.desc}" clickable="true" '
+        f'bounds="[{n.x1},{n.y1}][{n.x2},{n.y2}]" />' for n in nodes) + "</hierarchy>").encode()
+
+
+def dumping(screens):
+    """dump() with a phone that shows [screens] one after the other (the last one stays); returns what it gave back and the taps"""
+    state = {"reads": 0, "taps": []}
+    real = (t.adb, t.tap_xy, t.time)
+
+    def fake_adb(*a, timeout=60):
+        state["reads"] += 1
+        return 0, xml(screens[min(state["reads"], len(screens)) - 1]), b""
+
+    t.adb, t.tap_xy, t.time = fake_adb, lambda x, y: state["taps"].append((x, y)), FakeClock
+    del t.SYSTEM_DIALOGS[:]
+    try:
+        return t.dump(), state
+    finally:
+        t.adb, t.tap_xy, t.time = real
+
+
+home_screen = [sysnode("ابدأ التصفح", pkg=t.PKG, bounds="[200,2000][800,2100]")]
+got, st = dumping([anr, home_screen])
+expect([n.text for n in got] == ["ابدأ التصفح"] and st["taps"] == [(500, 1070)] and st["reads"] == 2,
+       "dump() presses «Wait» on a window over the app and gives back the app's screen from the next read")
+expect(t.SYSTEM_DIALOGS == ["Pixel Launcher isn't responding"], "and remembers the window for the table at the end")
+got, st = dumping([anr, anr, home_screen])
+expect([n.text for n in got] == ["ابدأ التصفح"] and len(st["taps"]) == 2, "a second window right after the first is pressed too")
+got, st = dumping([anr])
+expect(len(st["taps"]) == t.MAX_DIALOGS_PER_DUMP and st["reads"] == t.MAX_DIALOGS_PER_DUMP + 1 and got is not None,
+       "a window that comes back every time is pressed a few times and the screen is handed back as it is (no endless loop)")
+got, st = dumping([home_screen])
+expect(not st["taps"] and st["reads"] == 1 and not t.SYSTEM_DIALOGS, "a screen without a system window is read once, and nothing is tapped")
+
+
 print("ALL OK" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)
