@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Tests of the parts of app-tour.py that need no emulator: the page server and the proxy it starts (ranges, the player's
-held first request, the cookie page, files that are not in the media folder), and how the tour reads the tab button.
+Tests of the parts of app-tour.py that need no emulator: the page server and the proxy it starts (ranges, the cookie page,
+files that are not in the media folder), and how the tour reads the tab button.
 Run before the emulator starts (job app-tour in android.yml), so a mistake in the tour's own helpers shows in seconds, not
 after a half-hour emulator run. Usage: python3 .github/scripts/test_app_tour.py
 """
@@ -88,17 +88,6 @@ get(B + "/cookie/show", {"Cookie": "tour=normal"})
 expect(t.seen("/cookie/show")[-1]["cookie"] == "tour=normal", "the cookie a page sends is recorded")
 s, h, b = get(B + "/download/tour.txt")
 expect("attachment" in h.get("Content-Disposition", ""), "the download header")
-# the native player's first request waits (a slow start); a page's request does not
-t.HOLD["long.mp4"] = 2
-a = time.time()
-get(B + "/media/long.mp4", {"Range": "bytes=0-9", "X-Requested-With": "com.aib.browser"})
-expect(time.time() - a < 1, "a page request is not held")
-a = time.time()
-get(B + "/media/long.mp4", {"Range": "bytes=0-9", "Origin": B})
-expect(time.time() - a >= 2, "the player's first request is held")
-a = time.time()
-get(B + "/media/long.mp4", {"Range": "bytes=0-9", "Origin": B})
-expect(time.time() - a < 1, "only the first one is held")
 
 
 def via_proxy(path):
@@ -216,6 +205,56 @@ st, msg = scroll_search(row_at=30, dump_cost=1.0)
 expect(not st["taps"] and "not on screen" in msg and st["swipes"] == t.SCROLL_LIMIT, "a row that never comes stops at the swipe limit and says so")
 st, msg = scroll_search(row_at=99, dump_cost=1.0, list_ends=4)
 expect(not st["taps"] and "not on screen" in msg and 4 <= st["swipes"] <= 6, "at the end of the list (the screen stops changing) the search ends, it does not swipe on")
+
+
+# ------------------------------------------------------------------------------------------------ typing that is read back
+def field(text):
+    n = node(text=text, cls="android.widget.EditText", clickable=True)
+    n.focused = True
+    return n
+
+
+def typing(holds, tries=3):
+    """a keyboard that drops characters: [holds] is what the field holds after the first, second... attempt"""
+    state = {"typed": 0, "keys": []}
+    real = (t.type_text, t.dump, t.adb, t.key, t.time)
+    t.type_text = lambda text: state.__setitem__("typed", state["typed"] + 1)
+    t.dump = lambda tries=3: [field(holds[min(state["typed"], len(holds)) - 1])] if state["typed"] and holds[min(state["typed"], len(holds)) - 1] is not None else []
+    t.adb = lambda *a, timeout=60: (state["keys"].append(a), (0, b"", b""))[1]
+    t.key = lambda k: state["keys"].append(("key", k))
+    t.time = FakeClock
+    msg = ""
+    try:
+        t.type_checked("http://localhost:8780/p/home", tries)
+    except t.Fail as e:
+        msg = str(e)
+    finally:
+        t.type_text, t.dump, t.adb, t.key, t.time = real
+    return state, msg
+
+
+URL = "http://localhost:8780/p/home"
+st, msg = typing([URL])
+expect(st["typed"] == 1 and not msg and not st["keys"], "text that arrived whole is typed once and nothing is deleted")
+st, msg = typing([URL.upper()])
+expect(st["typed"] == 1 and not msg, "a keyboard that capitalises is not a reason to type again")
+st, msg = typing(["http://localhost:8780/p/ho", URL])
+dels = [a for a in st["keys"] if a and a[0] == "shell" and "keyevent 67" in a[1]]
+expect(st["typed"] == 2 and not msg and len(dels) == 1 and dels[0][1].count("67") == len("http://localhost:8780/p/ho") + 3,
+       "a field that lost the last characters is emptied (as many deletes as it holds, and a few more) and typed again")
+st, msg = typing(["http://localhost:8780/p/ho"])
+expect(st["typed"] == 3 and "3 times" in msg and "/p/ho" in msg, "a field that never holds the text fails after three tries and says what it held")
+st, msg = typing([""], tries=2)
+expect(st["typed"] == 2 and "2 times" in msg, "an empty field (nothing arrived) is typed again too")
+st, msg = typing([None])
+expect(st["typed"] == 1 and not msg and not st["keys"], "a screen that cannot be read is no reason to empty a field that may be right")
+
+# ------------------------------------------------------------------------------------------------ the player's buttons
+pos = t.player_buttons([node(text="CC", bounds="[1600,70][1640,110]"), node(text="تلقائي 360p"), node(text="⏸", bounds="[1180,520][1220,560]"),
+                        node(text="AI ✗", bounds="[2140,70][2180,110]"), node(text="1×")])
+expect(pos == {"CC": (1620, 90), "⏸": (1200, 540), "AI": (2160, 90)}, "the player's CC, play and AI buttons are found by their text, with their centres")
+pos = t.player_buttons([node(text="▶", bounds="[0,0][100,100]"), node(text="CC (2)", bounds="[10,10][30,30]")])
+expect(pos == {"▶": (50, 50), "CC": (20, 20)}, "paused shows ▶ and the CC button may carry a count")
 
 print("ALL OK" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

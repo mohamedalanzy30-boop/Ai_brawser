@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -284,6 +285,9 @@ class PlayerActivity : Activity() {
                 addLog("[playtest] load error ${error.javaClass.simpleName}: ${error.message?.take(120)} (${loadEventInfo.uri.lastPathSegment}) at ${eventTime.eventPlaybackPositionMs}ms")
         })
         player.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady && controls.visibility == View.VISIBLE) { ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) } // paused buttons waited; playing again, they go down
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) { playBtn.text = if (isPlaying) "⏸" else "▶"; if (isPlaying) { retries = 0; everPlayed = true } }
             override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
                 val t = cueGroup.cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
@@ -413,7 +417,21 @@ class PlayerActivity : Activity() {
         super.finish()
     }
 
-    private val hideControls = Runnable { controls.visibility = View.GONE }
+    /** The media keys (a headset button, a keyboard, adb): play and pause, with the buttons up. Other apps got these keys from the system before; without this the headset button did nothing here. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (!::player.isInitialized || selfTestDone) return super.onKeyDown(keyCode, event)
+        val play = when (keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> !player.playWhenReady
+            KeyEvent.KEYCODE_MEDIA_PLAY -> true
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> false
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        if ((event?.repeatCount ?: 0) == 0) { player.playWhenReady = play; showControls() }
+        return true
+    }
+    /** paused by the viewer (the ⏸ button, a media key): the buttons stay up, so a paused picture can be left, seeked or its menus opened without a tap to bring them back */
+    private fun viewerPaused() = ::player.isInitialized && !player.playWhenReady
+    private val hideControls = Runnable { if (!viewerPaused()) controls.visibility = View.GONE }
     private fun showControls() { if (selfTestDone) return; controls.visibility = View.VISIBLE; ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) }
     private fun fmt(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
     private fun setIfNew(v: TextView, t: String) { if (!android.text.TextUtils.equals(v.text, t)) v.text = t }

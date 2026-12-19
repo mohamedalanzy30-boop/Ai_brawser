@@ -50,7 +50,6 @@ MEDIA = OUT = APK = ""
 # ----------------------------------------------------------------------------------------------------------------- server
 
 LOCK = threading.Lock()
-HOLD = {}      # file name -> seconds: the native player's next request for it waits that long (a slow start)
 REQS = []      # every request the page server saw
 REPORTS = []   # (time, key, value) sent by pages
 PROXIED = []   # (time, method, target) the proxy carried
@@ -181,13 +180,6 @@ class PageServer(http.server.BaseHTTPRequestHandler):
             return self.send(200, PAGES[p[3:]].encode(), "text/html; charset=utf-8", with_body=with_body)
         if p.startswith("/media/"):
             name = os.path.basename(urllib.parse.unquote(p[7:]))
-            # the native player (java.net: an Origin header, no X-Requested-With that WebView adds to page requests)
-            if rec["origin"] and not rec["xrw"]:
-                with LOCK:
-                    wait = HOLD.pop(name, 0)
-                if wait:
-                    print(f"  [server] holding the player's first request for {name} {wait} s", flush=True)
-                    time.sleep(wait)
             return self.media(name, with_body)
         if p == "/img/article.svg":
             return self.send(200, ARTICLE_SVG, "image/svg+xml", with_body=with_body)
@@ -568,6 +560,36 @@ def type_text(t):
     adb("shell", "input text " + shlex.quote(t))
 
 
+def typed_now():
+    """what the focused text field holds now (None: no field is focused, or the screen could not be read)"""
+    for n in dump(tries=2):
+        if n.cls.endswith("EditText") and n.focused:
+            return n.text
+    return None
+
+
+def type_checked(t, tries=3):
+    """Type [t] into the focused field, then read the field back. `adb shell input text` loses characters on a slow emulator (in
+    the second tour run a typed /p/home reached the app as /p/ho, so the page was never asked for and half the checks failed
+    for a reason that was not the app's): when the field holds anything else it is emptied and typed again. Upper and lower
+    case do not count (a keyboard may capitalise the first letter); a screen that cannot be read leaves the text as typed."""
+    got = None
+    for _ in range(tries):
+        type_text(t)
+        time.sleep(0.6)
+        got = typed_now()
+        if got is None:  # the screen could not be read: nothing says it went wrong, and emptying a good field would
+            log(f"  (the field could not be read back after typing «{t}»)")
+            return
+        if got.lower() == t.lower():
+            return
+        log(f"  (typed «{t}», the field holds «{got}»: emptying it and typing again)")
+        key(123)  # the end of the text
+        adb("shell", "input keyevent " + " ".join(["67"] * (len(got or "") + 3)))  # delete it all
+        time.sleep(0.5)
+    raise Fail(f"typed «{t}» {tries} times and the field held «{got}»")
+
+
 def scroll(nodes, down=True):
     """one swipe inside the biggest list on screen (a sheet), or the middle of the screen"""
     boxes = [n for n in nodes if n.scrollable and n.w > 200 and n.h > 200 and n.cls != "android.webkit.WebView"]
@@ -735,7 +757,7 @@ def open_url(url, part=None, timeout=25.0):
             break
     else:
         raise Fail("tapping the address bar did not open the address field")
-    type_text(url)
+    type_checked(url)
     time.sleep(0.6)
     key(66)
     time.sleep(1.5)
@@ -899,7 +921,7 @@ def find_in_page():
     if not field:
         raise Fail("the find bar did not open")
     tap_xy(field[0].cx, field[0].cy)
-    type_text("zebra")
+    type_checked("zebra")
     time.sleep(2.5)
     nodes = dump()
     shot("find zebra")
@@ -1099,12 +1121,31 @@ def ghost_link():
 def legit_link():
     t0 = open_url(f"{BASE}/p/legit", "/p/legit")
     time.sleep(1.5)
+    tapped = time.time()
     tap_page(*BLK)
-    r = wait_seen("/p/landing?from=legit", t0, 12, host="127.0.0.1")
+    # the app tries the link's https first (nothing answers it here) and then the http page: on a slow emulator that took 15 s once
+    r = wait_seen("/p/landing?from=legit", t0, 30, host="127.0.0.1")
+    took = time.time() - tapped
     shot("legit link")
     if r:
-        return "PASS", "the visible link to 127.0.0.1 opened"
-    raise Fail("tapping a visible link to another site did not open it")
+        return "PASS", f"the visible link to 127.0.0.1 opened, {took:.0f} s after the tap (the https try, then the http page)"
+    load_diag("the link to another site did not open")
+    raise Fail("tapping a visible link to another site did not open it within 30 s")
+
+
+@check("A page that cannot be reached shows the app's own error page")
+def error_page():
+    # nothing listens on this port (not 9 or another one Chromium refuses by itself): the https try is refused, the page's own http
+    # is refused too, and what is left is the error
+    open_url("http://localhost:8799/")
+    ok = wait_for("إعادة المحاولة", 30)
+    nodes = dump()
+    shot("error page")
+    names = labels(nodes)
+    if ok:
+        return "PASS", "the app's own page with its reason and «إعادة المحاولة» is on screen: " + " | ".join(names[:5])
+    load_diag("a page nobody answers did not show the app's error page")
+    raise Fail("WebView's own page stayed, not the app's: " + " | ".join(names[:8]))
 
 
 @check("Pop-ups: none without a tap, one with a tap")
@@ -1303,66 +1344,57 @@ def films_ready():
     log("  before the films: " + host_line())
 
 
-@check("Film: a long film opens in the native player by itself; subtitles menu", late=True)
+@check("Film: a long film opens in the native player by itself; pause key, subtitles menu", late=True)
 def film_native():
     films_ready()
     with sampling():
         return film_native_run()
 
 
+def player_buttons(nodes):
+    """the player's CC, play/pause and AI buttons as {name: (x, y)} from a screen dump"""
+    pos = {}
+    for n in nodes:
+        t = norm(n.text)
+        if t.startswith("CC") or t in ("⏸", "▶") or t.startswith("AI"):
+            pos[t[:2]] = (n.cx, n.cy)
+    return pos
+
+
 def film_native_run():
     t0 = open_url(f"{BASE}/p/film", "/p/film")
     time.sleep(4)  # the page reads the film's length first: only a film of 10 minutes or more opens the player by itself
     b = page_box()
-    # the player's screen cannot be read while it plays with its buttons up (they change twice a second, so Android never
-    # calls the screen idle): its first request for the film waits a few seconds, as on a slow network, and the buttons
-    # are read then
-    with LOCK:
-        HOLD["long.mp4"] = 7
     tap_xy(b.cx, b.y1 + 0.14 * b.h + 0.28125 * b.w)  # the middle of the video: 14vh down plus half of its 16:9 height
     if not player_up(25):
-        with LOCK:
-            HOLD.clear()
         shot("film page, no player")
         raise Fail(f"the native player did not open (page video: {got('film', t0)}); on top: {resumed()}")
-    pos, seen_labels = {}, []
-    end = time.time() + 9
-    while time.time() < end and "CC" not in pos:
-        nodes = dump(tries=1)
-        if nodes:
-            seen_labels = labels(nodes)
-            for n in nodes:
-                t = norm(n.text)
-                if t.startswith("CC") or t in ("⏸", "▶") or t.startswith("AI"):
-                    pos[t[:2]] = (n.cx, n.cy)
-            if "CC" not in pos:
-                if dismiss_cling():
-                    continue
-                w, h = screen_size()
-                tap_xy(max(w, h) // 2, min(w, h) // 2)  # buttons up (landscape)
-                time.sleep(0.6)
+    time.sleep(5)
     shot("native player, film loading")
-    log(f"  player buttons: {pos}; on screen: " + " | ".join(seen_labels[:30])
-        + ("" if seen_labels else f"; the screen could not be read: {LAST_DUMP_ERROR}"))
+    # the film has a clock and a frame counter drawn into every picture, and subtitles that change every 5 s: the same screen
+    # 9 s apart means the player or the emulator stood still
     h1 = screen_hash()
     time.sleep(9)
     shot("native player playing")
-    h2 = screen_hash()
-    # the film has a clock and a frame counter drawn into every picture, and subtitles that change every 5 s: the same screen
-    # 9 s apart means the player or the emulator stood still
-    frozen = h1 is not None and h1 == h2
-    log(f"  the picture changed in 9 s: {not frozen}")
-    if frozen:
+    moved = h1 is None or h1 != screen_hash()
+    log(f"  the picture changed in 9 s: {moved}")
+    if not moved:
         diag("the picture did not change for 9 s while the native player played")
+    # A playing player's screen cannot be read: its clock and status line change all the time, so Android never calls it idle.
+    # The pause key stops it and keeps its buttons up (media keys, PlayerActivity.onKeyDown), the screen rests and is read at once.
+    key(127)
+    time.sleep(2)
+    ha = screen_hash()
+    nodes = dump()
+    pos = player_buttons(nodes)
+    shot("native player paused")
+    paused = ha is not None and ha == screen_hash()
+    log(f"  after the pause key the picture stood still: {paused}; player buttons: {pos}; on screen: " + " | ".join(labels(nodes)[:30])
+        + ("" if nodes else f"; the screen could not be read: {LAST_DUMP_ERROR}"))
     menu_ok = sub_ok = False
     if "CC" in pos:
-        w, h = screen_size()
-        time.sleep(4)  # buttons down
-        tap_xy(max(w, h) // 2, min(w, h) // 2)
-        time.sleep(0.7)
         tap_xy(*pos["CC"])
-        time.sleep(4.5)  # the player's buttons go down behind the menu, so the screen can be read
-        if wait_for("الترجمة", 6, exact=True):
+        if wait_for("الترجمة", 8, exact=True):
             menu_ok = True
             shot("subtitles menu")
             if tap("حجم الخط", 4, after=1.5, must=False):
@@ -1371,22 +1403,21 @@ def film_native_run():
                 back()
             elif wait_for("الترجمة", 1, exact=True):
                 back()
-    if "CC" not in pos and "PlayerActivity" in resumed():
-        # the buttons could not be read: a picture with them up shows where they are, for a tap by position next time
-        w, h = screen_size()
-        tap_xy(max(w, h) // 2, min(w, h) // 2)
-        time.sleep(0.8)
-        shot("player with its buttons up (the screen dump could not read them)")
-    if "PlayerActivity" in resumed():
-        time.sleep(5)
-        shot("player after the menu")
+    key(126)  # play
+    time.sleep(3)
+    h3 = screen_hash()
+    time.sleep(3)
+    resumed_ok = h3 is None or h3 != screen_hash()
+    shot("native player resumed")
     leave_player()
-    if not menu_ok:
-        diag("the player's CC button or its menu did not show")
-        raise Fail("the player's CC button or its menu did not show; buttons read: " + str(pos) + ("; the picture stood still" if frozen else ""))
-    if frozen:
-        return "FAIL", "the native player opened and its CC menu works, but the picture stood still for 9 s"
-    return "PASS", "the long film opened the native player by itself; the picture moved; the CC menu" + (" and its sizes" if sub_ok else "") + " shown"
+    worked = {"the film opened the native player by itself": True, "the picture moved": moved, "the pause key stopped it": paused,
+              "the CC button was read": "CC" in pos, "the subtitles menu opened": menu_ok, "the play key resumed it": resumed_ok}
+    bad = [k for k, v in worked.items() if not v]
+    if bad:
+        diag("the player's pause key, CC menu or play key did not work")
+        raise Fail("did not work: " + "; ".join(bad) + "; worked: " + "; ".join(k for k, v in worked.items() if v) + "; buttons read: " + str(pos))
+    return "PASS", "the long film opened the native player by itself; the picture moved; the pause key stopped it and the buttons stayed up; the CC menu" \
+        + (" and its sizes" if sub_ok else "") + " opened; the play key resumed it"
 
 
 @check("Film: «AI ▶» on a short page film opens the native player", late=True)
@@ -1572,12 +1603,12 @@ def proxy_all():
     if not host:
         raise Fail("the proxy editor did not open")
     tap_xy(host[0].cx, host[0].cy)
-    type_text("localhost")
+    type_checked("localhost")
     port = visible("8080", exact=True)
     if not port:
         raise Fail("no port field")
     tap_xy(port[0].cx, port[0].cy)
-    type_text(str(PROXY_PORT))
+    type_checked(str(PROXY_PORT))
     t0 = time.time()
     tap("اختبار الاتصال", 6, scroll_to=True)
     time.sleep(6)
@@ -1775,6 +1806,32 @@ def phone_report():
     raise Fail(f"no share sheet; on top {top}; packages on screen {sorted(pk)}")
 
 
+def tech_log(shot_name=None):
+    """the app's own technical log (Settings > سجل الأخطاء) as text: page loads, blocks and the https fallback are in it"""
+    home()
+    settings("سجل الأخطاء (للنسخ)", exact=True)
+    time.sleep(2)
+    nodes = dump()
+    if shot_name:
+        shot(shot_name)
+    text = max((n.text for n in nodes), key=len, default="")
+    home()
+    return text
+
+
+def load_diag(why):
+    """what to read when a page did not open as it should: the app's own log lines about loads (the https try, the fallback, the error)"""
+    try:
+        text = tech_log()
+    except Gone:
+        raise
+    except Exception as e:  # the answer is the check's; this only adds to it
+        log(f"  ({why}: the tech log could not be read: {e})")
+        return
+    lines = [l for l in text.splitlines() if re.search(r"LOAD ERROR|https|HTTPS|blocked|certificate|\[HTTP", l)]
+    log(f"  --- {why}: the app's log lines about loads ({len(lines)}) ---\n" + "\n".join(lines[-15:]))
+
+
 @check("Problems log and tech log")
 def logs():
     settings("سجل المشاكل", exact=True)
@@ -1783,11 +1840,7 @@ def logs():
     probs = [s for s in labels(dump()) if len(s) > 3][:40]
     log("  problems log: " + " | ".join(probs))
     home()
-    settings("سجل الأخطاء (للنسخ)", exact=True)
-    time.sleep(2)
-    nodes = dump()
-    shot("tech log")
-    text = max((n.text for n in nodes), key=len, default="")
+    text = tech_log("tech log")
     with open(os.path.join(OUT, "techlog.txt"), "w") as f:
         f.write(text)
     log("----- tech log (Settings > سجل الأخطاء) -----\n" + text[-12000:] + "\n-----")
