@@ -275,6 +275,14 @@ class PlayerActivity : Activity() {
         val startPos = if (savedInstanceState != null) Math.max(Resume.position(this, page), intent.getLongExtra("pos", 0L)) else intent.getLongExtra("pos", 0L)
         player.setMediaItem(item, startPos.coerceAtLeast(0L))
         player.prepare(); player.playWhenReady = true
+        // CI player test: when a film stalls, what the player waited for (each state with its position, load errors it retries)
+        if (playTest) player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onPlaybackStateChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, state: Int) =
+                addLog("[playtest] state ${stateName(state)} at ${eventTime.eventPlaybackPositionMs}ms")
+            override fun onLoadError(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                                     mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) =
+                addLog("[playtest] load error ${error.javaClass.simpleName}: ${error.message?.take(120)} (${loadEventInfo.uri.lastPathSegment}) at ${eventTime.eventPlaybackPositionMs}ms")
+        })
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playBtn.text = if (isPlaying) "⏸" else "▶"; if (isPlaying) { retries = 0; everPlayed = true } }
             override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
@@ -289,7 +297,10 @@ class PlayerActivity : Activity() {
                     playTestAudio?.let { lang -> ui.postDelayed({ audioChoices().firstOrNull { it.language == lang }?.let { selectAudio(it) } ?: addLog("[playtest] no audio track in $lang") }, 1500) }
                     if (playTestSub) {
                         addLog("[playtest] subtitle timing ${subShiftMs}ms")
-                        ui.postDelayed({ if (!isFinishing) { addLog("[playtest] not ended at ${player.currentPosition}ms"); android.util.Log.i(PLAYTEST_TAG, "PLAYTEST DONE"); finish() } }, 30_000)
+                        ui.postDelayed({ if (!isFinishing) {
+                            addLog("[playtest] not ended at ${player.currentPosition}ms (${stateName(player.playbackState)}, buffered to ${player.bufferedPosition}ms, loading ${player.isLoading}, playing ${player.isPlaying})")
+                            android.util.Log.i(PLAYTEST_TAG, "PLAYTEST DONE"); finish()
+                        } }, 30_000)
                     } else ui.postDelayed({ addLog("[playtest] playing ${player.isPlaying} at ${player.currentPosition / 1000}s"); android.util.Log.i(PLAYTEST_TAG, "PLAYTEST DONE"); finish() }, 6000)
                 }
             }
@@ -405,14 +416,16 @@ class PlayerActivity : Activity() {
     private val hideControls = Runnable { controls.visibility = View.GONE }
     private fun showControls() { if (selfTestDone) return; controls.visibility = View.VISIBLE; ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) }
     private fun fmt(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
+    private fun setIfNew(v: TextView, t: String) { if (!android.text.TextUtils.equals(v.text, t)) v.text = t }
     private fun tickUi() {
         if (isFinishing) return
         val d = player.duration
+        // labels are set only when they change: every setText tells TalkBack the content changed (twice a second, paused or not)
         if (d > 0 && !dragging) {
             seek.progress = (player.currentPosition * 1000 / d).toInt(); seek.secondaryProgress = (player.bufferedPosition * 1000 / d).toInt()
-            time.text = "  ${fmt(player.currentPosition)} / ${fmt(d)}"
+            setIfNew(time, "  ${fmt(player.currentPosition)} / ${fmt(d)}")
         }
-        if (autoQuality) { val h = player.videoSize.height; qualityBtn.text = if (dataSaver) "توفير الباقة 360p ✨" else if (h > 0) "تلقائي ${h}p" else "تلقائي" }
+        if (autoQuality) { val h = player.videoSize.height; setIfNew(qualityBtn, if (dataSaver) "توفير الباقة 360p ✨" else if (h > 0) "تلقائي ${h}p" else "تلقائي") }
         // still nothing on screen after 30 s: this address does not work here, hand the video back to the page
         if (!everPlayed && !failed && player.playbackState == Player.STATE_BUFFERING && System.currentTimeMillis() - startedAt > 30_000) giveUp("timeout")
         ui.postDelayed({ tickUi() }, 500)
@@ -538,6 +551,7 @@ class PlayerActivity : Activity() {
         android.app.AlertDialog.Builder(this).setTitle("خلفية الترجمة")
             .setSingleChoiceItems(SubStyle.BACK_NAMES.toTypedArray(), SubStyle.back(p)) { d, w -> SubStyle.setBack(p, w); styleSubtitles(); d.dismiss() }.show()
     }
+    private fun stateName(state: Int) = when (state) { Player.STATE_BUFFERING -> "buffering"; Player.STATE_READY -> "ready"; Player.STATE_ENDED -> "ended"; else -> "idle" }
     private fun subShiftName() = "%.1f".format(java.util.Locale.US, Math.abs(subShiftMs) / 1000.0).let {
         when { subShiftMs > 0 -> "مقدَّمة $it ث"; subShiftMs < 0 -> "مؤخَّرة $it ث"; else -> "كما في الملف" }
     }

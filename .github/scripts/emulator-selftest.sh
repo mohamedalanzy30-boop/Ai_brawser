@@ -164,6 +164,13 @@ if [ -n "$DASH" ] && [ -f "$DASH/clip.mpd" ]; then
     adb logcat -d -v time > "$OUT/playtest-$label-logcat.txt" || true
     echo "----- player test, $label -----"; cat "$OUT/playtest-$label.txt"
     { echo "## Player test, $label"; echo '```'; cat "$OUT/playtest-$label.txt"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    # a film that stalled or never finished: the device's warnings and errors from the player, codecs and audio (the logcat
+    # file itself is only in the artifact)
+    if ! grep -q 'PLAYTEST DONE' "$OUT/playtest-$label.txt" || grep -qE '^\[playtest\] (not ended|playing false)' "$OUT/playtest-$label.txt"; then
+      echo "----- device log, $label: player, codecs, audio (warnings and errors) -----"
+      grep -iE 'exoplayer|mediacodec|codec2|ccodec|audiotrack|audiosink|audioflinger' "$OUT/playtest-$label-logcat.txt" | grep -E ' [WEF]/' | tail -n 60
+      echo "----- test server, last requests -----"; tail -n 20 "$OUT/playtest-server.txt"
+    fi
   }
   pfail() { echo "::error::player test: $1"; status=1; }
   playtest dash "http://127.0.0.1:$PORT/clip.mpd" --es aib_playtest_audio ar
