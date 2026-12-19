@@ -214,14 +214,19 @@ if [ -n "$DASH" ] && [ -f "$DASH/clip.mpd" ]; then
   printf 'WEBVTT\n\n00:00:03.000 --> 00:00:05.000\nAIB CUE\n\n00:00:06.500 --> 00:00:07.200\nAIB LATE\n\n00:00:07.500 --> 00:00:15.000\nAIB TAIL\n' > "$DASH/cues.vtt"
   cue_on() { sed -nE "s/^\[playtest\] cue \"$2\" at ([0-9]+)ms$/\1/p" "$1" | head -1; }
   cue_off() { awk -v t="$2" 'index($0, "[playtest] cue \"" t "\" at ") == 1 { on = 1; next } on && /^\[playtest\] cue "" at / { sub(/^.* at /, ""); sub(/ms$/, ""); print; exit }' "$1"; }
-  near() { [ -n "$1" ] && [ "$1" -ge $(($2 - 500)) ] && [ "$1" -le $(($2 + 500)) ]; }
+  # A line shows when the player hands it to the main thread: never before its time (a few tens of ms of rounding) but, on a loaded
+  # emulator, sometimes late: 2530 ms for a line due at 2000 once in six runs (the others 2010 and 2037, and that run's other edges
+  # were exact, so it was a hold-up of half a second, not the shift: the player test now logs when the main thread was held up).
+  # What is tested is a shift of a whole second, so a line up to 0.9 s late is still told from an unshifted one; one early or a
+  # second late is not near.
+  near() { [ -n "$1" ] && [ "$1" -ge $(($2 - 150)) ] && [ "$1" -le $(($2 + 900)) ]; }
   for run in "early 1000 2000 4000" "late -2000 5000 7000"; do
     read -r name ms on_at off_at <<< "$run"
     playtest "sub$name" "http://127.0.0.1:$PORT/clip.mpd" --es aib_playtest_sub "http://127.0.0.1:$PORT/cues.vtt" --ei aib_playtest_subshift "$ms"
     T="$OUT/playtest-sub$name.txt"; on=$(cue_on "$T" "AIB CUE"); off=$(cue_off "$T" "AIB CUE")
     end=$(sed -nE 's/^\[playtest\] ended at ([0-9]+)ms$/\1/p' "$T" | head -1)
-    near "$on" "$on_at" || pfail "subtitles at $ms ms: the line showed at ${on:-no time} ms, not near $on_at"
-    near "$off" "$off_at" || pfail "subtitles at $ms ms: the line went at ${off:-no time} ms, not near $off_at"
+    near "$on" "$on_at" || pfail "subtitles at $ms ms: the line showed at ${on:-no time} ms, not within 0.15 s before to 0.9 s after $on_at"
+    near "$off" "$off_at" || pfail "subtitles at $ms ms: the line went at ${off:-no time} ms, not within 0.15 s before to 0.9 s after $off_at"
     { [ -n "$end" ] && [ "$end" -le 8800 ]; } || pfail "subtitles at $ms ms: the film did not end at 8 s: $(grep -E '^\[playtest\] (not )?ended' "$T")"
   done
   grep -q '^\[playtest\] cue "AIB TAIL" at ' "$OUT/playtest-subearly.txt" || pfail "subtitles 1 s earlier: the line before the film's end was not shown"

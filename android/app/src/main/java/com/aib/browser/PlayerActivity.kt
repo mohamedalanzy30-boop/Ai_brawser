@@ -284,6 +284,19 @@ class PlayerActivity : Activity() {
                                      mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) =
                 addLog("[playtest] load error ${error.javaClass.simpleName}: ${error.message?.take(120)} (${loadEventInfo.uri.lastPathSegment}) at ${eventTime.eventPlaybackPositionMs}ms")
         })
+        // CI player test: a subtitle line that comes late is the main thread's (or the machine's) doing, not the subtitles': say when the
+        // main thread was held up and where the film was then
+        if (playTest) {
+            var beat = android.os.SystemClock.uptimeMillis()
+            ui.post(object : Runnable {
+                override fun run() {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - beat > 250) addLog("[playtest] main thread was held up for ${now - beat - 50}ms, film at ${player.currentPosition}ms")
+                    beat = now
+                    if (!isFinishing) ui.postDelayed(this, 50)
+                }
+            })
+        }
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playWhenReady && controls.visibility == View.VISIBLE) { ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) } // paused buttons waited; playing again, they go down
