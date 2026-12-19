@@ -79,6 +79,37 @@ class TabsBookmarksTest {
         assertEquals(0, BookmarkList.fromJson(null).items.size)
     }
 
+    @Test fun bookmarkFolders() {
+        var l = BookmarkList().add("https://a.com/", "A", now = 1).add("https://b.com/", "B", now = 2).add("https://c.com/", "C", now = 3)
+        assertEquals(emptyList<String>(), l.folders())
+        l = l.move("https://a.com", "  عمل\n  اليوم ").move("https://b.com/#x", "beta").move("https://c.com/", "Alpha")
+        assertEquals("one line, spaces folded", "عمل اليوم", l.items.first { it.url == "https://a.com/" }.folder)
+        assertEquals("A to Z, any case", listOf("Alpha", "beta", "عمل اليوم"), l.folders())
+        assertEquals(listOf("https://b.com/"), l.inFolder("beta").map { it.url })
+        l = l.renameFolder("beta", "Alpha") // into a folder that exists: they share it
+        assertEquals(listOf("Alpha", "عمل اليوم"), l.folders()); assertEquals(2, l.inFolder("Alpha").size)
+        l = l.dropFolder("Alpha")
+        assertEquals("the folder goes, its bookmarks stay", 3, l.items.size); assertEquals(listOf("عمل اليوم"), l.folders())
+        assertEquals("out of any folder", 2, l.inFolder("").size)
+        assertEquals("nothing named nothing", l.items, l.renameFolder("", "x").items)
+        assertEquals("kept as given", l.items, BookmarkList.fromJson(l.toJson()).items)
+        assertFalse("no folder, no key", BookmarkList().add("https://d.com/", "D").toJson().contains("\"f\""))
+        assertEquals("a name too long is cut", BookmarkList.FOLDER_MAX, BookmarkList.folderName("x".repeat(500)).length)
+        assertEquals("control characters out", "ab", BookmarkList.folderName("a\u0000b"))
+    }
+
+    @Test fun addingMissingBookmarksKeepsWhatIsThere() {
+        val phone = BookmarkList().add("https://a.com/", "mine", now = 50, folder = "هنا").add("https://b.com/", "B", now = 60)
+        val file = listOf(Bookmark("https://a.com/#top", "theirs", 99, "هناك"), Bookmark("https://c.com/", "C", 10, "x"),
+            Bookmark("https://c.com", "C again", 70, "y"), Bookmark("https://d.com/", "D", 80))
+        val l = phone.addMissing(file, max = 10)
+        assertEquals("newest first", listOf("https://d.com/", "https://b.com/", "https://a.com/", "https://c.com/"), l.items.map { it.url })
+        assertEquals("a page that is here stays as it is", "mine" to "هنا", l.items.first { it.url == "https://a.com/" }.let { it.title to it.folder })
+        assertEquals("twice in the file: the first", "x", l.items.first { it.url == "https://c.com/" }.folder)
+        assertEquals("at most max: the phone's own first, then the newest", listOf("https://d.com/", "https://b.com/", "https://a.com/"), phone.addMissing(file, max = 3).items.map { it.url })
+        assertEquals(phone.items, phone.addMissing(file, max = 1).items)
+    }
+
     @Test fun privateTabsAreNeverSaved() {
         val l = TabList()
         val a = l.add("https://a.com", now = 1)

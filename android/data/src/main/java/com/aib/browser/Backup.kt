@@ -62,7 +62,7 @@ object Backup {
         if (v > VERSION) return Read.No(Bad.NEWER)
         return Read.Ok(Contents(
             o.optString("app").take(100), o.optLong("created"),
-            objects(o.optJSONArray("bookmarks")).mapNotNull { b -> web(b.optString("u"))?.let { Bookmark(it, title(b.optString("t")), b.optLong("d").coerceAtLeast(0)) } }.take(BOOKMARKS_MAX),
+            objects(o.optJSONArray("bookmarks")).mapNotNull { b -> web(b.optString("u"))?.let { Bookmark(it, title(b.optString("t")), b.optLong("d").coerceAtLeast(0), BookmarkList.folderName(b.optString("f"))) } }.take(BOOKMARKS_MAX),
             objects(o.optJSONArray("history")).mapNotNull { visit(it) }.sortedBy { it.time }.takeLast(HISTORY_MAX),
             sites(o.optJSONObject("sites")),
             o.optJSONObject("resume")?.let { r -> r.keys().asSequence().mapNotNull { k -> r.optJSONObject(k)?.let { watch(k, it) } }.toList() }
@@ -133,7 +133,7 @@ object Backup {
     }
     /** [user@]host[:port], the host as in [SITE] (any letter case) */
     private val AUTHORITY = Regex("(?:[^@]*@)?(?:[A-Za-z0-9][A-Za-z0-9._\\-]{0,252}|\\[[0-9A-Fa-f:.]{2,45}])(?::[0-9]{1,5})?")
-    private fun title(t: String?): String = (t ?: "").filterNot { it.isISOControl() }.take(TITLE_MAX)
+    internal fun title(t: String?): String = (t ?: "").filterNot { it.isISOControl() }.take(TITLE_MAX)
 
     private fun visit(o: JSONObject): Visit? {
         val u = web(o.optString("u")) ?: return null

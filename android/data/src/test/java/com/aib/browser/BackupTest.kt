@@ -20,7 +20,7 @@ class BackupTest {
     private fun file(build: JSONObject.() -> Unit) = JSONObject().put("format", Backup.FORMAT).put("version", 1).apply(build).toString()
 
     @Test fun whatIsExportedComesBack() {
-        val marks = BookmarkList().add("https://a.example/", "A", now = 10 * day).add("https://b.example/x", "B", now = 11 * day)
+        val marks = BookmarkList().add("https://a.example/", "A", now = 10 * day).add("https://b.example/x", "B", now = 11 * day, folder = "قراءة / لاحقاً")
         val hist = JSONArray().put(visit("https://a.example/", "A", 10 * day, 3)).put(visit("https://c.example/p?q=1", "C", 12 * day))
         val sites = JSONObject().put("example.com", JSONObject().put("ab", false).put("cam", "BLOCK"))
         val resume = JSONObject().put("https://films.example/1", JSONObject().put("p", 600_000L).put("d", 5_400_000L).put("t", "فيلم").put("ts", 12 * day))
@@ -71,6 +71,14 @@ class BackupTest {
         assertEquals(good.toSet(), c.bookmarks.map { it.url }.toSet())
         assertEquals(good.toSet(), c.history.map { it.url }.toSet())
         assertTrue(c.resume.isEmpty())
+    }
+
+    @Test fun aFolderFromAFileIsOneLineOfText() {
+        val c = ok(file { put("bookmarks", JSONArray()
+            .put(JSONObject().put("u", "https://a.example/").put("t", "A").put("d", 1).put("f", "  x\n\u0000y  " + "z".repeat(300)))
+            .put(JSONObject().put("u", "https://b.example/").put("t", "B").put("d", 2).put("f", JSONObject().put("no", "name")))) })
+        assertEquals("x y " + "z".repeat(BookmarkList.FOLDER_MAX - 4), c.bookmarks[0].folder)
+        assertEquals("not text: kept as text, cut", true, c.bookmarks[1].folder.length <= BookmarkList.FOLDER_MAX)
     }
 
     @Test fun importingAddsBookmarksAndTheNewerOneWins() {
