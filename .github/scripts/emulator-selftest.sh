@@ -11,6 +11,14 @@ set -u
 APK="$1"; OUT="$2"; DASH="${3:-}"; PKG=com.aib.browser; TIMEOUT=180
 mkdir -p "$OUT"
 adb wait-for-device
+# Google Play services restarts its own modules a few minutes after the boot ("Module config changed, forcing restart") and
+# Android then kills every app that holds one of its providers; WebView's font lookup holds its FontsProvider, so the app died in
+# the middle of the WebRTC leak test (2026-12-19, "Killing ...: depends on provider com.google.android.gms/.fonts.provider
+# .FontsProvider in dying proc"). Nothing in these tests uses Play services, so it is switched off before the app starts.
+for p in com.google.android.gms com.google.android.gsf com.android.vending; do
+  echo "pm disable-user $p: $(adb shell pm disable-user --user 0 "$p" 2>&1 | tr -d '\r' | head -n 1)"
+done
+echo "disabled packages: $(adb shell pm list packages -d | tr -d '\r' | tr '\n' ' ')"
 adb install -r -g "$APK" || { echo "::error::install failed"; exit 1; }
 adb logcat -c || true
 adb shell am start -W -n "$PKG/.ShellStart" --ez aib_selftest true

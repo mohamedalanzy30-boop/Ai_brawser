@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""
+Tests of the parts of app-tour.py that need no emulator: the page server and the proxy it starts (ranges, the player's
+held first request, the cookie page, files that are not in the media folder), and how the tour reads the tab button.
+Run before the emulator starts (job app-tour in android.yml), so a mistake in the tour's own helpers shows in seconds, not
+after a half-hour emulator run. Usage: python3 .github/scripts/test_app_tour.py
+"""
+import importlib.util
+import os
+import socket
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("tour", os.path.join(HERE, "app-tour.py"))
+t = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(t)
+
+ok = True
+
+
+def expect(cond, what):
+    global ok
+    print(("ok   " if cond else "FAIL ") + what, flush=True)
+    ok = ok and bool(cond)
+
+
+media = tempfile.mkdtemp(prefix="tour-media-")
+with open(os.path.join(media, "long.mp4"), "wb") as f:
+    f.write(bytes(range(256)) * 40)
+with open(os.path.join(media, "tour.vtt"), "w") as f:
+    f.write("WEBVTT\n\n00:00.500 --> 00:04.000\nx\n")
+t.MEDIA = media
+t.start_servers()
+direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+B = f"http://localhost:{t.PORT}"
+
+
+def get(url, headers=None):
+    r = direct.open(urllib.request.Request(url, headers=headers or {}), timeout=20)
+    return r.status, dict(r.headers), r.read()
+
+
+def status_of(url, headers=None):
+    try:
+        return get(url, headers)[0]
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+s, h, b = get(B + "/p/home")
+expect(s == 200 and b"Next page" in b and h["Cache-Control"] == "no-store", "a page is served, never cached")
+s, h, b = get(B + "/r/js/on?t=1")
+expect(s == 200 and t.got("js") == ["on"], "a page's report is recorded")
+s, h, b = get(B + "/media/long.mp4", {"Range": "bytes=0-99"})
+expect(s == 206 and len(b) == 100 and h["Content-Range"].startswith("bytes 0-99/"), "a byte range")
+s, h, b = get(B + "/media/long.mp4", {"Range": "bytes=-10"})
+expect(s == 206 and len(b) == 10, "the last bytes")
+expect(status_of(B + "/media/long.mp4", {"Range": "bytes=999999-"}) == 416, "a range past the end is refused")
+s, h, b = get(B + "/media/tour.vtt")
+expect(s == 200 and h["Content-Type"].startswith("text/vtt"), "the subtitles come as text/vtt")
+# a name from the address picks a file that is in the folder; it never builds a path (CodeQL: path expression, 2026-12-19)
+for bad in ("../app-tour.py", "..%2fapp-tour.py", "%2e%2e%2fapp-tour.py", "..", "", "long.mp4%00", "/etc/passwd", "sub/../long.mp4x"):
+    expect(status_of(B + "/media/" + bad) == 404, f"not served: /media/{bad}")
+with open(os.path.join(media, "late.mp4"), "wb") as f:
+    f.write(b"x" * 10)
+expect(status_of(B + "/media/late.mp4") == 200, "a file added after the server started is served")
+# the cookie page sets only the values in its table (CodeQL: HTTP response splitting, 2026-12-19)
+s, h, b = get(B + "/cookie/set/normal")
+expect(h.get("Set-Cookie", "").startswith("tour=normal;"), "cookie set: normal")
+s, h, b = get(B + "/cookie/set/private")
+expect(h.get("Set-Cookie", "").startswith("tour=private;"), "cookie set: private")
+for bad in ("x", "normal%0d%0aX-Evil:%201", "normal%0aSet-Cookie:%20a=b", "NORMAL", "normalx", ""):
+    try:
+        get(B + "/cookie/set/" + bad)
+        expect(False, f"cookie page refused /cookie/set/{bad}")
+    except urllib.error.HTTPError as e:
+        expect(e.code == 404 and "Set-Cookie" not in e.headers and "X-Evil" not in e.headers, f"cookie page refused /cookie/set/{bad}")
+get(B + "/cookie/show", {"Cookie": "tour=normal"})
+expect(t.seen("/cookie/show")[-1]["cookie"] == "tour=normal", "the cookie a page sends is recorded")
+s, h, b = get(B + "/download/tour.txt")
+expect("attachment" in h.get("Content-Disposition", ""), "the download header")
+# the native player's first request waits (a slow start); a page's request does not
+t.HOLD["long.mp4"] = 2
+a = time.time()
+get(B + "/media/long.mp4", {"Range": "bytes=0-9", "X-Requested-With": "com.aib.browser"})
+expect(time.time() - a < 1, "a page request is not held")
+a = time.time()
+get(B + "/media/long.mp4", {"Range": "bytes=0-9", "Origin": B})
+expect(time.time() - a >= 2, "the player's first request is held")
+a = time.time()
+get(B + "/media/long.mp4", {"Range": "bytes=0-9", "Origin": B})
+expect(time.time() - a < 1, "only the first one is held")
+
+
+def via_proxy(path):
+    c = socket.create_connection(("127.0.0.1", t.PROXY_PORT))
+    c.sendall(f"GET {B}{path} HTTP/1.1\r\nHost: localhost:{t.PORT}\r\nProxy-Connection: close\r\n\r\n".encode())
+    data = b""
+    while True:
+        d = c.recv(65536)
+        if not d:
+            break
+        data += d
+    return data
+
+
+data = via_proxy("/p/proxied")
+expect(b"Through the proxy" in data and t.seen("/p/proxied")[-1]["proxied"] and t.proxied(f"localhost:{t.PORT}", 0), "the proxy forwards http")
+c = socket.create_connection(("127.0.0.1", t.PROXY_PORT))
+c.sendall(f"CONNECT localhost:{t.PORT} HTTP/1.1\r\nHost: localhost:{t.PORT}\r\n\r\n".encode())
+expect(c.recv(100).startswith(b"HTTP/1.1 200"), "CONNECT is accepted")
+c.sendall(f"GET /p/two HTTP/1.1\r\nHost: localhost:{t.PORT}\r\nConnection: close\r\n\r\n".encode())
+data = b""
+while True:
+    d = c.recv(65536)
+    if not d:
+        break
+    data += d
+expect(b"Second page" in data, "the tunnel carries a page")
+c2 = socket.create_connection(("127.0.0.1", t.PROXY_PORT))
+c2.sendall(f"CONNECT localhost:{t.PORT} HTTP/1.1\r\n\r\n".encode())
+c2.recv(100)
+t.kill_proxy()
+time.sleep(0.5)
+try:
+    socket.create_connection(("127.0.0.1", t.PROXY_PORT), timeout=2)
+    expect(False, "a stopped proxy refuses connections")
+except OSError:
+    expect(True, "a stopped proxy refuses connections")
+try:
+    c2.sendall(b"GET /p/home HTTP/1.1\r\nHost: x\r\n\r\n")
+    expect(c2.recv(100) == b"", "a tunnel that was open is cut")
+except OSError:
+    expect(True, "a tunnel that was open is cut")
+t.start_proxy()
+expect(b"Tour home" in via_proxy("/p/home"), "the proxy can be started again")
+
+
+# ------------------------------------------------------------------------------------------------ the tab button
+def node(**kw):
+    e = {"text": kw.get("text", ""), "content-desc": kw.get("desc", ""), "class": kw.get("cls", "android.widget.FrameLayout"),
+         "clickable": "true" if kw.get("clickable") else "false", "bounds": kw.get("bounds", "[0,0][10,10]")}
+    return t.Node(e, None)
+
+
+def count(*nodes):
+    return t.tab_count(list(nodes))
+
+
+expect(count(node(desc="علامات التبويب: 1", clickable=True)) == 1, "tab count from «علامات التبويب: 1»")
+expect(count(node(desc="علامات التبويب: 12، أنت في علامة خاصة", clickable=True)) == 12, "tab count with the private note")
+expect(count(node(desc="علامات التبويب", clickable=True, bounds="[100,100][200,200]"),
+             node(text="3", cls="android.widget.TextView", bounds="[140,140][160,160]")) == 3, "tab count from the number inside the box")
+expect(count(node(desc="علامات التبويب", clickable=True, bounds="[100,100][200,200]"),
+             node(text="3", cls="android.widget.TextView", bounds="[500,500][520,520]")) is None, "a number outside the box is not the count")
+expect(count(node(text="علامات التبويب")) is None, "the tab sheet's title is not the button")
+expect(t.tabs_button([node(desc="إغلاق كل علامات التبويب", clickable=True)]) is None, "another button that mentions tabs is not the button")
+b = t.tabs_button([node(text="علامات التبويب"), node(desc="علامات التبويب: 2", clickable=True, bounds="[10,20][30,60]")])
+expect(b is not None and (b.cx, b.cy) == (20, 40), "the button is found among other nodes, with its centre")
+
+print("ALL OK" if ok else "SOME FAILED")
+sys.exit(0 if ok else 1)

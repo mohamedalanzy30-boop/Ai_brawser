@@ -3,9 +3,15 @@
 A person's walk through the real app on the CI emulator (debug build), asked for by Basil: «ادخل عليه افحص جميع الاختبارات».
 
 Every feature is driven the way a person uses it: typed addresses, taps on pages, the address bar's buttons, the ✨ menu,
-the settings sheet, the native player, the proxy, the system file picker, the share sheet. Each check ends PASS, FAIL or
-INFO (a fact worth seeing that is not a verdict, such as what the emulator lacks) with its reason, and leaves screenshots.
-The emulator has no NPU and no sound; the rest is the app as a phone runs it.
+the settings sheet, the native player, the proxy, the system file picker, the share sheet. Each check ends PASS, FAIL,
+INFO (a fact worth seeing that is not a verdict, such as what the emulator lacks) or SKIP (not run, because the emulator
+stopped answering before it) with its reason, and leaves screenshots. The emulator has no NPU and no sound; the rest is the
+app as a phone runs it.
+
+The checks that play a film (they push the software GPU of a CI emulator hardest) run last, so a hung or killed emulator
+costs only them. When the emulator stops answering, the checks still to come are marked SKIP and the log says whether its
+process is still there (hung) or gone (killed), with the runner's memory. The Play services are switched off first: their
+restart kills any app that holds one of their providers (the self-test run showed it).
 
 Screenshots go to the output dir (PNG) and into the job log as base64 JPEG between "AIB-SHOT-BEGIN <name>" and "AIB-SHOT-END"
 lines, because the job log can be read where the artifact cannot.
@@ -19,6 +25,8 @@ Usage: app-tour.py <apk> <output dir> <media dir: long.mp4, clip360.mp4, tour.vt
        app-tour.py --serve <media dir>      (the two servers alone, to try them without an emulator)
 """
 import base64
+import contextlib
+import hashlib
 import http.server
 import os
 import re
@@ -47,6 +55,7 @@ REQS = []      # every request the page server saw
 REPORTS = []   # (time, key, value) sent by pages
 PROXIED = []   # (time, method, target) the proxy carried
 GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+COOKIES = {"normal": "normal", "private": "private"}  # the values /cookie/set/<key> may set (the private-tab check)
 
 
 def page(title, body):
@@ -167,7 +176,9 @@ class PageServer(http.server.BaseHTTPRequestHandler):
             return self.send(200, b"hello from the app tour\n", "text/plain; charset=utf-8",
                              {"Content-Disposition": 'attachment; filename="tour.txt"'}, with_body)
         if p.startswith("/cookie/set/"):
-            v = re.sub(r"[^a-z0-9]", "", p[12:])[:20] or "x"
+            v = COOKIES.get(p[12:])  # fixed text from the table: nothing of the address reaches a header
+            if v is None:
+                return self.send(404, b"not found", with_body=with_body)
             return self.send(200, page("AIB Tour Cookie Set", f"<h1>Cookie set: {v}</h1>").encode(), "text/html; charset=utf-8",
                              {"Set-Cookie": f"tour={v}; Path=/; Max-Age=3600"}, with_body)
         if p == "/cookie/show":
@@ -177,8 +188,13 @@ class PageServer(http.server.BaseHTTPRequestHandler):
         return self.send(404, b"not found", with_body=with_body)
 
     def media(self, name, with_body):
-        f = os.path.join(MEDIA, name)
-        if not name or not os.path.isfile(f):
+        # only a file that is in the folder: the name from the address picks one of these paths, it never builds one
+        try:
+            files = {n: os.path.join(MEDIA, n) for n in os.listdir(MEDIA)}
+        except OSError:
+            files = {}
+        f = files.get(name)
+        if f is None or not os.path.isfile(f):
             return self.send(404, b"no such file", with_body=with_body)
         size = os.path.getsize(f)
         ctype = {"mp4": "video/mp4", "vtt": "text/vtt; charset=utf-8"}.get(name.rsplit(".", 1)[-1], "application/octet-stream")
@@ -401,6 +417,18 @@ class Fail(Exception):
     pass
 
 
+class Gone(Exception):
+    """the emulator, or its screen, does not answer any more: nothing after this can be checked"""
+
+
+def device_up():
+    rc, out, _ = adb("shell", "echo up", timeout=20)
+    return rc == 0 and out.strip() == b"up"
+
+
+EMPTY = 0  # screen dumps in a row (with their retries) that gave nothing
+
+
 class Node:
     __slots__ = ("text", "desc", "cls", "pkg", "checked", "clickable", "scrollable", "focused", "selected", "parent",
                  "x1", "y1", "x2", "y2")
@@ -440,6 +468,8 @@ def norm(s):
 
 
 def dump(tries=3):
+    """the screen as a list of nodes; [] when it cannot be read; Gone when adb lost the emulator or three full tries in a row failed"""
+    global EMPTY
     for _ in range(tries):
         rc, out, err = adb("shell", "rm -f /sdcard/tour-ui.xml; uiautomator dump /sdcard/tour-ui.xml >/dev/null 2>&1 && cat /sdcard/tour-ui.xml", timeout=45)
         s = out.decode("utf-8", "replace")
@@ -455,10 +485,17 @@ def dump(tries=3):
                             nodes.append(n)
                             walk(c, n)
                 walk(ET.fromstring(s[a:b + len("</hierarchy>")]), None)
+                EMPTY = 0
                 return nodes
             except ET.ParseError as e:
                 log(f"  (screen dump unreadable: {e})")
         time.sleep(1)
+    if tries >= 2:
+        EMPTY += 1
+    if not device_up():
+        raise Gone("adb lost the emulator")
+    if EMPTY >= 3:
+        raise Gone(f"the screen could not be read {EMPTY} times in a row: the emulator is hung")
     return []
 
 
@@ -698,11 +735,38 @@ def settings(row=None, **kw):
         return tap(row, scroll_to=True, **kw)
 
 
+TABS = "علامات التبويب"
+
+
+def tabs_button(nodes):
+    """the tab button of the bottom bar: a clickable box named «علامات التبويب» (the app writes «: N» after the name once it knows
+    the count); not the tab sheet's title, which is text"""
+    for n in nodes:
+        if n.clickable and (n.desc == TABS or n.desc.startswith(TABS + ":")):
+            return n
+    return None
+
+
 def tab_count(nodes=None):
-    for n in (nodes if nodes is not None else dump()):
-        if n.desc == "علامات التبويب" and n.text.strip().isdigit():
+    nodes = nodes if nodes is not None else dump()
+    b = tabs_button(nodes)
+    if b is None:
+        return None
+    m = re.search(r":\s*(\d+)", b.desc)
+    if m:
+        return int(m.group(1))
+    for n in nodes:  # before the name carries the count: the number drawn inside the box
+        if n.text.strip().isdigit() and b.x1 <= n.cx <= b.x2 and b.y1 <= n.cy <= b.y2:
             return int(n.text.strip())
     return None
+
+
+def open_tabs():
+    b = tabs_button(home())
+    if b is None:
+        raise Fail("the tab button is not on screen")
+    tap_xy(b.cx, b.cy)
+    time.sleep(1.0)
 
 
 def switch_state(label, nodes=None):
@@ -735,9 +799,11 @@ CHECKS = []
 RESULTS = []
 
 
-def check(name):
+def check(name, late=False):
+    """a check of the tour; late=True runs after all the others: it plays a film through the native player, and the emulator's
+    software GPU can freeze or kill the whole emulator under that (it did, in both runs of 2026-12-19)"""
     def deco(fn):
-        CHECKS.append((name, fn))
+        CHECKS.append((name, fn, late))
         return fn
     return deco
 
@@ -857,8 +923,8 @@ def history_sheet():
 @check("Tabs: the tab sheet and a new tab")
 def tabs_new():
     n0 = tab_count(home())
-    bar("علامات التبويب")
-    if not wait_for("علامات التبويب", 6, exact=True, text_only=True):
+    open_tabs()
+    if not wait_for(TABS, 6, exact=True, text_only=True):
         raise Fail("the tab sheet did not open")
     shot("tab sheet")
     tap("علامة تبويب جديدة", exact=False)
@@ -1012,12 +1078,16 @@ def private_cookies():
     nodes = dump()
     shot("private tab")
     if not find("علامة خاصة ·", nodes):
-        return "INFO", "no private tab opened (WebView on this emulator lacks profiles?): " + " | ".join(labels(nodes)[:12])
+        wv = sh("dumpsys webviewupdate | grep -m 1 -E 'Current WebView package'").strip()
+        if find("العلامات الخاصة غير متاحة", nodes):
+            return "INFO", ("this emulator's WebView has no profiles (" + wv + "), so the app said private tabs are not available; "
+                            "the cookie separation needs a newer WebView and is covered by the unit tests only")
+        raise Fail("no private tab opened and no message about it: " + " | ".join(labels(nodes)[:12]))
     t0 = open_url(f"{BASE}/cookie/show", "/cookie/show")
     priv = seen("/cookie/show", t0)[-1]["cookie"]
     open_url(f"{BASE}/cookie/set/private", "/cookie/set/private")
     # close the private tab from the tab sheet
-    bar("علامات التبويب")
+    open_tabs()
     closed = False
     if wait_for("إغلاق العلامة الخاصة", 5, desc_only=True):
         tap("إغلاق العلامة الخاصة", desc_only=True)
@@ -1055,8 +1125,105 @@ def leave_player():
         time.sleep(1.5)
 
 
-@check("Film: a long film opens in the native player by itself; subtitles menu")
+def host_line():
+    """the runner's memory and its biggest processes (the emulator is one): what to read if the emulator dies"""
+    mem = {}
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, _, v = line.partition(":")
+                mem[k] = int(v.split()[0]) // 1024 if v.split() else 0
+    except (OSError, ValueError):
+        pass
+    rc, out, _ = run(["ps", "-eo", "rss=,pcpu=,comm=", "--sort=-rss"], timeout=10)
+    top = "; ".join(" ".join(l.split()) for l in out.decode("utf-8", "replace").splitlines()[:4])
+    return f"memory free {mem.get('MemFree', '?')} MB, available {mem.get('MemAvailable', '?')} MB; biggest (rss KB, cpu %, name): {top}"
+
+
+SAMPLING = threading.Event()
+
+
+def sampler():
+    """while a film plays: one line every 10 s with the runner's memory and the emulator's size"""
+    while True:
+        SAMPLING.wait()
+        log(f"  [host] {host_line()}")
+        time.sleep(10)
+
+
+@contextlib.contextmanager
+def sampling():
+    SAMPLING.set()
+    try:
+        yield
+    finally:
+        SAMPLING.clear()
+
+
+def screen_hash():
+    """a fingerprint of what the screen shows now (None when no screenshot comes back): the same twice = the picture stood still"""
+    rc, png, _ = adb("exec-out", "screencap", "-p", timeout=30)
+    return hashlib.md5(png).hexdigest() if rc == 0 and png.startswith(b"\x89PNG") else None
+
+
+def dismiss_cling():
+    """Android's «Viewing full screen / Got it» card (shown once when an app first hides the system bars) takes the screen from the
+    player and from uiautomator; the tour turns it off with a setting, and taps «Got it» if it shows anyway"""
+    hit = find("Got it", dump(tries=1), exact=True)
+    if hit:
+        tap_xy(hit[0].cx, hit[0].cy)
+        time.sleep(1)
+        return True
+    return False
+
+
+def diag(why):
+    """what to read when a film step fails: the runner, the app's own log lines and who has the window focus"""
+    log(f"  --- diagnostics: {why} ---")
+    log("  host: " + host_line())
+    pids = sh(f"pidof {PKG}").split()
+    log(f"  app pid: {pids}; focus: " + " | ".join(l.strip() for l in sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").splitlines()[:3]))
+    if pids:
+        rc, out, _ = adb("logcat", "-d", "-v", "time", f"--pid={pids[0]}", "-t", "150", timeout=30)
+        log("  the app's last log lines:\n" + out.decode("utf-8", "replace")[-7000:])
+    log("  the phone's busiest processes:\n" + sh("top -b -n 1 -m 8 2>/dev/null | head -16")[-1500:])
+
+
+def player_ai(on):
+    """Settings: the player's AI upscaling switch set to [on]; returns the switch as read back. The tour turns it off for its films:
+    the emulator renders with a software GPU that cannot do the 2560x1440 pass at phone size (the self-test job covers that path)"""
+    label = "رفع الدقة العصبي في المشغّل (Real-ESRGAN)"
+    settings(label, exact=True)  # taps the row: the switch flips
+    s = switch_state(label)
+    if s is not None and s != on:
+        tap(label, exact=True)
+        s = switch_state(label)
+    home()
+    return s
+
+
+FILMS_READY = False
+
+
+def films_ready():
+    """once, before the first film: AI upscaling off in the player, a sampler of the runner's memory, a state to start from"""
+    global FILMS_READY
+    if FILMS_READY:
+        return
+    FILMS_READY = True
+    log(f"  AI upscaling in the player is now: {player_ai(False)} (False = off)")
+    SAMPLING.set()
+    log("  before the films: " + host_line())
+
+
+@check("Film: a long film opens in the native player by itself; subtitles menu", late=True)
 def film_native():
+    films_ready()
+    with sampling():
+        return film_native_run()
+
+
+def film_native_run():
     t0 = open_url(f"{BASE}/p/film", "/p/film")
     time.sleep(4)  # the page reads the film's length first: only a film of 10 minutes or more opens the player by itself
     b = page_box()
@@ -1082,13 +1249,23 @@ def film_native():
                 if t.startswith("CC") or t in ("⏸", "▶") or t.startswith("AI"):
                     pos[t[:2]] = (n.cx, n.cy)
             if "CC" not in pos:
+                if dismiss_cling():
+                    continue
                 w, h = screen_size()
                 tap_xy(max(w, h) // 2, min(w, h) // 2)  # buttons up (landscape)
                 time.sleep(0.6)
     shot("native player, film loading")
     log(f"  player buttons: {pos}; on screen: " + " | ".join(seen_labels[:30]))
+    h1 = screen_hash()
     time.sleep(9)
     shot("native player playing")
+    h2 = screen_hash()
+    # the film has a clock and a frame counter drawn into every picture, and subtitles that change every 5 s: the same screen
+    # 9 s apart means the player or the emulator stood still
+    frozen = h1 is not None and h1 == h2
+    log(f"  the picture changed in 9 s: {not frozen}")
+    if frozen:
+        diag("the picture did not change for 9 s while the native player played")
     menu_ok = sub_ok = False
     if "CC" in pos:
         w, h = screen_size()
@@ -1111,12 +1288,20 @@ def film_native():
         shot("player after the menu")
     leave_player()
     if not menu_ok:
-        raise Fail("the player's CC button or its menu did not show; buttons read: " + str(pos))
-    return "PASS", "the long film opened the native player by itself; the CC menu" + (" and its sizes" if sub_ok else "") + " shown"
+        diag("the player's CC button or its menu did not show")
+        raise Fail("the player's CC button or its menu did not show; buttons read: " + str(pos) + ("; the picture stood still" if frozen else ""))
+    if frozen:
+        return "FAIL", "the native player opened and its CC menu works, but the picture stood still for 9 s"
+    return "PASS", "the long film opened the native player by itself; the picture moved; the CC menu" + (" and its sizes" if sub_ok else "") + " shown"
 
 
-@check("Film: «AI ▶» on a short page film opens the native player")
+@check("Film: «AI ▶» on a short page film opens the native player", late=True)
 def ai_button():
+    with sampling():
+        return ai_button_run()
+
+
+def ai_button_run():
     open_url(f"{BASE}/p/short", "/p/short")
     time.sleep(3)
     b = page_box()
@@ -1139,7 +1324,7 @@ def ai_button():
     raise Fail(f"«AI ▶» was tapped, on top: {resumed()}")
 
 
-@check("Continue watching: the film is listed after leaving the player")
+@check("Continue watching: the film is listed after leaving the player", late=True)
 def continue_watching():
     home()
     menu("أكمل المشاهدة", timeout=6, exact=True)
@@ -1395,7 +1580,7 @@ def clear_on_exit():
     shot("clear on exit sheet")
     home()
     # leave with Back from a tab's first page: a new tab, then Back
-    bar("علامات التبويب")
+    open_tabs()
     tap("علامة تبويب جديدة")
     time.sleep(2)
     back()
@@ -1438,8 +1623,13 @@ def default_browser():
     raise Fail(f"before {before or 'none'}, after {after or 'none'}; the screen: " + " | ".join(labels(nodes)[:12]))
 
 
-@check("AI self-test from Settings (GPU path on the emulator)")
+@check("AI self-test from Settings (GPU path on the emulator)", late=True)
 def ai_selftest():
+    with sampling():
+        return ai_selftest_run()
+
+
+def ai_selftest_run():
     settings("اختبار الذكاء الاصطناعي", exact=True)
     end = time.time() + 240
     report = []
@@ -1497,8 +1687,19 @@ def logs():
     return "INFO", f"tech log {len(text)} chars, problems log on screen: {len(probs)} lines"
 
 
+def emulator_state():
+    """after adb lost the emulator: did its process die (killed or crashed), or is it still there and hung?"""
+    rc, out, _ = run(["pgrep", "-fa", "qemu-system"], timeout=10)
+    state = "the emulator process is " + ("still running: it is hung" if out.strip() else "gone: it was killed or crashed")
+    rc, out, _ = run(["bash", "-c", "sudo -n dmesg 2>/dev/null | grep -i -E 'out of memory|killed process|oom-kill' | tail -n 5"], timeout=15)
+    return state + ("; the kernel log says: " + out.decode("utf-8", "replace").strip() if out.strip() else "; nothing about memory in the kernel log")
+
+
 def crash_scan():
+    """(the app's crashes, its ANRs) from logcat, or None when no log comes back (the emulator is gone)"""
     rc, out, _ = adb("logcat", "-d", "-v", "time", timeout=60)
+    if rc != 0 or len(out) < 200:
+        return None
     text = out.decode("utf-8", "replace")
     with open(os.path.join(OUT, "logcat.txt"), "w") as f:
         f.write(text)
@@ -1535,6 +1736,16 @@ def main():
         time.sleep(2)
     sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0")
     sh("settings put system screen_off_timeout 1800000; svc power stayon true; input keyevent 82")
+    # Android's «Viewing full screen / Got it» card covers the native player the first time it hides the system bars, and takes
+    # its buttons from uiautomator (it did in the first tour run)
+    sh("settings put secure immersive_mode_confirmations confirmed")
+    # Google Play services restarts its own modules in the first minutes after the boot («Module config changed, forcing restart»)
+    # and Android then kills every app holding one of its providers (WebView's font lookup holds its FontsProvider): the app died
+    # that way in the self-test job. Nothing in this tour uses Play services.
+    for p in ("com.google.android.gms", "com.google.android.gsf", "com.android.vending"):
+        out = sh(f"pm disable-user --user 0 {p} 2>&1").strip()
+        log(f"  pm disable-user {p}: {out[:160]}")
+    log("  disabled packages: " + " ".join(sh("pm list packages -d").split()))
     rc, out, err = adb("install", "-r", "-g", APK, timeout=300)
     if rc != 0:
         log(f"::error::install failed: {out!r} {err!r}")
@@ -1545,42 +1756,66 @@ def main():
     log(f"WebView: {sh('dumpsys webviewupdate | grep -m 2 -E \"Current WebView package|versionName\"').strip()}")
     log(f"screen: {sh('wm size').strip()} {sh('wm density').strip()}")
 
-    for name, fn in CHECKS:
+    threading.Thread(target=sampler, daemon=True).start()
+    gone = ""  # why the emulator cannot be used any more, once it cannot
+    # the checks that play a film come last: the emulator can freeze or die under them, and then everything before them still counts
+    for name, fn, _late in [c for c in CHECKS if not c[2]] + [c for c in CHECKS if c[2]]:
+        if gone:
+            RESULTS.append((name, "SKIP", f"not run: {gone}", 0))
+            log(f"[tour] SKIP: {name}: not run: {gone}")
+            continue
         t = time.time()
         log(f"::group::{name}")
         try:
             r = fn()
             status, detail = r if isinstance(r, tuple) else ("PASS", str(r or ""))
+        except Gone as e:
+            gone = str(e)
+            status, detail = "FAIL", f"the emulator stopped answering during this check: {gone}"
         except Fail as e:
             status, detail = "FAIL", str(e)
         except Exception as e:
             status, detail = "FAIL", f"tour error {type(e).__name__}: {e}"
             traceback.print_exc()
-        if not alive():
-            status, detail = "FAIL", detail + " (the app is not running any more)"
-        if status == "FAIL":
-            nodes = dump()
-            shot(f"FAIL {name}", detail[:100])
-            log("  on screen: " + " | ".join(labels(nodes)[:40]) + f"; on top: {resumed()}")
+        if not gone and not alive():
+            if device_up():
+                status, detail = "FAIL", detail + " (the app is not running any more)"
+            else:
+                gone = "adb lost the emulator"
+                status, detail = "FAIL", detail + " (adb lost the emulator)"
+        if gone:
+            log("  " + emulator_state())
+            log("  host: " + host_line())
+        elif status == "FAIL":
             try:
+                nodes = dump()
+                shot(f"FAIL {name}", detail[:100])
+                log("  on screen: " + " | ".join(labels(nodes)[:40]) + f"; on top: {resumed()}")
                 home()
+            except Gone as e:
+                gone = str(e)
+                log("  " + emulator_state())
             except Exception:
                 adb("shell", f"am start -n {PKG}/.MainActivity")
         RESULTS.append((name, status, detail, time.time() - t))
         log(f"[tour] {status}: {name}: {detail}")
         log("::endgroup::")
 
-    mine, anr = crash_scan()
-    if mine or anr:
-        RESULTS.append(("No crash and no freeze in the whole tour", "FAIL", f"{len(mine)} crash(es), {len(anr)} ANR(s): " + (mine[0][:600] if mine else anr[0]), 0))
+    scan = crash_scan()
+    if scan is None:
+        RESULTS.append(("No crash and no freeze in the whole tour", "FAIL", "the log could not be read: " + (gone or "adb gave no log"), 0))
     else:
-        RESULTS.append(("No crash and no freeze in the whole tour", "PASS", "no FATAL EXCEPTION or ANR for the app in logcat", 0))
-    for c in mine:
-        log("----- crash -----\n" + c)
+        mine, anr = scan
+        if mine or anr:
+            RESULTS.append(("No crash and no freeze in the whole tour", "FAIL", f"{len(mine)} crash(es), {len(anr)} ANR(s): " + (mine[0][:600] if mine else anr[0]), 0))
+        else:
+            RESULTS.append(("No crash and no freeze in the whole tour", "PASS", "no FATAL EXCEPTION or ANR for the app in logcat", 0))
+        for c in mine:
+            log("----- crash -----\n" + c)
 
     lines = ["| | Check | Result |", "|---|---|---|"]
     for r in RESULTS:
-        mark = {"PASS": "✅", "FAIL": "❌", "INFO": "ℹ️"}.get(r[1], r[1])
+        mark = {"PASS": "✅", "FAIL": "❌", "INFO": "ℹ️", "SKIP": "⏭️"}.get(r[1], r[1])
         lines.append(f"| {mark} | {r[0]} | {r[2].replace('|', '/')[:400]} |")
     table = "\n".join(lines)
     log("===== App tour =====\n" + table)
