@@ -1371,6 +1371,12 @@ def film_native_run():
                 back()
             elif wait_for("الترجمة", 1, exact=True):
                 back()
+    if "CC" not in pos and "PlayerActivity" in resumed():
+        # the buttons could not be read: a picture with them up shows where they are, for a tap by position next time
+        w, h = screen_size()
+        tap_xy(max(w, h) // 2, min(w, h) // 2)
+        time.sleep(0.8)
+        shot("player with its buttons up (the screen dump could not read them)")
     if "PlayerActivity" in resumed():
         time.sleep(5)
         shot("player after the menu")
