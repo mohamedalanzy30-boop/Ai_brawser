@@ -538,7 +538,16 @@ void main(){
   const bump = () => { lastTouch = performance.now() }
   ;['touchstart', 'pointerdown', 'mousemove', 'click'].forEach(ev => document.addEventListener(ev, bump, { capture: true, passive: true }))
   /* ---------------- player controls: speed, PiP, lock, double-tap seek, swipe brightness/volume ---------------- */
+  // the app's bridge and its functions, taken now, at document start (plan 5.4): a page may replace window.AIBNative, its
+  // functions or Reflect.apply later and must never receive the secret. The app puts its secret in place of AIB_NONCE and
+  // ignores a call without it, so a page's or an ad frame's own script cannot use the bridge.
   const NATIVE = window.AIBNative
+  const NONCE = 'AIB_NONCE'
+  const apply = Reflect.apply
+  const nat = Object.create(null)
+  if (NATIVE) for (const k of ['openNative', 'autoNative', 'canNative', 'playing', 'position', 'brightness', 'volume', 'pip', 'webgpu']) try { nat[k] = NATIVE[k] } catch (e) { /* old app */ }
+  /** a bridge call; [args] is an array literal ending with NONCE (a literal: no setter of a page sees it) */
+  const toApp = (f, args) => typeof f === 'function' ? apply(f, NATIVE, args) : undefined
   const ctl = document.createElement('div') // toolbar that holds the fullscreen button and the extra controls
   ctl.setAttribute('data-aib-ctl', '1')
   ctl.style.cssText = 'position:fixed;z-index:2147483647;display:none;gap:8px;flex-direction:row-reverse'
@@ -551,10 +560,10 @@ void main(){
   }
   const SPEEDS = [1, 1.25, 1.5, 2, 0.75]
   const speedBtn = mkBtn('1×', 'speed', (b) => { if (!fsTarget) return; const i = (SPEEDS.indexOf(fsTarget.playbackRate) + 1) % SPEEDS.length; fsTarget.playbackRate = SPEEDS[i]; b.textContent = SPEEDS[i] + '×'; toast(fsTarget, '⏱ ' + SPEEDS[i] + '×') })
-  const pipBtn = mkBtn('⧉', 'picture in picture', () => { if (NATIVE && NATIVE.pip) NATIVE.pip(); else if (fsTarget && fsTarget.requestPictureInPicture) fsTarget.requestPictureInPicture().catch(() => {}) })
+  const pipBtn = mkBtn('⧉', 'picture in picture', () => { if (typeof nat.pip === 'function') toApp(nat.pip, [NONCE]); else if (fsTarget && fsTarget.requestPictureInPicture) fsTarget.requestPictureInPicture().catch(() => {}) })
   const lockBtn = mkBtn('🔒', 'lock', () => lockScreen(true))
   // native player: hardware decoding + neural upscaling on the phone's NPU
-  const nativeBtn = mkBtn('AI ▶', 'native AI player', () => { if (!fsTarget || !NATIVE || !NATIVE.openNative) return; const v = fsTarget; NATIVE.openNative(srcOf(v), v.currentTime || 0, durOf(v)); try { v.pause() } catch (e) { /* ignore */ } })
+  const nativeBtn = mkBtn('AI ▶', 'native AI player', () => { if (!fsTarget || typeof nat.openNative !== 'function') return; const v = fsTarget; toApp(nat.openNative, [srcOf(v), v.currentTime || 0, durOf(v), NONCE]); try { v.pause() } catch (e) { /* ignore */ } })
   nativeBtn.style.background = 'rgba(124,92,255,.85)'
   ctl.append(fsBtn, pipBtn, speedBtn, lockBtn, nativeBtn)
 
@@ -638,8 +647,8 @@ void main(){
     const step = total - swipe.sent; if (Math.abs(step) < 0.03) return
     swipe.sent = total
     try {
-      if (swipe.kind === 'b') toast(swipe.v, '☀ ' + Math.round(NATIVE.brightness(step) * 100 || 0) + '%', 0.25)
-      else toast(swipe.v, '🔊 ' + Math.round(NATIVE.volume(step) * 100) + '%', 0.75)
+      if (swipe.kind === 'b') toast(swipe.v, '☀ ' + Math.round(toApp(nat.brightness, [step, NONCE]) * 100 || 0) + '%', 0.25)
+      else toast(swipe.v, '🔊 ' + Math.round(toApp(nat.volume, [step, NONCE]) * 100) + '%', 0.75)
     } catch (err) { /* bridge missing */ }
   }, { capture: true, passive: false })
 
@@ -666,13 +675,13 @@ void main(){
   // auto: a real movie (>= 10 min) the user chose to play moves to the native AI player (once per video).
   // Called only for chosen videos, so a muted preview of a long film never opens the player by itself.
   function autoNative (v) {
-    if (v.__aibAuto || !cfg.autoNative || !NATIVE || !NATIVE.autoNative || v.mediaKeys) return
+    if (v.__aibAuto || !cfg.autoNative || typeof nat.autoNative !== 'function' || v.mediaKeys) return
     const go = () => {
       if (v.__aibAuto || v.paused || !v.__aibChosen) return
       const r = v.getBoundingClientRect()
       if (!(v.duration >= 600) || r.width < 200) return
       v.__aibAuto = true
-      try { if (NATIVE.autoNative(srcOf(v), v.currentTime || 0, durOf(v))) v.pause() } catch (err) { /* ignore */ }
+      try { if (toApp(nat.autoNative, [srcOf(v), v.currentTime || 0, durOf(v), NONCE])) v.pause() } catch (err) { /* ignore */ }
     }
     if (v.duration >= 600) go(); else v.addEventListener('durationchange', go, { once: true })
   }
@@ -681,16 +690,16 @@ void main(){
   setInterval(() => {
     if (!NATIVE || (!videoEls.length && !reported)) return
     const v = Array.from(videoEls).find(x => x.__aibChosen && !x.paused && !x.ended && x.readyState >= 2 && x.videoWidth > 0)
-    if (v) { NATIVE.playing(true, v.videoWidth, v.videoHeight); reported = true } else if (reported) { NATIVE.playing(false, 0, 0); reported = false }
+    if (v) { toApp(nat.playing, [true, v.videoWidth, v.videoHeight, NONCE]); reported = true } else if (reported) { toApp(nat.playing, [false, 0, 0, NONCE]); reported = false }
     // where the film is, so reopening the browser after Android closed it continues from there
-    if (v && v.duration >= 120 && NATIVE.position) try { NATIVE.position(v.currentTime, v.duration) } catch (err) { /* ignore */ }
+    if (v && v.duration >= 120) try { toApp(nat.position, [v.currentTime, v.duration, NONCE]) } catch (err) { /* ignore */ }
   }, 1500)
   // [continue watching, app side: AIBNative.position] the film reached its end: the app forgets its position
   // (reopening must not jump to the credits, «أكمل المشاهدة» drops it). The reports above stop at the end and may miss the
   // last seconds; same filter as they use.
   document.addEventListener('ended', (e) => {
     const v = e.target
-    if (NATIVE && NATIVE.position && v instanceof HTMLVideoElement && v.__aibChosen && v.duration >= 120 && isFinite(v.duration)) try { NATIVE.position(v.duration, v.duration) } catch (err) { /* ignore */ }
+    if (NATIVE && v instanceof HTMLVideoElement && v.__aibChosen && v.duration >= 120 && isFinite(v.duration)) try { toApp(nat.position, [v.duration, v.duration, NONCE]) } catch (err) { /* ignore */ }
   }, true)
 
   function updateFsButton () {
@@ -713,8 +722,8 @@ void main(){
     speedBtn.style.display = pipBtn.style.display = extra ? 'block' : 'none'
     lockBtn.style.display = extra && inFs ? 'block' : 'none'
     // AI ▶ only when the app knows a real address for this video (YouTube's blob: streams have none: the button only failed there)
-    let canNative = !!(NATIVE && NATIVE.openNative)
-    if (canNative && NATIVE.canNative) try { canNative = NATIVE.canNative(srcOf(best)) } catch (e) { /* old app */ }
+    let canNative = typeof nat.openNative === 'function'
+    if (canNative && typeof nat.canNative === 'function') try { canNative = toApp(nat.canNative, [srcOf(best), NONCE]) } catch (e) { /* old app */ }
     nativeBtn.style.display = canNative ? 'block' : 'none'
     speedBtn.textContent = best.playbackRate + '×'
     fsBtn.style.display = extra ? 'block' : 'none'; ctl.style.display = 'flex'
@@ -809,7 +818,7 @@ void main(){
   log('init', window.top === window ? 'TOP' : 'FRAME', location.host, 'enabled=' + cfg.enabled, 'neural=' + cfg.neural, 'target=' + (cfg.target || 'auto'))
   if (window.top === window) {
     // the app's device profile keeps whether WebGPU works here (stays on the phone)
-    const gpuSeen = ok => { try { if (NATIVE && NATIVE.webgpu) NATIVE.webgpu(ok) } catch (e) { /* old app */ } }
+    const gpuSeen = ok => { try { toApp(nat.webgpu, [ok, NONCE]) } catch (e) { /* old app */ } }
     if (navigator.gpu) navigator.gpu.requestAdapter().then(a => { log('webgpu adapter:', a ? 'ok' : 'none'); gpuSeen(!!a) }).catch(e => { log('webgpu adapter error', String(e)); gpuSeen(false) })
     else gpuSeen(false)
   }

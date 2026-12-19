@@ -101,7 +101,7 @@ class TabsTest {
         val a = Robolectric.buildActivity(Activity::class.java).setup().get()
         var pol = SitePolicies()
         var prompts = 0; var answer = 1
-        val gate = PermissionGate(a, { pol }, { pol = it }) { _, _, decide -> prompts++; decide(answer) }
+        val gate = PermissionGate(a, { pol }, { pol = it }) { _, _, _, decide -> prompts++; decide(answer) }
         var got: Set<PermissionGate.Kind>? = null
         val both = setOf(PermissionGate.Kind.CAMERA, PermissionGate.Kind.MIC)
         gate.request("meet.example.com", both) { got = it }

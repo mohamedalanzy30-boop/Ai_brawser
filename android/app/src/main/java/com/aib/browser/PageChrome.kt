@@ -11,7 +11,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
-import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
@@ -29,7 +28,7 @@ import android.widget.LinearLayout
 /** Sign-in pages that must open as a real pop-up window (they talk back to the page that opened them). */
 private val authHosts = com.aib.browser.shield.TapGuard.AUTH_HOSTS
 
-internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
+internal class PageChrome(private val a: MainActivity, private val owner: WebView) : WebChromeClient() {
     override fun onReceivedTitle(view: WebView, title: String?) { a.tabs.note(view, null, title); if (view === a.web) a.pageTitle = title ?: "" }
     override fun onProgressChanged(view: WebView, p: Int) {
         if (view !== a.web) return // a background tab loading
@@ -57,7 +56,7 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
             android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE -> kinds.add(PermissionGate.Kind.MIC)
         }
         if (kinds.isEmpty()) { request.deny(); return }
-        a.gate.request(request.origin?.host, kinds) { ok ->
+        a.gate.request(request.origin?.host, kinds, remember = !a.isPrivate(owner)) { ok ->
             val res = request.resources.filter {
                 (it == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE && PermissionGate.Kind.CAMERA in ok) ||
                     (it == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE && PermissionGate.Kind.MIC in ok)
@@ -67,7 +66,7 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
     }
     /** Location: before, geolocation was switched off for every page. Now the same per-site rule (ask by default). */
     override fun onGeolocationPermissionsShowPrompt(origin: String, cb: android.webkit.GeolocationPermissions.Callback) {
-        a.gate.request(Uri.parse(origin).host, setOf(PermissionGate.Kind.LOCATION)) { ok -> cb.invoke(origin, PermissionGate.Kind.LOCATION in ok, false) }
+        a.gate.request(Uri.parse(origin).host, setOf(PermissionGate.Kind.LOCATION), remember = !a.isPrivate(owner)) { ok -> cb.invoke(origin, PermissionGate.Kind.LOCATION in ok, false) }
     }
     override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
         a.fileCallback?.onReceiveValue(null); a.fileCallback = cb
@@ -86,8 +85,9 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
         if (hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) view.requestFocusNodeHref(Handler(Looper.getMainLooper()) { m -> tapped = m.data.getString("url"); true }.obtainMessage())
         if (tapped == null && view === a.web) tapped = a.tapGuard.reportedLink()?.takeIf { it.isNotEmpty() } // the link the page's own guard saw under the finger
         val pw = WebView(a)
+        if (a.isPrivate(view)) a.privateTabs.attach(pw) // a private tab's pop-up shares its profile (before anything else is done with the WebView)
         pw.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = a.web.settings.userAgentString; setSupportMultipleWindows(false) }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(pw, true)
+        a.applySite(pw, a.tabHost(view)) // third-party cookies, dark mode and desktop site follow the site rules, as in a tab (always allowed before, plan 5.6): the opener's until the window has an address
         a.applySafeBrowsing(pw) // (a pop-up starts with Safe Browsing on: its lookups would leave outside a wanted proxy)
         a.proxy.registerGuard(pw) // the WebRTC guard runs in a pop-up's pages too; without it the pop-up loads nothing (block)
         var decided = false
@@ -107,7 +107,7 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
                         else { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up ($scheme:)") }
                         a.ui.post { v.destroy() }; true
                     }
-                    host in authHosts -> { a.showPopup(pw); false }
+                    host in authHosts -> { a.applySite(pw, host); a.showPopup(pw); false } // (from here the sign-in window's own client: showPopup)
                     a.isAd(host) || a.isAdult(host) -> { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up -> $host"); a.ui.post { v.destroy() }; true }
                     // target=_blank: a new tab, as in Chrome. Not to another site from a page with a video: movie sites lay a
                     // transparent target=_blank ad link over the player, so a tap on the film "taps" the ad (blocked below, «فتح» offered)
@@ -133,7 +133,11 @@ internal class PageChrome(private val a: MainActivity) : WebChromeClient() {
         val msg = m.message()
         val noise = msg.startsWith("Permissions policy violation") || msg.contains("VerifyEachNodeIsAssignedToAnEp") || msg.startsWith("ResizeObserver loop")
         a.htmlInsteadOfFile(msg)
-        if (a.webTest != 0 && msg.startsWith("[AIB] webtest ")) android.util.Log.i("AIBWebTest", msg) // the emulator script reads these
+        if (a.webTest != 0 && (msg.startsWith("[AIB] webtest ") || msg.startsWith("[AIB] rtcleak "))) android.util.Log.i("AIBWebTest", msg) // the emulator script reads these
+        // the WebRTC leak test's lines, from the app's own page only (any page can print "[AIB] rtcleak"): the log and the phone report
+        if (msg.startsWith("[AIB] rtcleak ") && m.sourceId().startsWith(RTCLEAK_URL) && owner.url?.startsWith(RTCLEAK_URL) == true) {
+            a.addLog("[AIB] WebRTC leak test: " + msg.removePrefix("[AIB] rtcleak ")); return true
+        }
         if (!noise && (msg.startsWith("[AIB]") || m.messageLevel() == ConsoleMessage.MessageLevel.ERROR)) a.addLog("[${m.messageLevel()}] $msg (${m.sourceId().substringAfterLast('/')}:${m.lineNumber()})")
         return true
     }
@@ -196,12 +200,13 @@ internal fun MainActivity.showPopup(pw: WebView) {
         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
             if (!r.isForMainFrame) return false
             val host = r.url.host; val ok = (r.url.scheme == "https" || r.url.scheme == "http") && host != null && site(host) in allowed && !isAd(host) && !isAdult(host)
-            if (ok) return false
+            if (ok) { applySite(v, host); return false } // the rules of the page about to open, as in a tab (PageClient)
             addLog("[AIB] sign-in window refused ${r.url.scheme}://$host")
             val u = r.url.toString(); ui.post { if (dlg.isShowing) dlg.dismiss(); if (u.startsWith("http")) snack("نافذة الدخول حاولت فتح موقع آخر: ${host?.removePrefix("www.") ?: ""}", "فتح") { newTab(u) } }
             return true
         }
         override fun onPageStarted(v: WebView, url: String, f: Bitmap?) {
+            applySite(v, Uri.parse(url).host) // (also for pages that never asked shouldOverrideUrlLoading: back, reload)
             val h = Uri.parse(url).host?.removePrefix("www.")
             title.text = if (h == null) "تسجيل الدخول" else (if (url.startsWith("https://")) "🔒 " else "") + h
         }
@@ -212,7 +217,7 @@ internal fun MainActivity.showPopup(pw: WebView) {
     dlg.setOnDismissListener { pw.destroy() }
     // back steps back inside the sign-in pages first, then closes
     if (android.os.Build.VERSION.SDK_INT >= 33)
-        dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { if (pw.canGoBack()) pw.goBack() else dlg.dismiss() }
-    else dlg.setOnKeyListener { _, k, e -> if (k == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP && pw.canGoBack()) { pw.goBack(); true } else false }
+        dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { if (pw.canGoBack()) historyGo(-1, pw) else dlg.dismiss() }
+    else dlg.setOnKeyListener { _, k, e -> if (k == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP && pw.canGoBack()) { historyGo(-1, pw); true } else false }
     dlg.setContentView(col); dlg.show()
 }

@@ -84,6 +84,18 @@ class History(private val dir: File, private val log: (String) -> Unit) {
         save(); io.execute { thumbFile(url).delete() }
     }
 
+    /** «تصدير بياناتك»: history.json as it is (oldest first). */
+    @Synchronized fun json(): JSONArray = JSONArray(items.toString())
+
+    /** «استيراد من ملف»: the file's pages join this history (Backup.mergeHistory: importing the same file twice adds nothing). */
+    @Synchronized fun add(file: List<Backup.Visit>) {
+        if (file.isEmpty()) return
+        val m = Backup.mergeHistory(items, file)
+        while (items.length() > 0) items.remove(items.length() - 1)
+        for (i in 0 until m.length()) items.put(m.get(i))
+        save()
+    }
+
     @Synchronized fun clear() { while (items.length() > 0) items.remove(0); save(); io.execute { thumbDir.listFiles()?.forEach { it.delete() } } }
 
     private fun save() { val txt = items.toString(); io.execute { try { file.writeText(txt) } catch (e: Exception) { } } }

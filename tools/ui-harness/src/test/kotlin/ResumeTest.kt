@@ -49,23 +49,23 @@ class ResumeTest {
         val page = "https://films.example/watch/42"
         App.set(a, "pageUrl", page); App.set(a, "pageTitle", "فيلم تجريبي")
 
-        b.position(20.0, 3600.0)                                                      // the first 30 s: session only
+        b.position(20.0, 3600.0, a.tapNonce)                                                      // the first 30 s: session only
         assertEquals(0L, Resume.position(app, page)); assertEquals(20.0, App.get<Double>(a, "sessPos"), 0.0)
-        b.position(600.0, 3600.0)
+        b.position(600.0, 3600.0, a.tapNonce)
         assertEquals(600_000L, Resume.position(app, page))
         assertEquals("فيلم تجريبي", Resume.list(app).single().title)
         assertEquals(600.0, App.get<Double>(a, "sessPos"), 0.0); assertEquals(page, App.get<String?>(a, "sessPage"))
-        b.position(605.0, 3600.0)                                                     // at most every 10 s
+        b.position(605.0, 3600.0, a.tapNonce)                                                     // at most every 10 s
         assertEquals(600_000L, Resume.position(app, page))
         ShadowSystemClock.advanceBy(Duration.ofSeconds(11))
-        b.position(620.0, 3600.0)
+        b.position(620.0, 3600.0, a.tapNonce)
         assertEquals(620_000L, Resume.position(app, page))
         // an ad or widget clip in another frame: shorter than the film, it neither moves nor ends it
         ShadowSystemClock.advanceBy(Duration.ofSeconds(11))
-        b.position(170.0, 180.0)
+        b.position(170.0, 180.0, a.tapNonce)
         assertEquals(620_000L, Resume.position(app, page)); assertEquals(620.0, App.get<Double>(a, "sessPos"), 0.0)
         // a live stream changes nothing
-        b.position(900.0, Double.POSITIVE_INFINITY)
+        b.position(900.0, Double.POSITIVE_INFINITY, a.tapNonce)
         assertEquals(620_000L, Resume.position(app, page))
 
         // the row in «أكمل المشاهدة» reloads the page and arms the seek to the saved spot
@@ -80,7 +80,7 @@ class ResumeTest {
         assertTrue(shadowOf(App.web(a)).lastEvaluatedJavascript.contains("__aibResume(620.0"))
 
         // the end of the film (the page's 'ended' report): no session seek, and it leaves «أكمل المشاهدة»
-        b.position(3600.0, 3600.0)
+        b.position(3600.0, 3600.0, a.tapNonce)
         assertEquals(0.0, App.get<Double>(a, "sessPos"), 0.0); assertNull(App.get<String?>(a, "sessPage"))
         assertTrue(Resume.list(app).isEmpty())
     }
@@ -97,18 +97,18 @@ class ResumeTest {
     @Test fun pushStateAddressAndBackgroundTabs() {
         val a = App.start().get(); val w = App.web(a); val b = App.bridge(a)
         shadowOf(w).webViewClient.doUpdateVisitedHistory(w, "https://m.video.example/watch?v=1", false)
-        b.position(600.0, 3600.0)
+        b.position(600.0, 3600.0, a.tapNonce)
         assertEquals(600_000L, Resume.position(app, "https://m.video.example/watch?v=1"))
         // the next film on the same page (pushState): its own entry
         ShadowSystemClock.advanceBy(Duration.ofSeconds(11))
         shadowOf(w).webViewClient.doUpdateVisitedHistory(w, "https://m.video.example/watch?v=2", false)
-        b.position(300.0, 1800.0)
+        b.position(300.0, 1800.0, a.tapNonce)
         assertEquals(300_000L, Resume.position(app, "https://m.video.example/watch?v=2"))
         assertEquals(600_000L, Resume.position(app, "https://m.video.example/watch?v=1"))
         // a page in a background tab reports nothing
         App.call(a, "newTab", "https://other.example/", true)
         ShadowSystemClock.advanceBy(Duration.ofSeconds(11))
-        b.position(900.0, 3600.0)
+        b.position(900.0, 3600.0, a.tapNonce)
         assertEquals(600_000L, Resume.position(app, "https://m.video.example/watch?v=1"))
     }
 

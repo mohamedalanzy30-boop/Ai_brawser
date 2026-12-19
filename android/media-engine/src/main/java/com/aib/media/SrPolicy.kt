@@ -8,9 +8,40 @@ object SrPolicy {
     /** Every SR model hands back the picture at the screen's height: the NPU itself scales the 4x result. */
     const val OUT_W = 2560; const val OUT_H = 1440
 
-    /** Fixed model input sizes (one compiled model each), smallest first. */
-    val SIZES = listOf(640 to 360, 854 to 480, 960 to 540, 1174 to 660)
-    const val MAX_IN_W = 1174; const val MAX_IN_H = 660
+    /**
+     * Fixed model input sizes (one compiled model each), smallest first. 1280x720 is the ladder's 2x model (plan 3.5): 2560x1440 is
+     * exactly twice 720p. The APK carries 640x360 only; the other sizes come from an NPU pack, and a size without a file fails at once.
+     */
+    val SIZES = listOf(640 to 360, 854 to 480, 960 to 540, 1174 to 660, 1280 to 720)
+    const val MAX_IN_W = 1280; const val MAX_IN_H = 720
+    /** Sources taller than this (1080p and up) are already sharp on this screen: GPU path. 20 lines over 720p, as 680 was for 660p. */
+    const val NEURAL_MAX_H = 740
+
+    /** A video model file tried for one size: [family] names it in the log, the per-film line and the device profile. */
+    data class ModelFile(val family: String, val backend: Npu.Backend, val file: String) {
+        /** Part of the compiled copy's name ([NpuCache.tag]): x4v3 keeps the names it had before the ladder (no compile again). */
+        val cacheFamily get() = if (family == X4V3) "" else family
+    }
+    const val X4V3 = "x4v3"
+    /** The ladder's students that run at the 4x sizes (tools/srq/ladder), best first: lite, then the lighter lite_s. */
+    val LADDER_4X = listOf("lite", "lite_s")
+    /** The ladder's 2x student: 1280x720 only (its output is twice its input). */
+    const val LADDER_2X = "unshuf720"
+
+    /**
+     * The files tried for one model size, in order; the first that passes the load test is used (a slow one ends the search, as
+     * before). The ladder's students first: they are only on the phone when CI put them in its NPU pack after the phone measured them
+     * (plan 3.4 / 3.6), so a student in the pack takes the place of x4v3. Then x4v3: W8A8 QAT, A16W8, fp16 (the APK: 640x360).
+     * The ladder writes "a8w8qat" (its own name for the same W8A8 QAT models), x4v3 "w8a8qat".
+     */
+    fun modelFiles(w: Int, h: Int): List<ModelFile> {
+        val s = "${w}x$h"
+        if (w * 2 == OUT_W && h * 2 == OUT_H) return listOf(ModelFile(LADDER_2X, Npu.Backend.W8A8, "$LADDER_2X-$s-a8w8qat.onnx"))
+        return LADDER_4X.map { ModelFile(it, Npu.Backend.W8A8, "$it-$s-a8w8qat.onnx") } + listOf(
+            ModelFile(X4V3, Npu.Backend.W8A8, "realesr-x4v3-$s-w8a8qat.onnx"),
+            ModelFile(X4V3, Npu.Backend.A16W8, "realesr-x4v3-$s-a16w8.onnx"),
+            ModelFile(X4V3, Npu.Backend.FP16, "realesr-x4v3-$s.onnx"))
+    }
 
     /** Blank-frame test at load time: a model slower than this per frame is never used (24 fps movie = 41.7 ms + margin). */
     const val LOAD_TEST_MAX_MS = 55L
@@ -20,12 +51,12 @@ object SrPolicy {
 
     /**
      * The smallest model that takes the picture without shrinking it; one that shrinks it at most 15 % if nothing fits.
-     * Bigger sources (720p+) are already sharp on this screen: GPU path (returns -1).
+     * Sources taller than [NEURAL_MAX_H] (1080p+) are already sharp on this screen: GPU path (returns -1).
      * @param sizes model input sizes in [SIZES] order, @param states their states, @param dw/dh the picture in display pixels
      * @return index into [sizes], or -1 for the GPU path
      */
     fun pick(sizes: List<Pair<Int, Int>>, states: List<String>, dw: Float, dh: Float): Int {
-        if (dh > 680) return -1
+        if (dh > NEURAL_MAX_H) return -1
         fun scale(i: Int) = Math.min(sizes[i].first / dw, sizes[i].second / dh)
         val ok = sizes.indices.filter { states[it] != State.SLOW && states[it] != State.FAILED }
         return ok.firstOrNull { scale(it) >= 0.999f } ?: ok.lastOrNull()?.takeIf { scale(it) >= 0.85f } ?: -1
@@ -82,8 +113,8 @@ object SrPolicy {
      */
     fun statusText(vw: Int, vh: Int, aiWanted: Boolean, chosen: Pair<Int, Int>?, chosenState: String?, backendLabel: String, anySlow: Boolean, emaMs: Double, note: String? = null): String = when {
         !aiWanted -> "${vw}×${vh}  AI مطفأ"
-        note != null && vh <= 680 -> "${vw}×${vh}  $note"
-        chosen == null && anySlow && vh <= 660 -> "${vw}×${vh}  العصبي أبطأ من الفيديو على هذا الحجم → تحسين GPU"
+        note != null && vh <= NEURAL_MAX_H -> "${vw}×${vh}  $note"
+        chosen == null && anySlow && vh <= MAX_IN_H -> "${vw}×${vh}  العصبي أبطأ من الفيديو على هذا الحجم → تحسين GPU"
         chosen == null -> "${vw}×${vh}  مصدر عالي الدقة → تحسين GPU"
         chosenState == State.READY -> "✨ ${vw}×${vh} → 1440p عصبي ($backendLabel ${chosen.first}×${chosen.second})  ${emaMs.toInt()}ms"
         chosenState == State.LOADING || chosenState == State.IDLE -> "${vw}×${vh}  تجهيز النموذج العصبي ${chosen.first}×${chosen.second}…"

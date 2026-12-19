@@ -62,6 +62,15 @@ class PackInstallerTest {
         assertEquals(listOf("libQnnSystem.so", "libQnnHtpPrepare.so", "libQnnHtpV79Stub.so", "libQnnHtp.so", "libQnnHtpV79Skel.so"), PackCatalog.libsFor(79))
     }
 
+    /** Plan 3.6: the normal APK's model pack, one file listed for every HTP version (build_packs.py --models-only). */
+    @Test fun modelPackForEveryHtp() {
+        val sha = "b".repeat(64); val f = "aib-npu-models-${sha.take(12)}.zip"
+        val list = PackCatalog.parse((listOf(68, 69, 73, 75, 79)).joinToString("") { "$it 2097152 $sha $f\n" })
+        assertEquals(listOf(68, 69, 73, 75, 79), list.map { it.htp })
+        assertTrue(list.all { it.modelsOnly && it.file == f })
+        assertFalse(PackCatalog.Pack(79, 1, sha, "aib-npu-pack-v79.zip").modelsOnly) // the lean build's full pack
+    }
+
     @Test fun resumePoint() {
         assertEquals(0, PackInstaller.resumeFrom(0, 100)); assertEquals(40, PackInstaller.resumeFrom(40, 100))
         assertEquals(0, PackInstaller.resumeFrom(100, 100)); assertEquals(0, PackInstaller.resumeFrom(150, 100))
@@ -122,9 +131,23 @@ class PackInstallerTest {
     }
 
     @Test fun zipSlipRefused() {
-        val zf = File(dir, "p.zip").apply { writeBytes(zipOf("../../evil.so" to byteArrayOf(9))) }
+        val z = zipOf("../../evil.so" to byteArrayOf(9))
+        val zf = File(dir, "p.zip").apply { writeBytes(z) }
         val dest = File(dir, "packs/V79").apply { parentFile.mkdirs() }
-        try { PackInstaller.extract(zf, "a".repeat(64), dest); fail("zip slip accepted") } catch (e: PackInstaller.Failed) { }
-        assertFalse(File(dir, "evil.so").exists()); assertFalse(PackInstaller.installed(dest, "a".repeat(64)))
+        try { PackInstaller.extract(zf, hex(z), dest); fail("zip slip accepted") } catch (e: PackInstaller.Failed) { assertTrue(e.message!!, e.message!!.startsWith("bad entry")) }
+        assertFalse(File(dir, "evil.so").exists()); assertFalse(PackInstaller.installed(dest, hex(z)))
+    }
+
+    /** (plan 5.9) a download stopped right after its last byte returns before its own check: unpacking checks again */
+    @Test fun aFileStoppedAtItsLastByteIsCheckedBeforeUnpacking() {
+        val good = zipOf("model/m.onnx" to byteArrayOf(4, 5))
+        body = good.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() } // the right size, other bytes
+        val pack = PackCatalog.Pack(79, good.size.toLong(), hex(good), "pack.zip")
+        val part = File(dir, "pack.zip.part")
+        PackInstaller.download(url, part, pack, cancelled = { part.length() == pack.size })
+        assertEquals("the size MediaGlue checks before unpacking", pack.size, part.length())
+        val dest = File(dir, "packs/V79").apply { parentFile.mkdirs() }
+        try { PackInstaller.extract(part, pack.sha256, dest); fail("an unchecked file was unpacked") } catch (e: PackInstaller.Failed) { assertTrue(e.message!!, e.message!!.startsWith("SHA-256 mismatch")) }
+        assertFalse(PackInstaller.installed(dest, pack.sha256)); assertFalse(File(dest, "model/m.onnx").exists())
     }
 }

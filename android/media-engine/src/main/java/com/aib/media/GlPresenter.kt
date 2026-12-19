@@ -21,6 +21,8 @@ import java.nio.FloatBuffer
  * EGL / OpenGL ES 3 output to a window surface. Moved from PlayerActivity.Renderer:
  * the GPU path (Catmull-Rom upscale + contrast-adaptive sharpening) and the neural path (model output cropped to the picture),
  * both followed by the final touch-up the in-page engine used to do on videos: denoise and adaptive scene tone ([Finish]).
+ * The neural picture comes as RGBA8 pixels ([showEnhanced]) or as a model's 8-bit planes ([showPlanes]), which a shader turns into the
+ * same RGBA8 texture first (checked at [start]: [canShowPlanes]).
  * Create and use on one thread only (the render thread).
  * @param want10 ask for a 10-bit window surface (R10G10B10A2) and the 10-bit shaders of both paths (flat-area deband + dither); anything
  *               that does not work falls back to the 8-bit surface and shaders of before, with one log line saying why
@@ -32,6 +34,12 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit, p
     private var progOes = 0; private var progPlanes = 0; private var progDirect = 0; private var progTone = 0
     private var planes10 = false // progPlanes is the 10-bit NPU pass (flat-area deband + dither), not the plain one
     private var fbo = 0; private var fboTex = 0; private var outTex = 0
+    // 8-bit planes path: outTex as a render target, the planes as a 3-layer R8 array texture (its 2560x1440 storage made on first use)
+    private var outFbo = 0; private var planeTex = 0; private var planeTexFull = false; private var progUnpack = 0
+    /** The 8-bit planes of a model become the same RGBA8 picture here as on the CPU (start-up check passed); false: the CPU converts them. */
+    @Volatile var canShowPlanes = false; private set
+    /** Result of that check for logs and the self-test report, e.g. "GPU (check: 1536 values, max diff 0)" (empty until [start]). */
+    @Volatile var planesNote = ""; private set
     private var toneFbo = 0; private var toneTex = 0
     @Volatile private var fin = Finish()
     private val tone = SceneTone()
@@ -71,6 +79,8 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit, p
         }
         outputNote = OutputFormat.note(output10, why, GLES30.glGetString(GLES30.GL_RENDERER) ?: "?", planes10)
         log("[player] output: $outputNote")
+        checkPlanes()
+        log("[player] 8-bit model output: $planesNote")
     }
 
     override fun setViewSize(w: Int, h: Int) { viewW = w; viewH = h }
@@ -117,6 +127,85 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit, p
         // one 15 MB upload, GPU bilinear
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, outTex)
         GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, OUT_W, OUT_H, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels.rewind())
+        showOut(aspect)
+    }
+
+    /**
+     * One 11 MB upload instead of ~20 ms of CPU conversion and a 15 MB upload: the shader writes into outTex the RGBA8 values the CPU
+     * would have made, and the rest is [showEnhanced]'s. Throws if the GPU cannot hold the planes (the caller then converts them on the CPU).
+     */
+    override fun showPlanes(planes: Enhancer.Planes, aspect: Float) {
+        if (!planeTexFull) {
+            while (GLES30.glGetError() != GLES30.GL_NO_ERROR) { }
+            planeStorage(planeTex, OUT_W, OUT_H, null)
+            val e = GLES30.glGetError(); check(e == GLES30.GL_NO_ERROR) { "plane texture: GL error 0x" + e.toString(16) }
+            planeTexFull = true
+        } else GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, planeTex)
+        GLES30.glTexSubImage3D(GLES30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, 0, OUT_W, OUT_H, 3, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, planes.buf.rewind())
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, outFbo)
+        unpack(planeTex, OUT_W, OUT_H, planes.scale, planes.zero)
+        showOut(aspect)
+    }
+
+    /** (Re)defines [tex] as a w x h x 3 R8 array texture (planes R, G, B of [data] one after the other, or no data), read texel by texel. */
+    private fun planeStorage(tex: Int, w: Int, h: Int, data: ByteBuffer?) {
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, tex)
+        GLES30.glTexImage3D(GLES30.GL_TEXTURE_2D_ARRAY, 0, GLES30.GL_R8, w, h, 3, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, data)
+        // texelFetch reads level 0 only, but a texture with the default mipmap filter and one level is incomplete and reads as black
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D_ARRAY, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+    }
+
+    /** The planes in [tex] -> RGBA8 in the w x h corner of outTex (outFbo is bound). */
+    private fun unpack(tex: Int, w: Int, h: Int, scale: Float, zero: Int) {
+        GLES30.glViewport(0, 0, w, h)
+        GLES30.glUseProgram(progUnpack)
+        // outTex is the target here: nothing on unit 0 may be it
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D_ARRAY, tex)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(progUnpack, "pl"), 0)
+        GLES30.glUniform2f(GLES30.glGetUniformLocation(progUnpack, "deq"), scale, zero.toFloat())
+        drawQuad(progUnpack)
+    }
+
+    /**
+     * Start-up check of the planes path on this GPU, in the context the frames will use: test planes holding every value 0..255 (64x4,
+     * three different orders), turned into RGBA8 with two encodings (the shipped model's and an identity) and read back, must equal
+     * [Enhancer.Planes.pixel], one level off at most. Sets [canShowPlanes] and [planesNote]; never throws.
+     */
+    private fun checkPlanes() {
+        val t = IntArray(1)
+        try {
+            while (GLES30.glGetError() != GLES30.GL_NO_ERROR) { }
+            if (!linked(progUnpack)) { planesNote = "CPU (planes shader did not link)"; return }
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, outFbo)
+            val fb = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+            if (fb != GLES30.GL_FRAMEBUFFER_COMPLETE) { planesNote = "CPU (framebuffer 0x" + fb.toString(16) + ")"; return }
+            val w = 64; val h = 4; val n = w * h
+            val data = ByteBuffer.allocateDirect(3 * n)
+            for (i in 0 until n) { data.put(i, i.toByte()); data.put(n + i, (255 - i).toByte()); data.put(2 * n + i, ((i * 7 + 13) and 255).toByte()) }
+            GLES30.glGenTextures(1, t, 0); planeStorage(t[0], w, h, data)
+            val back = ByteBuffer.allocateDirect(4 * n).order(ByteOrder.nativeOrder())
+            var worst = 0; var values = 0
+            for ((scale, zero) in CHECK_ENCODINGS) {
+                unpack(t[0], w, h, scale, zero)
+                GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, back.rewind())
+                for (c in 0 until 3) for (i in 0 until n) {
+                    val want = Enhancer.Planes.pixel(data.get(c * n + i).toInt() and 255, scale, zero)
+                    worst = Math.max(worst, Math.abs((back.get(4 * i + c).toInt() and 255) - want)); values++
+                }
+            }
+            val e = GLES30.glGetError()
+            canShowPlanes = e == GLES30.GL_NO_ERROR && worst <= 1
+            planesNote = if (e != GLES30.GL_NO_ERROR) "CPU (GL error 0x" + e.toString(16) + ")" else (if (canShowPlanes) "GPU" else "CPU") + " (check: $values values, max diff $worst)"
+        } catch (x: Throwable) { canShowPlanes = false; planesNote = "CPU (check failed: " + (x.message ?: x.javaClass.simpleName).take(60) + ")" }
+        finally {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            if (t[0] != 0) GLES30.glDeleteTextures(1, t, 0)
+        }
+    }
+
+    /** The model's picture in outTex, cropped to the real picture, finished (denoise, tone; deband on the 10-bit surface) on the screen. */
+    private fun showOut(aspect: Float) {
         screen(aspect)
         GLES30.glUseProgram(progPlanes)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, outTex); GLES30.glUniform1i(GLES30.glGetUniformLocation(progPlanes, "img"), 0)
@@ -242,6 +331,11 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit, p
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR); GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE); GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+        // the same texture as a render target, for the 8-bit planes path (no new memory); the planes texture gets its storage on first use
+        GLES30.glGenFramebuffers(1, t, 0); outFbo = t[0]; GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, outFbo)
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, outTex, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glGenTextures(1, t, 0); planeTex = t[0]; planeTexFull = false
         // scene-tone sample: the frame averaged down to TONE_W x TONE_H
         GLES30.glGenTextures(1, t, 0); toneTex = t[0]; GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, toneTex)
         GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, TONE_W, TONE_H, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
@@ -380,6 +474,17 @@ void main(){ vec3 b=T(vec2(0.)); vec3 c=b;
             val p = program(vsPlanes, planes10Src)
             if (linked(p)) { progPlanes = p; planes10 = true } else log("[player] output: NPU pass without deband (shader did not link)")
         }
+        // a model's 8-bit planes (plan 2.1; tools/srq/u8_output.py), one layer each: sample q stands for (q - zero) * scale, and its
+        // RGBA8 value is that clamped to 0..1, times 255, rounded: Enhancer.Planes.pixel, which the CPU used. Drawn into outTex, so the
+        // passes above get the very texture they got before (engine-tests/glsl-planes.js compares it with the CPU, value by value)
+        val vsUnpack = """#version 300 es
+in vec2 pos; void main(){ gl_Position = vec4(pos,0.,1.); }"""
+        val unpackFs = """#version 300 es
+precision highp float; uniform highp sampler2DArray pl; uniform vec2 deq; out vec4 o;
+void main(){ ivec2 p=ivec2(gl_FragCoord.xy);
+  vec3 q=floor(vec3(texelFetch(pl,ivec3(p,0),0).r, texelFetch(pl,ivec3(p,1),0).r, texelFetch(pl,ivec3(p,2),0).r)*255.0+0.5);
+  o=vec4(floor(clamp((q-deq.y)*deq.x,0.,1.)*255.0+0.5)/255.0,1.); }"""
+        progUnpack = program(vsUnpack, unpackFs)
         if (!planes10) progPlanes = program(vsPlanes, """#version 300 es
 precision highp float; uniform sampler2D img; uniform vec2 texel; uniform float dn; in vec2 uv; out vec4 o;
 $TONE_FN
@@ -393,6 +498,8 @@ void main(){ vec3 c=texture(img, uv).rgb;
         const val TONE_W = 32; const val TONE_H = 18
         /** The neural picture is already clean: the page used 30 % of the denoise on it. */
         const val NN_DENOISE = 0.3f
+        /** The planes check's encodings: the QAT model's output (tools/srq/models/x4v3-w8a8-qat-64.onnx) and plain q / 255. */
+        val CHECK_ENCODINGS = listOf(0.006354895886033773f to 38, (1f / 255f) to 0)
         /** Adaptive tone (SDR -> HDR-like), the page's math: black/white point, gamma, contrast curve, saturation. hi <= lo = off. */
         const val TONE_FN = """
 uniform vec4 tone; uniform float gammaV;

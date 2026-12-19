@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -27,12 +28,20 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ForwardingRenderer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RendererConfiguration
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SampleStream
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import com.aib.media.SelfTestStats
 import com.aib.media.SrPipeline
 
@@ -48,9 +57,21 @@ class PlayerActivity : Activity() {
         val log = ArrayDeque<String>()
         const val EXTRA_SELFTEST = "selftest"
         const val EXTRA_DATA_SAVER = "dataSaver"
+        /** a film from a private tab: no «أكمل المشاهدة» entry, its address not in the exit report (PrivateTabs) */
+        const val EXTRA_PRIVATE = "private"
         const val SELFTEST_CLIP = "asset:///selftest/clip360.mp4"
         const val SELFTEST_TAG = "AIBSelfTest"
-        fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; ExitReport.note(s); problemOf(s) }
+        /** CI (debug builds, from MainActivity's aib_playtest): play [url] a few seconds, every log line also in logcat [PLAYTEST_TAG] */
+        const val EXTRA_PLAYTEST = "playtest"
+        /** with [EXTRA_PLAYTEST]: switch to the audio track in this language (as the «مسار الصوت» button does) */
+        const val EXTRA_PLAYTEST_AUDIO = "playtestAudio"
+        /** with [EXTRA_PLAYTEST] and a subtitle file in "subs": the subtitle timing in ms (as CC > «التوقيت» sets it), play to the end */
+        const val EXTRA_PLAYTEST_SUBSHIFT = "playtestSubShift"
+        const val PLAYTEST_TAG = "AIBPlayTest"
+        /** CC > «التوقيت» goes at most this far either way */
+        const val SUB_SHIFT_MAX_MS = 30_000
+        @Volatile private var mirror: ((String) -> Unit)? = null
+        fun addLog(s: String) { synchronized(log) { log.addLast(s); while (log.size > 60) log.removeFirst() }; ExitReport.note(s); problemOf(s); mirror?.invoke(s) }
         private val srSlowTest = Regex("SR (\\d+x\\d+) test run on (\\S+): (\\d+)ms")
         /** The player's own diagnostics that are real problems also go to the problems log (AI fallbacks, playback errors). */
         private fun problemOf(s: String) {
@@ -93,13 +114,24 @@ class PlayerActivity : Activity() {
     private var autoQuality = true
     /** Data saver (✨ > توفير الباقة): the browser sets it only when DeviceProfile says 360p is enhanced in real time on this phone. */
     private val dataSaver by lazy { intent.getBooleanExtra(EXTRA_DATA_SAVER, false) }
+    private val privateFilm by lazy { intent.getBooleanExtra(EXTRA_PRIVATE, false) }
     private lateinit var spinner: android.widget.ProgressBar
     private lateinit var directView: SurfaceView
     private var hdrDirect = false
     private lateinit var eqBtn: TextView
     private lateinit var qualityBtn: TextView
     private lateinit var ccBtn: TextView
+    /** «مسار الصوت»: shown only when the film has two audio tracks or more (languages, or stereo and 5.1) */
+    private lateinit var audioBtn: TextView
+    private var playTest = false
+    private var playTestAudio: String? = null
+    /** CI: the subtitle timing test (no loop, every subtitle change in the log, until the film ends) */
+    private var playTestSub = false
+    private var playTestCue: String? = null
     private lateinit var subView: TextView
+    /** CC > «التوقيت»: + shows the subtitles earlier, - later; this film only */
+    private var subShiftMs = 0
+    private val shiftedText = ArrayList<ShiftedText>()
     private var eq: android.media.audiofx.Equalizer? = null
     private var loud: android.media.audiofx.LoudnessEnhancer? = null
 
@@ -112,7 +144,7 @@ class PlayerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ExitReport.note("[player] opened ${Build.MODEL} ${intent.getStringExtra("url")?.take(100) ?: ""}")
+        ExitReport.note("[player] opened ${Build.MODEL} ${if (privateFilm) "(علامة خاصة)" else intent.getStringExtra("url")?.take(100) ?: ""}")
         MediaGlue.init(this) // NPU pack list of this build (the player may start without MainActivity)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Ui.immersive(window, true, layoutBehind = true)
@@ -120,6 +152,11 @@ class PlayerActivity : Activity() {
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
         selfTest = intent.getBooleanExtra(EXTRA_SELFTEST, false)
+        playTest = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PLAYTEST, false)
+        if (playTest) {
+            playTestAudio = intent.getStringExtra(EXTRA_PLAYTEST_AUDIO); mirror = { android.util.Log.i(PLAYTEST_TAG, it) }
+            playTestSub = intent.hasExtra(EXTRA_PLAYTEST_SUBSHIFT); subShiftMs = intent.getIntExtra(EXTRA_PLAYTEST_SUBSHIFT, 0).coerceIn(-SUB_SHIFT_MAX_MS, SUB_SHIFT_MAX_MS)
+        }
         val url = (if (selfTest) SELFTEST_CLIP else intent.getStringExtra("url")) ?: run { finish(); return }
         val ua = intent.getStringExtra("ua") ?: ""
         val headers = HashMap<String, String>()
@@ -142,6 +179,7 @@ class PlayerActivity : Activity() {
         speedBtn = btn("1×") { val i = (SPEEDS.indexOfFirst { it == player.playbackParameters.speed } + 1) % SPEEDS.size; player.setPlaybackSpeed(SPEEDS[i]); speedBtn.text = "${SPEEDS[i]}×" }
         qualityBtn = btn("تلقائي") { pickQuality() }
         ccBtn = btn("CC") { pickSubtitles() }
+        audioBtn = btn("الصوت") { pickAudio() }.apply { visibility = View.GONE; contentDescription = "مسار الصوت" }
         eqBtn = btn(SOUND_LABELS[0]) { setSound((soundMode + 1) % SOUND_LABELS.size) }
         aiWanted = selfTest || getSharedPreferences("enhance", Context.MODE_PRIVATE).getBoolean("neural", true)
         aiBtn = btn(if (aiWanted) "AI ✓" else "AI ✗") { aiWanted = !aiWanted; renderer?.aiWanted = aiWanted; aiBtn.text = if (aiWanted) "AI ✓" else "AI ✗" }
@@ -160,6 +198,7 @@ class PlayerActivity : Activity() {
         top.addView(btn("‹") { finish() }.apply { textSize = 24f }, LinearLayout.LayoutParams(dp(48), dp(44)))
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(12), 0, dp(12), 0) })
         top.addView(ccBtn, LinearLayout.LayoutParams(-2, dp(40)).apply { setMargins(0, 0, dp(8), 0) })
+        top.addView(audioBtn, LinearLayout.LayoutParams(-2, dp(40)).apply { setMargins(0, 0, dp(8), 0) })
         top.addView(qualityBtn, LinearLayout.LayoutParams(-2, dp(40)).apply { setMargins(0, 0, dp(8), 0) })
         top.addView(eqBtn, LinearLayout.LayoutParams(-2, dp(40)).apply { setMargins(0, 0, dp(8), 0) })
         top.addView(aiBtn, LinearLayout.LayoutParams(-2, dp(40)).apply { setMargins(0, 0, dp(8), 0) })
@@ -179,9 +218,10 @@ class PlayerActivity : Activity() {
         toast = TextView(this).apply { textSize = 20f; setTextColor(Color.WHITE); background = pill(0xAA000000.toInt()); setPadding(dp(18), dp(10), dp(18), dp(10)); visibility = View.GONE }
         root.addView(toast, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         subView = TextView(this).apply {
-            textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setShadowLayer(6f, 0f, 2f, Color.BLACK)
-            setBackgroundColor(0x66000000); setPadding(dp(10), dp(3), dp(10), dp(3)); visibility = View.GONE
+            setTextColor(Color.WHITE); gravity = Gravity.CENTER; setShadowLayer(6f, 0f, 2f, Color.BLACK)
+            setPadding(dp(10), dp(3), dp(10), dp(3)); visibility = View.GONE
         }
+        styleSubtitles()
         root.addView(subView, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(28); marginStart = dp(40); marginEnd = dp(40) })
         setContentView(root)
 
@@ -197,9 +237,16 @@ class PlayerActivity : Activity() {
         // DefaultDataSource: http(s) still goes through the same HTTP factory; asset:// is only used by the built-in self-test clip
         // decoder fallback: when the first decoder of a format cannot start (Dolby Vision, a vendor HEVC/AC-3 decoder), the next one is tried
         // instead of the film failing or playing without sound
-        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        val renderers = object : DefaultRenderersFactory(this) {
+            // CC > «التوقيت»: the subtitles run ahead of or behind the film (ShiftedText)
+            override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>) {
+                val from = out.size
+                super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+                for (i in from until out.size) out[i] = ShiftedText(out[i], subShiftMs * 1000L).also { shiftedText.add(it) }
+            }
+        }.setEnableDecoderFallback(true)
         player = ExoPlayer.Builder(this, renderers).setLoadControl(load).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, http))).build()
-        if (selfTest) player.repeatMode = Player.REPEAT_MODE_ONE // loop until enough frames are measured
+        if ((selfTest || playTest) && !playTestSub) player.repeatMode = Player.REPEAT_MODE_ONE // loop until enough frames are measured (the CI test's 8 s film too)
         // behave like a real media app: pause for calls / other audio, pause when headphones are unplugged
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         player.setHandleAudioBecomingNoisy(true)
@@ -217,7 +264,10 @@ class PlayerActivity : Activity() {
         }
         if (subUrls.isNotEmpty()) addLog("[player] subtitles from page: ${subUrls.size}")
         val item = MediaItem.Builder().setUri(url).setSubtitleConfigurations(subConfigs)
-            .apply { if (url.contains(".m3u8", true) || intent.getBooleanExtra("hls", false)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+            .apply {
+                if (url.contains(".m3u8", true) || intent.getBooleanExtra("hls", false)) setMimeType(MimeTypes.APPLICATION_M3U8)
+                else if (intent.getBooleanExtra("dash", false) || isDashUrl(url)) setMimeType(MimeTypes.APPLICATION_MPD) // DASH without DRM: protected films stay on the page
+            }.build()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setPreferredTextLanguage("ar").setSelectUndeterminedTextLanguage(true)
             .apply { if (dataSaver) setMaxVideoSize(640, 360) }.build() // data saver: at most 360p (a fixed quality picked by hand still wins)
@@ -226,27 +276,70 @@ class PlayerActivity : Activity() {
         val startPos = if (savedInstanceState != null) Math.max(Resume.position(this, page), intent.getLongExtra("pos", 0L)) else intent.getLongExtra("pos", 0L)
         player.setMediaItem(item, startPos.coerceAtLeast(0L))
         player.prepare(); player.playWhenReady = true
+        // CI player test: when a film stalls, what the player waited for (each state with its position, load errors it retries)
+        if (playTest) player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onPlaybackStateChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, state: Int) =
+                addLog("[playtest] state ${stateName(state)} at ${eventTime.eventPlaybackPositionMs}ms")
+            override fun onLoadError(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                                     mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) =
+                addLog("[playtest] load error ${error.javaClass.simpleName}: ${error.message?.take(120)} (${loadEventInfo.uri.lastPathSegment}) at ${eventTime.eventPlaybackPositionMs}ms")
+        })
+        // CI player test: a subtitle line that comes late is the main thread's (or the machine's) doing, not the subtitles': say when the
+        // main thread was held up and where the film was then
+        if (playTest) {
+            var beat = android.os.SystemClock.uptimeMillis()
+            ui.post(object : Runnable {
+                override fun run() {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - beat > 250) addLog("[playtest] main thread was held up for ${now - beat - 50}ms, film at ${player.currentPosition}ms")
+                    beat = now
+                    if (!isFinishing) ui.postDelayed(this, 50)
+                }
+            })
+        }
         player.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady && controls.visibility == View.VISIBLE) { ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) } // paused buttons waited; playing again, they go down
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) { playBtn.text = if (isPlaying) "⏸" else "▶"; if (isPlaying) { retries = 0; everPlayed = true } }
             override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
                 val t = cueGroup.cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
                 subView.text = t; subView.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
+                if (playTestSub && t != playTestCue) { playTestCue = t; addLog("[playtest] cue \"${t.replace('\n', ' ')}\" at ${player.currentPosition}ms") }
             }
-            override fun onRenderedFirstFrame() { everPlayed = true; checkHdr(player.videoFormat) /* HLS: the colours are known from the decoder only now */ }
+            override fun onRenderedFirstFrame() {
+                everPlayed = true; checkHdr(player.videoFormat) /* HLS: the colours are known from the decoder only now */
+                if (playTest && !playTestStarted) {
+                    playTestStarted = true; addLog("[playtest] first frame")
+                    playTestAudio?.let { lang -> ui.postDelayed({ audioChoices().firstOrNull { it.language == lang }?.let { selectAudio(it) } ?: addLog("[playtest] no audio track in $lang") }, 1500) }
+                    if (playTestSub) {
+                        addLog("[playtest] subtitle timing ${subShiftMs}ms")
+                        ui.postDelayed({ if (!isFinishing) {
+                            addLog("[playtest] not ended at ${player.currentPosition}ms (${stateName(player.playbackState)}, buffered to ${player.bufferedPosition}ms, loading ${player.isLoading}, playing ${player.isPlaying})")
+                            android.util.Log.i(PLAYTEST_TAG, "PLAYTEST DONE"); finish()
+                        } }, 30_000)
+                    } else ui.postDelayed({ addLog("[playtest] playing ${player.isPlaying} at ${player.currentPosition / 1000}s"); android.util.Log.i(PLAYTEST_TAG, "PLAYTEST DONE"); finish() }, 6000)
+                }
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 val buffering = state == Player.STATE_BUFFERING
                 spinner.visibility = if (buffering) View.VISIBLE else View.GONE
                 playBtn.visibility = if (buffering) View.INVISIBLE else View.VISIBLE
-                if (state == Player.STATE_ENDED) { Resume.remove(this@PlayerActivity, page); finish() }
+                if (state == Player.STATE_ENDED) {
+                    if (playTest && !isFinishing) { addLog("[playtest] ended at ${player.currentPosition}ms"); android.util.Log.i(PLAYTEST_TAG, "PLAYTEST DONE") }
+                    if (!privateFilm) Resume.remove(this@PlayerActivity, page); finish()
+                }
             }
             override fun onPlayerError(error: PlaybackException) {
-                addLog("[player] error ${error.errorCodeName} ${error.message}")
+                // the server's answer (403 expired link, 404, 451, 5xx...) and its host: what the problems log and a report need
+                val http = generateSequence<Throwable>(error.cause) { it.cause }.take(8).filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                val code = http?.let { " HTTP ${it.responseCode}" + if (privateFilm) "" else " from ${it.dataSpec.uri.host ?: "?"}" } ?: ""
+                addLog("[player] error ${error.errorCodeName}$code ${error.message}")
                 // network dropped or the server hiccuped: try again from the same second, waiting a bit longer each time
                 // only errors that a retry can fix: a dead link (404/403, file missing) is reported at once
                 val c = error.errorCode
                 // an expired link answers 403 / 404 / 410 and was retried twice too (6 s before the message): only a 5xx is a server hiccup
-                val http5xx = generateSequence<Throwable>(error.cause) { it.cause }.take(8)
-                    .any { it is HttpDataSource.InvalidResponseCodeException && it.responseCode in 500..599 }
+                val http5xx = http != null && http.responseCode in 500..599
                 val transient = c == PlaybackException.ERROR_CODE_IO_UNSPECIFIED || c == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     c == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT || c == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
                     (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && http5xx && retries < 2) // 5xx server hiccup: try twice
@@ -258,8 +351,12 @@ class PlayerActivity : Activity() {
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) player.seekToDefaultPosition()
                         player.prepare() // playWhenReady stays as the viewer left it: a pause (or onStop) during the wait is kept
                     }, wait)
-                } else if (!everPlayed) giveUp("${error.errorCodeName}")
-                else status.text = if (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || c == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) "انتهت صلاحية رابط الفيديو، ارجع للصفحة وشغّله من جديد" else "خطأ في التشغيل: ${error.errorCodeName}"
+                } else if (!everPlayed) giveUp("${error.errorCodeName}${http?.let { " HTTP ${it.responseCode}" } ?: ""}")
+                else {
+                    val msg = (if (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || c == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) "انتهت صلاحية رابط الفيديو، ارجع للصفحة وشغّله من جديد" else "خطأ في التشغيل: ${error.errorCodeName}") +
+                        (http?.let { " (HTTP ${it.responseCode})" } ?: "")
+                    status.text = msg
+                }
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 val f = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
@@ -269,6 +366,10 @@ class PlayerActivity : Activity() {
                 val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
                 audio.forEach { g -> for (i in 0 until g.length) { val a = g.getTrackFormat(i)
                     addLog("[player] audio ${a.sampleMimeType} ${a.channelCount}ch ${a.language ?: ""} ${if (g.isTrackSupported(i)) "supported" else "NOT supported"}${if (g.isTrackSelected(i)) " (playing)" else ""}") } }
+                val choices = audioChoices()
+                audioBtn.visibility = if (choices.size >= 2) View.VISIBLE else View.GONE
+                choices.firstOrNull { it.playing }?.let { audioBtn.text = it.short; audioBtn.contentDescription = "مسار الصوت: ${it.name}" }
+                if (choices.size >= 2) addLog("[player] audio choices ${choices.size}: ${choices.joinToString { (it.language ?: "?") + if (it.playing) "*" else "" }}")
                 if (audio.isNotEmpty() && audio.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) {
                     val mime = audio.first().getTrackFormat(0).sampleMimeType?.substringAfter('/') ?: "?"
                     status.text = "صوت هذا الفيلم ($mime) غير مدعوم في هذا الهاتف: يعمل بلا صوت"
@@ -295,7 +396,7 @@ class PlayerActivity : Activity() {
                     }
                     com.aib.media.OutputFormat.Guard.OFF -> false
                 }
-                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode, out10) { s -> ui.post { status.text = s } }.also { r ->
+                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode, out10, gpuPlanes = prefs.getBoolean(MediaGlue.PREF_OUT_GPU, true)) { s -> ui.post { status.text = s } }.also { r ->
                     if (out10) r.onSettled = { prefs.edit().putBoolean(MediaGlue.PREF_OUT10_TRY, false).apply() }
                     // one line per run for the phone report (files/films.txt, last 50), written on the render thread as it stops
                     val films = java.io.File(filesDir, "films.txt"); val tag = if (selfTest) "selftest " else ""
@@ -320,6 +421,7 @@ class PlayerActivity : Activity() {
     private fun giveUp(why: String) {
         if (failed || isFinishing) return
         failed = true; addLog("[player] gave up before the first frame: $why")
+        if (playTest) android.util.Log.i(PLAYTEST_TAG, "PLAYTEST DONE")
         if (selfTest) { finishSelfTest("the clip did not play: $why"); return }
         finish()
     }
@@ -328,17 +430,33 @@ class PlayerActivity : Activity() {
         super.finish()
     }
 
-    private val hideControls = Runnable { controls.visibility = View.GONE }
+    /** The media keys (a headset button, a keyboard, adb): play and pause, with the buttons up. Other apps got these keys from the system before; without this the headset button did nothing here. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (!::player.isInitialized || selfTestDone) return super.onKeyDown(keyCode, event)
+        val play = when (keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> !player.playWhenReady
+            KeyEvent.KEYCODE_MEDIA_PLAY -> true
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> false
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        if ((event?.repeatCount ?: 0) == 0) { player.playWhenReady = play; showControls() }
+        return true
+    }
+    /** paused by the viewer (the ⏸ button, a media key): the buttons stay up, so a paused picture can be left, seeked or its menus opened without a tap to bring them back */
+    private fun viewerPaused() = ::player.isInitialized && !player.playWhenReady
+    private val hideControls = Runnable { if (!viewerPaused()) controls.visibility = View.GONE }
     private fun showControls() { if (selfTestDone) return; controls.visibility = View.VISIBLE; ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) }
     private fun fmt(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
+    private fun setIfNew(v: TextView, t: String) { if (!android.text.TextUtils.equals(v.text, t)) v.text = t }
     private fun tickUi() {
         if (isFinishing) return
         val d = player.duration
+        // labels are set only when they change: every setText tells TalkBack the content changed (twice a second, paused or not)
         if (d > 0 && !dragging) {
             seek.progress = (player.currentPosition * 1000 / d).toInt(); seek.secondaryProgress = (player.bufferedPosition * 1000 / d).toInt()
-            time.text = "  ${fmt(player.currentPosition)} / ${fmt(d)}"
+            setIfNew(time, "  ${fmt(player.currentPosition)} / ${fmt(d)}")
         }
-        if (autoQuality) { val h = player.videoSize.height; qualityBtn.text = if (dataSaver) "توفير الباقة 360p ✨" else if (h > 0) "تلقائي ${h}p" else "تلقائي" }
+        if (autoQuality) { val h = player.videoSize.height; setIfNew(qualityBtn, if (dataSaver) "توفير الباقة 360p ✨" else if (h > 0) "تلقائي ${h}p" else "تلقائي") }
         // still nothing on screen after 30 s: this address does not work here, hand the video back to the page
         if (!everPlayed && !failed && player.playbackState == Player.STATE_BUFFERING && System.currentTimeMillis() - startedAt > 30_000) giveUp("timeout")
         ui.postDelayed({ tickUi() }, 500)
@@ -387,7 +505,7 @@ class PlayerActivity : Activity() {
     // closing the picture-in-picture window only stops the activity, which onPause left playing for that window: the sound
     // went on with nothing on screen. Not visible = paused
     override fun onStop() { super.onStop(); if (::player.isInitialized) player.pause() }
-    private fun saveResume() { if (!selfTest && ::player.isInitialized && player.duration > 0) Resume.save(this, page, title.text.toString(), player.currentPosition, player.duration) }
+    private fun saveResume() { if (!selfTest && !privateFilm && ::player.isInitialized && player.duration > 0) Resume.save(this, page, title.text.toString(), player.currentPosition, player.duration) }
 
     /* ---------- HDR: the decoder draws straight to the screen, so HDR10/HLG/Dolby Vision stay real HDR ---------- */
     @Suppress("DEPRECATION")
@@ -425,7 +543,7 @@ class PlayerActivity : Activity() {
         directView.layoutParams = FrameLayout.LayoutParams(w, hh, Gravity.CENTER)
     }
 
-    /* ---------- subtitles: from the page (.vtt/.srt) or inside the stream ---------- */
+    /* ---------- subtitles: from the page (.vtt/.srt) or inside the stream; their size, background and timing ---------- */
     private fun pickSubtitles() {
         val names = arrayListOf("بدون ترجمة"); val acts = arrayListOf<() -> Unit>({
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
@@ -444,7 +562,72 @@ class PlayerActivity : Activity() {
             }
         }
         if (names.size == 1) { flash("لم أجد ترجمة لهذا الفيديو. شغّل الترجمة في مشغّل الموقع أولاً ثم افتح AI ▶"); return }
+        val p = getSharedPreferences("enhance", Context.MODE_PRIVATE)
+        names.add("حجم الخط: ${SubStyle.SIZE_NAMES[SubStyle.SIZES.indexOf(SubStyle.size(p))]}"); acts.add { pickSubSize() }
+        names.add("الخلفية: ${SubStyle.BACK_NAMES[SubStyle.back(p)]}"); acts.add { pickSubBack() }
+        names.add("التوقيت: ${subShiftName()}"); acts.add { pickSubTiming() }
         android.app.AlertDialog.Builder(this).setTitle("الترجمة").setItems(names.toTypedArray()) { _, w -> acts[w]() }.show()
+    }
+    private fun styleSubtitles() {
+        val p = getSharedPreferences("enhance", Context.MODE_PRIVATE)
+        subView.textSize = SubStyle.size(p).toFloat(); subView.setBackgroundColor(SubStyle.BACKS[SubStyle.back(p)])
+    }
+    private fun pickSubSize() {
+        val p = getSharedPreferences("enhance", Context.MODE_PRIVATE)
+        android.app.AlertDialog.Builder(this).setTitle("حجم خط الترجمة")
+            .setSingleChoiceItems(SubStyle.SIZE_NAMES.toTypedArray(), SubStyle.SIZES.indexOf(SubStyle.size(p))) { d, w -> SubStyle.setSize(p, SubStyle.SIZES[w]); styleSubtitles(); d.dismiss() }.show()
+    }
+    private fun pickSubBack() {
+        val p = getSharedPreferences("enhance", Context.MODE_PRIVATE)
+        android.app.AlertDialog.Builder(this).setTitle("خلفية الترجمة")
+            .setSingleChoiceItems(SubStyle.BACK_NAMES.toTypedArray(), SubStyle.back(p)) { d, w -> SubStyle.setBack(p, w); styleSubtitles(); d.dismiss() }.show()
+    }
+    private fun stateName(state: Int) = when (state) { Player.STATE_BUFFERING -> "buffering"; Player.STATE_READY -> "ready"; Player.STATE_ENDED -> "ended"; else -> "idle" }
+    private fun subShiftName() = "%.1f".format(java.util.Locale.US, Math.abs(subShiftMs) / 1000.0).let {
+        when { subShiftMs > 0 -> "مقدَّمة $it ث"; subShiftMs < 0 -> "مؤخَّرة $it ث"; else -> "كما في الملف" }
+    }
+    /** steps of half and a tenth of a second; the dialog opens again after each so several steps take a few taps */
+    private fun pickSubTiming() {
+        val steps = listOf("الكلام قبل الترجمة: قدّمها 0.5 ث" to 500, "قدّمها 0.1 ث" to 100, "أخّرها 0.1 ث" to -100, "الترجمة قبل الكلام: أخّرها 0.5 ث" to -500, "كما في الملف" to 0)
+        android.app.AlertDialog.Builder(this).setTitle("توقيت الترجمة: ${subShiftName()}")
+            .setItems(steps.map { it.first }.toTypedArray()) { _, w -> val step = steps[w].second; setSubShift(if (step == 0) 0 else subShiftMs + step); if (step != 0) pickSubTiming() }.show()
+    }
+    private fun setSubShift(ms: Int) {
+        val v = ms.coerceIn(-SUB_SHIFT_MAX_MS, SUB_SHIFT_MAX_MS); if (v == subShiftMs) return
+        subShiftMs = v
+        // on the playback thread, just before the seek: the subtitles start again from here at the new timing
+        for (r in shiftedText) player.createMessage(r).setType(ShiftedText.MSG_SHIFT).setPayload(v * 1000L).send()
+        if (player.playbackState != Player.STATE_IDLE) player.seekTo(player.currentPosition)
+        addLog("[player] subtitle timing ${v}ms")
+    }
+
+    /* ---------- audio track: the film's languages (DASH / HLS / mkv), or stereo and 5.1 of one language ---------- */
+    /** one entry of «مسار الصوت»: the tracks of [group] with the same language, name and channels (a DASH set's bitrates stay adaptive) */
+    private class AudioChoice(val group: androidx.media3.common.Tracks.Group, val tracks: List<Int>, val name: String, val short: String, val language: String?, val playing: Boolean)
+    private var playTestStarted = false
+
+    private fun audioChoices(): List<AudioChoice> {
+        val out = LinkedHashMap<String, AudioChoice>()
+        for (g in player.currentTracks.groups) {
+            if (g.type != C.TRACK_TYPE_AUDIO) continue
+            val byName = (0 until g.length).filter { g.isTrackSupported(it) }.groupBy { com.aib.media.TrackNames.audio(g.getTrackFormat(it).label, g.getTrackFormat(it).language, g.getTrackFormat(it).channelCount) }
+            for ((n, idx) in byName) {
+                val f = g.getTrackFormat(idx[0]); val playing = idx.any { g.isTrackSelected(it) }
+                if (n !in out || playing) out[n] = AudioChoice(g, idx, n, com.aib.media.TrackNames.audioShort(f.label, f.language), f.language, playing)
+            }
+        }
+        return out.values.toList()
+    }
+    private fun selectAudio(a: AudioChoice) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(androidx.media3.common.TrackSelectionOverride(a.group.mediaTrackGroup, a.tracks)).build()
+        addLog("[player] audio track: ${a.language ?: "?"} (${a.tracks.size} of its set)")
+    }
+    private fun pickAudio() {
+        val opts = audioChoices()
+        if (opts.size < 2) { flash("لهذا الفيلم مسار صوت واحد"); return }
+        android.app.AlertDialog.Builder(this).setTitle("مسار الصوت")
+            .setSingleChoiceItems(opts.map { it.name }.toTypedArray(), opts.indexOfFirst { it.playing }) { d, w -> selectAudio(opts[w]); d.dismiss() }.show()
     }
 
     /* ---------- stream quality: automatic, or a fixed height when the site offers several ---------- */
@@ -550,6 +733,7 @@ class PlayerActivity : Activity() {
         }
         if (renderer?.enhancer?.available == false) notes.add("NPU runtime not available on this device: GPU path")
         renderer?.outputNote?.takeIf { it.isNotEmpty() }?.let { notes.add("output: $it") }
+        renderer?.planesNote?.takeIf { it.isNotEmpty() }?.let { notes.add("8-bit model output: $it") }
         synchronized(log) { log.filter { it.startsWith("[player] SR ") }.takeLast(8) }.forEach { notes.add(it) }
         val text = (stats ?: SelfTestStats()).report(header, notes)
         try { java.io.File(filesDir, "selftest.txt").writeText(text) } catch (e: Exception) { }
@@ -583,6 +767,57 @@ class PlayerActivity : Activity() {
         if (::player.isInitialized) player.release()
         renderer?.stop(); renderer = null
         ExitReport.note("[player] closed")
+        if (playTest) mirror = null
         super.onDestroy()
+    }
+}
+
+/**
+ * Subtitle timing (CC > «التوقيت»): the text renderer works [shiftUs] ahead of the film, so a positive value shows each line
+ * earlier and a negative one later. ExoPlayer's TextRenderer is final, so it is wrapped, and what the player does only for an
+ * object of that class (RendererHolder checks it) is done here: it is told where the film ends. With subtitles later than the
+ * film, its last lines can fall after the end; it says it has read its stream once the film is there, or the film would wait
+ * for them before it ends. [shiftUs] changes on the playback thread ([MSG_SHIFT]) and a seek follows.
+ */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+private class ShiftedText(private val text: Renderer, private var shiftUs: Long) : ForwardingRenderer(text) {
+    companion object { const val MSG_SHIFT = Renderer.MSG_CUSTOM_BASE + 1 }
+    private var timeline = Timeline.EMPTY
+    private var periodUid: Any? = null
+    private var offsetUs = 0L
+    /** the film's position at the last render or reset, in renderer time */
+    private var lastUs = C.TIME_UNSET
+
+    override fun handleMessage(messageType: Int, message: Any?) { if (messageType == MSG_SHIFT) shiftUs = message as Long else super.handleMessage(messageType, message) }
+    override fun setTimeline(timeline: Timeline) { this.timeline = timeline; super.setTimeline(timeline) }
+    override fun enable(configuration: RendererConfiguration, formats: Array<Format>, stream: SampleStream, positionUs: Long, joining: Boolean,
+                        mayRenderStartOfStream: Boolean, startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaSource.MediaPeriodId) {
+        this.offsetUs = offsetUs; periodUid = mediaPeriodId.periodUid; lastUs = startPositionUs
+        super.enable(configuration, formats, stream, positionUs + shiftUs, joining, mayRenderStartOfStream, startPositionUs + shiftUs, offsetUs, mediaPeriodId)
+    }
+    override fun replaceStream(formats: Array<Format>, stream: SampleStream, startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaSource.MediaPeriodId) {
+        this.offsetUs = offsetUs; periodUid = mediaPeriodId.periodUid
+        super.replaceStream(formats, stream, startPositionUs, offsetUs, mediaPeriodId)
+    }
+    override fun resetPosition(positionUs: Long, sampleStreamIsResetToKeyFrame: Boolean) { lastUs = positionUs; super.resetPosition(positionUs + shiftUs, sampleStreamIsResetToKeyFrame) }
+    override fun render(positionUs: Long, elapsedRealtimeUs: Long) { lastUs = positionUs; super.render(positionUs + shiftUs, elapsedRealtimeUs) }
+
+    /** where the film's stream ends in renderer time, as the player computes it for a TextRenderer; UNSET when unknown (live) */
+    private fun endUs(): Long {
+        val uid = periodUid ?: return C.TIME_UNSET
+        if (timeline.getIndexOfPeriod(uid) == C.INDEX_UNSET) return C.TIME_UNSET
+        val d = timeline.getPeriodByUid(uid, Timeline.Period()).durationUs
+        return if (d == C.TIME_UNSET) C.TIME_UNSET else offsetUs + d
+    }
+    override fun setCurrentStreamFinal() {
+        super.setCurrentStreamFinal()
+        val end = endUs()
+        (text as? TextRenderer)?.setFinalStreamEndPositionUs(if (end == C.TIME_UNSET) C.TIME_UNSET else end + shiftUs)
+    }
+    override fun hasReadStreamToEnd(): Boolean {
+        if (super.hasReadStreamToEnd()) return true
+        if (shiftUs >= 0 || lastUs == C.TIME_UNSET) return false
+        val end = endUs()
+        return end != C.TIME_UNSET && lastUs >= end
     }
 }

@@ -14,7 +14,6 @@ on:
         default: true
 permissions:
   contents: write
-  actions: read
 concurrency:
   group: sr-bench
   cancel-in-progress: false # a cancelled run between the delete and the upload would leave no release
@@ -26,15 +25,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: { python-version: '3.12' }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8 · QAT sweep winners (run 46463483066)
-        with: { run-id: '46463483066', github-token: '${{ github.token }}', pattern: '{A_bbb_ref,B_mix_1000,C_mix_lr5e5,F_real_flat07}', path: '${{ runner.temp }}/sweep' }
-      - name: Sweep candidates
-        run: |
-          mkdir -p $RUNNER_TEMP/extra
-          cp $RUNNER_TEMP/sweep/B_mix_1000/B_mix_1000.onnx $RUNNER_TEMP/extra/qat_mix.onnx
-          cp $RUNNER_TEMP/sweep/F_real_flat07/F_real_flat07.onnx $RUNNER_TEMP/extra/qat_real.onnx
-          cp $RUNNER_TEMP/sweep/C_mix_lr5e5/C_mix_lr5e5.onnx $RUNNER_TEMP/extra/qat_mix_long.onnx
-          cp $RUNNER_TEMP/sweep/A_bbb_ref/A_bbb_ref.onnx $RUNNER_TEMP/extra/a8w8_qat.onnx   # same recipe as the phone-tested a8w8_qat
+      - name: QAT candidate
+        # sweep C, the model the app ships (tools/srq/models, used by android.yml). The other sweep winners (A, B, F) were artifacts
+        # of run 46463483066 kept 14 days, gone since 2026-12-14; their phone numbers are in CLAUDE.md's history (68b90c9)
+        run: mkdir -p $RUNNER_TEMP/extra && cp tools/srq/models/x4v3-w8a8-qat-64.onnx $RUNNER_TEMP/extra/qat_mix_long.onnx
       - name: Ladder pack (phase 4 students)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.ladder_release != '' }}
         env:
@@ -52,7 +46,7 @@ jobs:
           pip install --quiet --only-binary=:all: onnx onnxruntime==1.29.0 imageio-ffmpeg pillow numpy
           pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
           python3 -m venv "$RUNNER_TEMP/qv" && "$RUNNER_TEMP/qv/bin/pip" install --quiet onnxruntime-qnn numpy && export HTP_PY="$RUNNER_TEMP/qv/bin/python"
-          export EXTRA_ACC=$RUNNER_TEMP/extra  # QAT sweep winners (already measured on the phone)
+          export EXTRA_ACC=$RUNNER_TEMP/extra  # the app's QAT model (sweep C)
           curl -fL -o "$RUNNER_TEMP/x4v3.onnx" https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx
           FFMPEG=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
           for SRC in https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_5MB.mp4 \

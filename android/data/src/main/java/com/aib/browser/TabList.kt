@@ -3,8 +3,9 @@ package com.aib.browser
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One tab as it is saved: its id (names the saved page-state file), address, title and when it was last on screen. */
-data class TabInfo(val id: Long, var url: String, var title: String, var lastUsed: Long)
+/** One tab as it is saved: its id (names the saved page-state file), address, title and when it was last on screen.
+ *  [private]: a private tab, never saved (it lives as long as the browser is open). */
+data class TabInfo(val id: Long, var url: String, var title: String, var lastUsed: Long, val private: Boolean = false)
 
 /**
  * The open tabs and which one is on screen. Pure (no WebView): the app keeps the live pages next to it.
@@ -22,8 +23,8 @@ class TabList(tabs: List<TabInfo> = emptyList(), current: Int = 0) {
     fun indexOf(id: Long): Int = tabs.indexOfFirst { it.id == id }
 
     /** New tab right after the current one (like Chrome for links); [select] puts it on screen. */
-    fun add(url: String, title: String = "", select: Boolean = true, now: Long = System.currentTimeMillis()): TabInfo {
-        val t = TabInfo(nextId++, url, title, now)
+    fun add(url: String, title: String = "", select: Boolean = true, now: Long = System.currentTimeMillis(), private: Boolean = false): TabInfo {
+        val t = TabInfo(nextId++, url, title, now, private)
         val at = if (current < 0) tabs.size else current + 1
         tabs.add(at, t)
         if (select || current < 0) current = at
@@ -60,9 +61,14 @@ class TabList(tabs: List<TabInfo> = emptyList(), current: Int = 0) {
         return live.filter { it != curId }.sortedBy { byId(it)?.lastUsed ?: Long.MIN_VALUE }.take(over)
     }
 
-    fun toJson(): String = JSONObject().put("cur", current).put("tabs", JSONArray().apply {
-        for (t in tabs) put(JSONObject().put("id", t.id).put("u", t.url).put("t", t.title).put("d", t.lastUsed))
-    }).toString()
+    /** Private tabs are left out; with one on screen, the saved tab before it (else the first) is the one on screen next time. */
+    fun toJson(): String {
+        val kept = tabs.filter { !it.private }
+        val cur = cur()?.let { c -> kept.indexOf(c).takeIf { it >= 0 } ?: kept.indexOfLast { tabs.indexOf(it) < current } } ?: -1
+        return JSONObject().put("cur", cur.coerceAtLeast(0)).put("tabs", JSONArray().apply {
+            for (t in kept) put(JSONObject().put("id", t.id).put("u", t.url).put("t", t.title).put("d", t.lastUsed))
+        }).toString()
+    }
 
     companion object {
         fun fromJson(s: String?): TabList? {

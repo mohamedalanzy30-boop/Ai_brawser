@@ -88,7 +88,7 @@ internal fun MainActivity.buildBottomBar(): LinearLayout {
                 swiped = true
                 // the back button sits on the left in English and on the right in Arabic: swiping toward it goes back
                 val towardBack = (e.x > x0) != (v.layoutDirection == View.LAYOUT_DIRECTION_RTL)
-                if (towardBack) goBackOnce() else if (web.canGoForward()) web.goForward()
+                if (towardBack) goBackOnce() else historyGo(1)
             }
             MotionEvent.ACTION_UP -> if (!swiped) v.performClick()
         }
@@ -104,7 +104,7 @@ internal fun MainActivity.buildBottomBar(): LinearLayout {
     // toolbar: back · forward · ✨ menu (long press: settings) · history · reload · tabs (48dp touch targets)
     val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     backBtn = Ui.icon(this, R.drawable.ic_back, Ui.ACTION, "رجوع") { goBackOnce() }.apply { setOnLongClickListener { showHistory(); true } }
-    fwdBtn = Ui.icon(this, R.drawable.ic_forward, Ui.ACTION, "تقدّم") { if (web.canGoForward()) web.goForward() }
+    fwdBtn = Ui.icon(this, R.drawable.ic_forward, Ui.ACTION, "تقدّم") { historyGo(1) }
     aiBtn = Ui.icon(this, R.drawable.ic_sparkle, Ui.ACTION, "القائمة") { showMenu() }.apply { setOnLongClickListener { showSettings(); true } }
     val hist = Ui.icon(this, R.drawable.ic_history, Ui.ACTION, "السجل") { showHistory() }
     val reload = Ui.icon(this, R.drawable.ic_reload, Ui.ACTION, "إعادة التحميل") { reloadPage() }
@@ -116,7 +116,7 @@ internal fun MainActivity.buildBottomBar(): LinearLayout {
     val tabsBox = FrameLayout(this).apply {
         contentDescription = "علامات التبويب"; tooltipText = "علامات التبويب"
         setOnClickListener { ActionLog.run("علامات التبويب") { showTabs() } }
-        setOnLongClickListener { ActionLog.run("علامة تبويب جديدة") { newTab(null) }; true }
+        setOnLongClickListener { ActionLog.run("علامة تبويب جديدة") { newTab(null, true, false) }; true }
         background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(this@buildBottomBar, Color.WHITE, 24))
         Ui.liquidPress(this)
         addView(tabBtn, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
@@ -171,7 +171,7 @@ internal fun MainActivity.setBarCollapsed(c: Boolean) {
 }
 
 internal fun MainActivity.startEdit() {
-    urlEdit.setText(web.url?.takeUnless { StartPage.isStart(it) || it == errorPageFor } ?: ""); urlEdit.visibility = View.VISIBLE; addressText.parent.let { (it as View).visibility = View.INVISIBLE }
+    urlEdit.setText(web.url?.takeUnless { isAppPage(it) || it == errorPageFor } ?: ""); urlEdit.visibility = View.VISIBLE; addressText.parent.let { (it as View).visibility = View.INVISIBLE }
     siteBtn.visibility = View.GONE; starBtn.visibility = View.GONE
     clearBtn.visibility = if (urlEdit.text.isEmpty()) View.GONE else View.VISIBLE
     urlEdit.requestFocus(); urlEdit.selectAll()
@@ -192,16 +192,19 @@ internal fun MainActivity.showAddress(url: String?) {
     val u = Uri.parse(url ?: "")
     addressText.text = when {
         StartPage.isStart(url) -> "" // the hint shows instead: «ابحث أو اكتب عنواناً»
+        Reader.isReader(url) -> "وضع القراءة" + (Reader.siteOf(url)?.let { " · $it" } ?: "")
         u.host == null -> url ?: ""
         // Google's own results show the search words; any other host (evilgoogle.example) always shows its real name
         googleHost.matches(u.host!!) && u.path == "/search" -> (u.getQueryParameter("q") ?: u.host!!).take(80)
         else -> u.host!!.removePrefix("www.")
     }
-    lock.visibility = if (u.scheme == "https" && !StartPage.isStart(url)) View.VISIBLE else View.GONE
-    val page = urlEdit.visibility != View.VISIBLE && (u.scheme == "https" || u.scheme == "http") && u.host != null && !StartPage.isStart(url)
+    lock.visibility = if (u.scheme == "https" && !isAppPage(url)) View.VISIBLE else View.GONE
+    val priv = isPrivate(web) // a private tab says so where the address is typed
+    (if (priv) "علامة خاصة · ابحث أو اكتب عنواناً" else "ابحث أو اكتب عنواناً").let { if (addressText.hint != it) { addressText.hint = it; urlEdit.hint = it } }
+    val page = urlEdit.visibility != View.VISIBLE && (u.scheme == "https" || u.scheme == "http") && u.host != null && !isAppPage(url)
     siteBtn.visibility = if (page) View.VISIBLE else View.INVISIBLE; starBtn.visibility = if (page) View.VISIBLE else View.INVISIBLE
     if (page) updateStar()
-    miniBar?.text = if (StartPage.isStart(url)) "صفحة جديدة" else addressText.text
+    miniBar?.text = if (StartPage.isStart(url)) (if (priv) "علامة خاصة" else "صفحة جديدة") else addressText.text
     backBtn.alpha = if (web.canGoBack()) 1f else 0.35f; backBtn.isEnabled = web.canGoBack() || customView != null
     fwdBtn.alpha = if (web.canGoForward()) 1f else 0.35f; fwdBtn.isEnabled = web.canGoForward()
 }

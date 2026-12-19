@@ -14,19 +14,20 @@ import android.widget.LinearLayout
 
 /* Browsing history and page thumbnails (on the phone only, see History) and their sheet. */
 
-/** Pages that are not visits: the start page, error pages, ad hosts, the adult-blocked page and pages that only got the "proxy not ready" explanation. */
-internal fun MainActivity.recordHistory(url: String, title: String?) {
-    if (!StartPage.isStart(url) && url != errorPageFor && !ProxyNet.gate.blocksWeb && !isAdult(Uri.parse(url).host)) hist.record(url, title, ::isAd)
+/** Pages that are not visits: the start page, error pages, ad hosts, the adult-blocked page, pages that only got the "proxy not ready" explanation, and private tabs' pages. */
+internal fun MainActivity.recordHistory(view: android.webkit.WebView, url: String, title: String?) {
+    if (!isPrivate(view) && !isAppPage(url) && url != errorPageFor && !ProxyNet.gate.blocksWeb && !isAdult(Uri.parse(url).host)) hist.record(url, title, ::isAd)
 }
 
 /**
  * Copies the top of the page as it is on screen (PixelCopy: the GPU scales it, nothing is re-drawn, so it costs about
- * a millisecond and does not touch the video upscaler). Pages still loading, video in full screen, PiP and the native player are skipped.
+ * a millisecond and does not touch the video upscaler). Pages still loading, video in full screen, PiP, the native player, private tabs and
+ * a page with the find bar open (it sits over the top of the page, where the picture is taken, and would be in it) are skipped.
  */
 internal fun MainActivity.captureThumb() {
     val url = web.url ?: return
-    if (!isWebPage(url) || customView != null || nativeOpen || web.progress < 100 || web.width == 0 || web.height == 0) return
-    if (isInPictureInPictureMode || isAd(Uri.parse(url).host)) return
+    if (!isWebPage(url) || customView != null || nativeOpen || findBar != null || web.progress < 100 || web.width == 0 || web.height == 0) return
+    if (isInPictureInPictureMode || isAd(Uri.parse(url).host) || isPrivate(web)) return
     val loc = IntArray(2); web.getLocationInWindow(loc)
     var w = web.width; var h = (w * History.THUMB_RATIO).toInt()
     if (h > web.height) { h = web.height; w = (h / History.THUMB_RATIO).toInt() } // landscape: the middle of the page

@@ -89,4 +89,35 @@ class HostListsTest {
         assertFalse("must not shrink below half", HostLists.updateIsComplete(3, 20000, 40000))
         assertTrue(HostLists.updateIsComplete(3, 20001, 40000))
     }
+
+    /** plan 5.6: a list source over 30 MB, or one that would take the hosts past the limit, is left out whole */
+    @Test fun aSourceOverTheLimitsIsLeftOutWhole() {
+        fun src(s: String) = s.byteInputStream()
+        val list = "# a hosts file\n0.0.0.0 ads.example.com\n||track.example.net^\nplain.example.org\n0.0.0.0 ads.example.com\nnot a host\n"
+        val size = list.toByteArray().size.toLong()
+        val into = HashSet<String>()
+        assertTrue(HostLists.addSource(into, src(list), maxBytes = size))
+        assertEquals(setOf("ads.example.com", "track.example.net", "plain.example.org"), into)
+        assertFalse("one byte over: none of it", HostLists.addSource(into, src(list.replace("plain", "other")), maxBytes = size - 1))
+        assertEquals(3, into.size)
+
+        // a source that never ends is not read past the limit (before, the update read all of it into memory)
+        val endless = object : java.io.InputStream() {
+            var served = 0L; private var i = 0; private var line = ByteArray(0); private var pos = 0
+            override fun read(): Int { if (pos == line.size) { line = "0.0.0.0 h${i++}.example.com\n".toByteArray(); pos = 0 }; served++; return line[pos++].toInt() and 0xff }
+        }
+        assertFalse(HostLists.addSource(into, endless, maxBytes = 100_000))
+        assertTrue("read ${endless.served} bytes", endless.served in 100_001..100_000L + 64 * 1024)
+        assertEquals(3, into.size)
+
+        // the host limit is for all sources together; hosts already there do not count again
+        assertTrue(HostLists.addSource(into, src("a.example.com\nb.example.com\nads.example.com\nb.example.com\n"), maxHosts = 5))
+        assertEquals(5, into.size)
+        assertTrue("nothing new", HostLists.addSource(into, src("a.example.com\nads.example.com\n"), maxHosts = 5))
+        assertFalse("one more", HostLists.addSource(into, src("c.example.com\na.example.com\n"), maxHosts = 5))
+        assertEquals(5, into.size); assertFalse("c.example.com" in into)
+
+        assertEquals(30L * 1024 * 1024, HostLists.MAX_SOURCE_BYTES)
+        assertEquals(1_000_000, HostLists.MAX_HOSTS)
+    }
 }

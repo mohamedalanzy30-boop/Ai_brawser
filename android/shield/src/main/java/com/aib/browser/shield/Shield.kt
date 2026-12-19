@@ -27,6 +27,31 @@ object HostLists {
     /** The hosts of a stored list (one per line, as the updater writes it or as bundled in assets): blank lines are skipped, lines are kept as they are. */
     fun hostSet(lines: Sequence<String>): HashSet<String> = lines.filter { it.isNotBlank() }.toHashSet()
 
+    /**
+     * Limits of a list update (plan 5.6): one source may send at most [MAX_SOURCE_BYTES], and all sources together at most
+     * [MAX_HOSTS] hosts (today about 320k). A source over either is left out whole, so a broken or runaway source cannot fill
+     * the memory: before, the update read everything it was sent, and running out of memory there killed the app on every start.
+     */
+    const val MAX_SOURCE_BYTES = 30L * 1024 * 1024
+    const val MAX_HOSTS = 1_000_000
+
+    /** Adds the hosts of one downloaded list to [into]. False, with [into] unchanged, if [input] is over [maxBytes] or [into] would pass [maxHosts]. */
+    fun addSource(into: MutableSet<String>, input: java.io.InputStream, maxBytes: Long = MAX_SOURCE_BYTES, maxHosts: Int = MAX_HOSTS): Boolean {
+        var n = 0L
+        fun count(k: Int) { if (k > 0) { n += k; if (n > maxBytes) throw TooBig() } }
+        val counted = object : java.io.FilterInputStream(input) {
+            override fun read(): Int = super.read().also { if (it >= 0) count(1) }
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also(::count)
+        }
+        val add = HashSet<String>()
+        try {
+            counted.bufferedReader().useLines { ls -> for (l in ls) { val d = parseListLine(l) ?: continue; if (d !in into && add.add(d) && into.size + add.size > maxHosts) return false } }
+        } catch (e: TooBig) { return false }
+        into += add
+        return true
+    }
+    private class TooBig : java.io.IOException()
+
     /** A downloaded update replaces the current list only if at least 2 sources answered and it is complete enough (a partial download must never shrink protection). */
     fun updateIsComplete(sourcesOk: Int, newSize: Int, currentSize: Int): Boolean = sourcesOk >= 2 && newSize > maxOf(10000, currentSize / 2)
 

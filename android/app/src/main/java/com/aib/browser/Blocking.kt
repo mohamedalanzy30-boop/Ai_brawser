@@ -46,7 +46,11 @@ internal fun MainActivity.updateLists(manual: Boolean) {
         for (src in listSources) try {
             val c = java.net.URL(src).openConnection() as java.net.HttpURLConnection
             c.connectTimeout = 10_000; c.readTimeout = 30_000
-            if (c.responseCode == 200) { c.inputStream.bufferedReader().useLines { ls -> ls.forEach { HostLists.parseListLine(it)?.let(set::add) } }; ok++ }
+            if (c.responseCode == 200) {
+                // a source over the limits is left out whole (HostLists.MAX_SOURCE_BYTES, MAX_HOSTS); one that says so up front is not downloaded
+                if (c.contentLengthLong <= HostLists.MAX_SOURCE_BYTES && HostLists.addSource(set, c.inputStream)) ok++
+                else addLog("[AIB] list update: ${src.substringAfterLast('/')} left out (over ${HostLists.MAX_SOURCE_BYTES shr 20} MB or ${HostLists.MAX_HOSTS} hosts in all)")
+            }
             c.disconnect()
         } catch (e: Exception) { addLog("[AIB] list update failed: ${src.substringAfterLast('/')} $e") }
         // a partial download must never shrink protection: keep the old list unless the new one is complete enough

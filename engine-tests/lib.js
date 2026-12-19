@@ -264,13 +264,28 @@ async function rtcProbe (o) {
   return out
 }
 
+/* ---- the bridge's secret (plan 5.4, 5.9): MainActivity's snippets as the app registers them ---- */
+const MAIN_KT = path.resolve(__dirname, '../android/app/src/main/java/com/aib/browser/MainActivity.kt')
+/** a raw-string val of MainActivity (its text between the triple quotes, Kotlin templates left in) */
+function ktVal (name) {
+  const m = new RegExp('private val ' + name + ' = """([\\s\\S]*?)"""').exec(fs.readFileSync(MAIN_KT, 'utf8'))
+  if (!m) throw new Error('MainActivity.kt has no private val ' + name + ' = """..."""')
+  return m[1]
+}
+/** what the app writes where its scripts take the secret (NONCE_JS): an expression that gives it only to a window no page reached first */
+const nonceJs = (secret) => ktVal('NONCE_JS').split('$tapNonce').join(secret)
+/** a snippet of MainActivity (PULL_JS, SHARE_JS) with the secret's expression in place, as registered */
+const appSnippet = (name, secret) => ktVal(name).split('${NONCE_JS}').join(nonceJs(secret))
+/** one of the app's scripts (engine.js, tapguard.js) with the expression in place of its one 'AIB_NONCE' */
+const withSecret = (src, secret) => src.replace("'AIB_NONCE'", () => nonceJs(secret))
+
 /* ---- click-hijack guard (assets/tapguard.js): helpers of engine-tests/tapguard-*.js ---- */
 // TAPGUARD_JS=<file> runs the tests against another script (an empty file = the app before the guard: every hostile page must then win)
 const TAPGUARD_PATH = process.env.TAPGUARD_JS ? path.resolve(process.env.TAPGUARD_JS) : path.join(ASSETS, 'tapguard.js')
 const TAP_NONCE = 'test-secret-7f3a91'
 /** the guard as the app injects it: its markers replaced by the global pop-up setting and the app's secret; `site` = the site's own switch (the app's __aibOn('pp', ...)) */
 const tapScript = (popups = true, site) => (site === undefined ? '' : 'window.__aibOn = function (k, g) { return k === "pp" ? ' + site + ' : g };\n') +
-  fs.readFileSync(TAPGUARD_PATH, 'utf8').replace('true /*AIB_POPUPS*/', String(popups)).replace("'AIB_NONCE'", "'" + TAP_NONCE + "'")
+  withSecret(fs.readFileSync(TAPGUARD_PATH, 'utf8').replace('true /*AIB_POPUPS*/', String(popups)), TAP_NONCE)
 /** stand-in for the app's bridge in every frame: what the page's guard said, only when it came with the secret (window.__tb notices, __tf form grants, __tl links under the finger, __bad calls without it) */
 function tapBridge (nonce) {
   window.__tb = []; window.__tf = []; window.__tl = []; window.__bad = []
@@ -297,4 +312,4 @@ async function tapPage (browser, html, o) {
 /** a tap with the finger at (x, y), then a moment for popups and navigations to show */
 async function tapAt (page, x, y, wait) { await page.touchscreen.tap(x, y); await page.waitForTimeout(wait || 500) }
 
-module.exports = { TAPGUARD_PATH, TAP_NONCE, tapScript, tapBridge, tapPage, tapAt, chromium, fs, path, ENGINE, ENGINE_PATH, FRAMEBRIDGE, ORT_DIR, ortJs, OUT, GL_ARGS, fixture, check, run, serveMedia, newPage, routeAssets, engine, nnReady, nnShown, canvasVideo, chooseVideo, ortStub, noGuard, overlay, countGl, makePng, px, WEBRTC_GUARD_PATH, guardScript, RTC_RAW, RTC_MDNS, udpSink, tcpSink, turnServer, ipsIn, rawIp, rtcProbe }
+module.exports = { MAIN_KT, ktVal, nonceJs, appSnippet, withSecret, TAPGUARD_PATH, TAP_NONCE, tapScript, tapBridge, tapPage, tapAt, chromium, fs, path, ENGINE, ENGINE_PATH, FRAMEBRIDGE, ORT_DIR, ortJs, OUT, GL_ARGS, fixture, check, run, serveMedia, newPage, routeAssets, engine, nnReady, nnShown, canvasVideo, chooseVideo, ortStub, noGuard, overlay, countGl, makePng, px, WEBRTC_GUARD_PATH, guardScript, RTC_RAW, RTC_MDNS, udpSink, tcpSink, turnServer, ipsIn, rawIp, rtcProbe }

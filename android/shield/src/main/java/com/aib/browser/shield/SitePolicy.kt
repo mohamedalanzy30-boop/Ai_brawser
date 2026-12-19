@@ -24,6 +24,8 @@ data class SitePolicy(
     val location: Perm = Perm.ASK,
     /** «نسخة سطح المكتب»: the site gets a desktop browser's identity (full site instead of the mobile one) */
     val desktop: Boolean? = null,
+    /** «السماح بـJavaScript»: false = no script runs on the site's pages, in any of their frames (null = on, as everywhere) */
+    val javascript: Boolean? = null,
 ) {
     val isDefault get() = this == SitePolicy()
 
@@ -35,7 +37,7 @@ data class SitePolicy(
 
     fun toJson(): JSONObject = JSONObject().apply {
         fun b(k: String, v: Boolean?) { if (v != null) put(k, v) }
-        b("ab", adblock); b("en", enhance); b("dk", dark); b("tc", thirdPartyCookies); b("pp", popups); b("fp", antiFp); b("ck", cookieBanner); b("dt", desktop)
+        b("ab", adblock); b("en", enhance); b("dk", dark); b("tc", thirdPartyCookies); b("pp", popups); b("fp", antiFp); b("ck", cookieBanner); b("dt", desktop); b("js", javascript)
         if (camera != Perm.ASK) put("cam", camera.name)
         if (mic != Perm.ASK) put("mic", mic.name)
         if (location != Perm.ASK) put("loc", location.name)
@@ -45,7 +47,7 @@ data class SitePolicy(
         fun fromJson(o: JSONObject): SitePolicy {
             fun b(k: String): Boolean? = if (o.has(k)) o.optBoolean(k) else null
             fun p(k: String): Perm = try { Perm.valueOf(o.optString(k, "ASK")) } catch (e: Exception) { Perm.ASK }
-            return SitePolicy(b("ab"), b("en"), b("dk"), b("tc"), b("pp"), b("fp"), b("ck"), p("cam"), p("mic"), p("loc"), b("dt"))
+            return SitePolicy(b("ab"), b("en"), b("dk"), b("tc"), b("pp"), b("fp"), b("ck"), p("cam"), p("mic"), p("loc"), b("dt"), b("js"))
         }
     }
 }
@@ -76,6 +78,24 @@ class SitePolicies(val map: Map<String, SitePolicy> = emptyMap()) {
         return SitePolicies(m)
     }
     fun without(host: String?): SitePolicies = SitePolicies(LinkedHashMap(map).apply { remove(keyFor(host)) })
+
+    /**
+     * «استيراد من ملف»: [file]'s rules over these. A switch the file sets wins and one it leaves to the global setting keeps
+     * this phone's. A file cannot grant the camera, the microphone or the location: only its «block» comes in, and its
+     * «allow» keeps what the phone has (the site asks again).
+     */
+    fun imported(file: Map<String, SitePolicy>): SitePolicies {
+        val m = LinkedHashMap(map)
+        for ((k, f) in file) {
+            val cur = m[k] ?: SitePolicy()
+            fun perm(v: Perm, old: Perm) = if (v == Perm.BLOCK) Perm.BLOCK else old
+            val p = SitePolicy(f.adblock ?: cur.adblock, f.enhance ?: cur.enhance, f.dark ?: cur.dark, f.thirdPartyCookies ?: cur.thirdPartyCookies,
+                f.popups ?: cur.popups, f.antiFp ?: cur.antiFp, f.cookieBanner ?: cur.cookieBanner,
+                perm(f.camera, cur.camera), perm(f.mic, cur.mic), perm(f.location, cur.location), f.desktop ?: cur.desktop, f.javascript ?: cur.javascript)
+            if (p.isDefault) m.remove(k) else m[k] = p
+        }
+        return SitePolicies(m)
+    }
 
     fun toJson(): JSONObject = JSONObject().apply { for ((k, v) in map) put(k, v.toJson()) }
 

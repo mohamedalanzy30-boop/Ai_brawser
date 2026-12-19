@@ -1,0 +1,63 @@
+name: CodeQL
+# Security scan (plan 5.8): the scripts the app puts into pages (JavaScript), the Python tools that CI runs, and these workflows.
+# Weekly, on every push to main and every pull request to it, and by hand (Actions > CodeQL > Run workflow). Findings go to the
+# Security tab (code scanning); each job also lists them in its run summary.
+#
+# The app's Kotlin is not scanned yet: CodeQL 2.27.7 (codeql-action 536ab0c) refuses Kotlin 2.5.0, "CodeQL currently supports
+# versions below 2.4.30" (December 2026). When a newer codeql-action supports the app's Kotlin, update the pin below and add
+#   { language: java-kotlin, build-mode: manual }
+# with, before init, setup-java 25 and setup-gradle (as in android.yml), and after it, in android/:
+#   ./gradlew --no-daemon --no-build-cache -Pkotlin.compiler.execution.strategy=in-process compileDebugKotlin compileDebugJavaWithJavac
+# (compiles every module's main code; every compilation runs, in a process CodeQL watches). Until then the Kotlin has Android
+# Lint's security checks in the build job, and the tests listed in docs/threat-model.md.
+on:
+  schedule:
+    - cron: '23 3 * * 1' # Mondays 03:23 UTC
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # usually 2 to 4 minutes
+    permissions:
+      contents: read # checkout
+      actions: read # the workflow run's details, for the upload
+      security-events: write # the upload to code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, python, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: /language:${{ matrix.language }}
+          output: ${{ runner.temp }}/codeql-results
+      # what the Security tab shows, readable in the run itself (on a pull request: only what is in the changed lines)
+      - name: Findings
+        if: always()
+        env:
+          LANG_NAME: ${{ matrix.language }}
+          RESULTS: ${{ runner.temp }}/codeql-results
+        run: |
+          shopt -s nullglob
+          for f in "$RESULTS"/*.sarif; do
+            jq -r '.runs[].results[]? | [.ruleId, (.locations[0].physicalLocation | "\(.artifactLocation.uri):\(.region.startLine)"),
+              (.message.text | split("\n")[0])] | @tsv' "$f"
+          done > "$RUNNER_TEMP/findings.txt"
+          n=$(wc -l < "$RUNNER_TEMP/findings.txt")
+          echo "$LANG_NAME: $n findings"; cat "$RUNNER_TEMP/findings.txt"
+          { echo "### CodeQL $LANG_NAME: $n findings"; if [ "$n" -gt 0 ]; then echo '```'; cut -c1-300 "$RUNNER_TEMP/findings.txt"; echo '```'; fi; } >> "$GITHUB_STEP_SUMMARY"

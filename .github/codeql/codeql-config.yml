@@ -1,0 +1,7 @@
+# CodeQL settings for .github/workflows/codeql.yml
+name: AI Browser
+queries:
+  - uses: security-extended # the security queries, including the ones with more false alarms than the default set
+paths-ignore:
+  # Playwright test pages that play the attacker on purpose (redirects, hidden links, pop-ups): their findings are the test
+  - engine-tests

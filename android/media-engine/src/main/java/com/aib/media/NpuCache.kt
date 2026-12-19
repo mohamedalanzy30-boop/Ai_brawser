@@ -9,8 +9,13 @@ import java.security.MessageDigest
 object NpuCache {
     const val PREFIX = "sr_ctx_"
 
-    /** Start of every file name of one model: backend (Npu.Backend.tag), input size and chip (a compiled graph only runs on the chip it was compiled for). */
-    fun tag(backend: String, w: Int, h: Int, soc: String) = "$PREFIX${backend}_${w}x${h}_${soc}_"
+    /**
+     * Start of every file name of one model: backend (Npu.Backend.tag), the model family when it is not x4v3 (SrPolicy.ModelFile.cacheFamily:
+     * a ladder student and x4v3 of the same size and backend must not delete each other's copy as [stale] and compile again every film),
+     * input size and chip (a compiled graph only runs on the chip it was compiled for).
+     */
+    fun tag(backend: String, w: Int, h: Int, soc: String, family: String = "") =
+        "$PREFIX$backend${if (family.isEmpty()) "" else "-$family"}_${w}x${h}_${soc}_"
 
     /**
      * First 16 hex digits of the model's SHA-256. The name used to carry the byte size: a re-calibrated or re-trained quantized
