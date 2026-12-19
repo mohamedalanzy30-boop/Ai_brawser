@@ -116,7 +116,7 @@
     function image (img) {
       var src = img.currentSrc || img.getAttribute('src') || ''
       var lazy = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('data-original') || ''
-      var placeholder = !!lazy && (!src || /^data:|placeholder|blank|spacer|1x1|loading/i.test(src)) // the real picture is not loaded yet
+      var placeholder = !!lazy && (!src || /^data:/i.test(src) || /placeholder|blank|spacer|1x1|loading/i.test(src)) // the real picture is not loaded yet
       if (placeholder) src = lazy
       try { src = new URL(src, D.baseURI).href } catch (e) { return }
       if (!/^https?:\/\//i.test(src) || seenImg[src]) return
