@@ -97,6 +97,7 @@ private fun MainActivity.noPrivateTabs() {
 private fun MainActivity.privateEnded() {
     if (privateTabs.name == null || tabs.hasPrivate()) return
     privateTabs.end()
+    Reader.clearPrivate()
     // a film of a private tab still playing (picture in picture): no cookies at all from now on, never the browser's
     if (WebViewCookies.private != null) WebViewCookies.private = WebViewCookies.Private(null)
     if (!privateTabs.sweep()) for (ms in longArrayOf(1_500, 10_000)) ui.postDelayed({ privateTabs.sweep() }, ms)
@@ -123,7 +124,7 @@ internal fun MainActivity.closeAllTabs() {
     val keep = tabs.list.add("", select = false)
     switchTab(keep.id)
     for (t in tabs.list.tabs.toList()) if (t.id != keep.id) tabs.close(t.id)
-    tabs.persist(); updateTabButton(); privateEnded()
+    tabs.persist(); updateTabButton(); Reader.clear(); privateEnded()
 }
 
 internal fun MainActivity.updateTabButton() {

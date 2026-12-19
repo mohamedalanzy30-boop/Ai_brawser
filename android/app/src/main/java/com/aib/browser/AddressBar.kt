@@ -171,7 +171,7 @@ internal fun MainActivity.setBarCollapsed(c: Boolean) {
 }
 
 internal fun MainActivity.startEdit() {
-    urlEdit.setText(web.url?.takeUnless { StartPage.isStart(it) || it == errorPageFor } ?: ""); urlEdit.visibility = View.VISIBLE; addressText.parent.let { (it as View).visibility = View.INVISIBLE }
+    urlEdit.setText(web.url?.takeUnless { isAppPage(it) || it == errorPageFor } ?: ""); urlEdit.visibility = View.VISIBLE; addressText.parent.let { (it as View).visibility = View.INVISIBLE }
     siteBtn.visibility = View.GONE; starBtn.visibility = View.GONE
     clearBtn.visibility = if (urlEdit.text.isEmpty()) View.GONE else View.VISIBLE
     urlEdit.requestFocus(); urlEdit.selectAll()
@@ -192,15 +192,16 @@ internal fun MainActivity.showAddress(url: String?) {
     val u = Uri.parse(url ?: "")
     addressText.text = when {
         StartPage.isStart(url) -> "" // the hint shows instead: «ابحث أو اكتب عنواناً»
+        Reader.isReader(url) -> "وضع القراءة" + (Reader.siteOf(url)?.let { " · $it" } ?: "")
         u.host == null -> url ?: ""
         // Google's own results show the search words; any other host (evilgoogle.example) always shows its real name
         googleHost.matches(u.host!!) && u.path == "/search" -> (u.getQueryParameter("q") ?: u.host!!).take(80)
         else -> u.host!!.removePrefix("www.")
     }
-    lock.visibility = if (u.scheme == "https" && !StartPage.isStart(url)) View.VISIBLE else View.GONE
+    lock.visibility = if (u.scheme == "https" && !isAppPage(url)) View.VISIBLE else View.GONE
     val priv = isPrivate(web) // a private tab says so where the address is typed
     (if (priv) "علامة خاصة · ابحث أو اكتب عنواناً" else "ابحث أو اكتب عنواناً").let { if (addressText.hint != it) { addressText.hint = it; urlEdit.hint = it } }
-    val page = urlEdit.visibility != View.VISIBLE && (u.scheme == "https" || u.scheme == "http") && u.host != null && !StartPage.isStart(url)
+    val page = urlEdit.visibility != View.VISIBLE && (u.scheme == "https" || u.scheme == "http") && u.host != null && !isAppPage(url)
     siteBtn.visibility = if (page) View.VISIBLE else View.INVISIBLE; starBtn.visibility = if (page) View.VISIBLE else View.INVISIBLE
     if (page) updateStar()
     miniBar?.text = if (StartPage.isStart(url)) (if (priv) "علامة خاصة" else "صفحة جديدة") else addressText.text

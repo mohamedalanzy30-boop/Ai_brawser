@@ -109,6 +109,7 @@ internal fun MainActivity.showMenu() {
             Ui.Action(R.drawable.ic_history, "السجل", onClick = then { showHistory() }),
         ))
         Ui.Group(this, col, null).apply {
+            if (page) link("وضع القراءة") { dlg.dismiss(); openReader() }
             if (page) link("إعدادات هذا الموقع") { dlg.dismiss(); showSiteSettings() }
             if (page) link("الإشارات المرجعية", Bookmarks.load(this@showMenu).items.size.let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showBookmarks() }
             link("علامة خاصة جديدة") { dlg.dismiss(); newPrivateTab() }

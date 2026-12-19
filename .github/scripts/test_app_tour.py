@@ -53,6 +53,11 @@ def status_of(url, headers=None):
 
 s, h, b = get(B + "/p/home")
 expect(s == 200 and b"Next page" in b and h["Cache-Control"] == "no-store", "a page is served, never cached")
+s, h, b = get(B + "/p/article")
+expect(s == 200 and b"The tour bridge opens" in b and b"/img/article.svg" in b and b"SIDEBAR-TEXT" in b, "the article page for reading mode is served")
+s, h, b = get(B + "/img/article.svg", {"Referer": B + "/p/article"})
+expect(s == 200 and h["Content-Type"] == "image/svg+xml" and h["Cache-Control"] == "no-store" and b.startswith(b"<svg"), "the article's picture is an SVG, never cached")
+expect(t.seen("/img/article.svg")[-1]["referer"] == B + "/p/article", "the Referer of a picture request is recorded (the reading page's request has none)")
 s, h, b = get(B + "/r/js/on?t=1")
 expect(s == 200 and t.got("js") == ["on"], "a page's report is recorded")
 s, h, b = get(B + "/media/long.mp4", {"Range": "bytes=0-99"})

@@ -33,7 +33,8 @@ class TabManager(private val dir: File, private val listFile: File, private val 
     fun setHost(w: WebView, host: String?) { val id = byView[w] ?: return; if (host == null) hosts.remove(id) else hosts[id] = host }
     fun note(w: WebView, url: String?, title: String?) {
         val t = tabOf(w) ?: return
-        if (!url.isNullOrEmpty() && !url.startsWith("data:")) t.url = url
+        // a reading page lives in memory only: the tab keeps the address of the page it was made from, so a tab that sleeps or comes back after the app was stopped opens that page
+        if (!url.isNullOrEmpty() && !url.startsWith("data:") && !Reader.isReader(url)) t.url = url
         if (title != null) t.title = title
     }
 

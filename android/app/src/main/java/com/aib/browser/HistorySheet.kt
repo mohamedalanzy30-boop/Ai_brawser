@@ -16,7 +16,7 @@ import android.widget.LinearLayout
 
 /** Pages that are not visits: the start page, error pages, ad hosts, the adult-blocked page, pages that only got the "proxy not ready" explanation, and private tabs' pages. */
 internal fun MainActivity.recordHistory(view: android.webkit.WebView, url: String, title: String?) {
-    if (!isPrivate(view) && !StartPage.isStart(url) && url != errorPageFor && !ProxyNet.gate.blocksWeb && !isAdult(Uri.parse(url).host)) hist.record(url, title, ::isAd)
+    if (!isPrivate(view) && !isAppPage(url) && url != errorPageFor && !ProxyNet.gate.blocksWeb && !isAdult(Uri.parse(url).host)) hist.record(url, title, ::isAd)
 }
 
 /**

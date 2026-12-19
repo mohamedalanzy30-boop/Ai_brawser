@@ -55,6 +55,7 @@ REQS = []      # every request the page server saw
 REPORTS = []   # (time, key, value) sent by pages
 PROXIED = []   # (time, method, target) the proxy carried
 GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+ARTICLE_SVG = b"<svg xmlns='http://www.w3.org/2000/svg' width='600' height='300'><rect width='600' height='300' fill='#468'/></svg>"
 COOKIES = {"normal": "normal", "private": "private"}  # the values /cookie/set/<key> may set (the private-tab check)
 
 
@@ -70,6 +71,13 @@ def page(title, body):
 
 # the big button / link of a page (.blk) is at 30-52% of the page's height: the tour taps its middle
 BLK = (0.5, 0.41)
+
+ARTICLE = [
+    "The council voted on Tuesday to rebuild the old bridge, a project that has been argued over for nearly ten years. Engineers said the new crossing would carry twice the traffic.",
+    "Residents who live near the river were mostly in favour, although several asked who would pay for the diversions. A report from the transport office, published last week, put the total cost well below the first estimate.",
+    "Nobody at the meeting disputed that the old structure was unsafe, only how quickly it should be replaced. The mayor promised a public meeting in the autumn, where the plans and the timetable would be shown in full.",
+    "Work could start before the end of the spring, the council said, and the old bridge would stay open to walkers until the new one is ready, so that nobody has to take the long way round.",
+]
 
 PAGES = {
     "home": page("AIB Tour Home", "<h1>Tour home</h1><p>zebra one, zebra two and zebra three.</p>"
@@ -107,6 +115,15 @@ PAGES = {
     "short": page("AIB Tour Short", "<h1>Short film</h1><video id=v src='/media/clip360.mp4' controls playsinline preload=metadata loop "
                   "style='position:fixed;left:0;top:14vh;width:100vw;height:56.25vw;background:#000'></video>"
                   "<script>var v=document.getElementById('v');v.addEventListener('playing',function(){beacon('short','playing')})</script>"),
+    # reading mode: four paragraphs, a picture with its caption and a heading, between a menu, a sidebar and a footer
+    "article": page("AIB Tour Article | The Tour Site",
+                    "<nav><a href='/p/home'>Tour menu link</a> <a href='/p/two'>Another menu link</a></nav><main><article><h1>The tour bridge opens</h1>"
+                    f"<p>{ARTICLE[0]}</p><p>{ARTICLE[1]}</p>"
+                    "<figure><img src='/img/article.svg' width=600 height=300 alt='The tour bridge'><figcaption>The tour bridge at noon.</figcaption></figure>"
+                    f"<h2>What happens next</h2><p>{ARTICLE[2]}</p><p>{ARTICLE[3]}</p></article>"
+                    "<aside class=related><p>SIDEBAR-TEXT: more stories from around the tour site, long enough to be a paragraph of its own.</p></aside></main>"
+                    "<footer><p>FOOTER-TEXT: copyright of the tour site, long enough to look like a paragraph of its own text.</p></footer>"
+                    "<script>addEventListener('pageshow',function(e){beacon('pageshow','article'+(e.persisted?' (cache)':''))})</script>"),
     "dl": page("AIB Tour Download", "<h1>Download</h1><a class=blk style='background:#334155' href='/download/tour.txt'>Download a file</a>"),
     "white": page("AIB Tour White", "<h1>A white page</h1><p>With dark mode on for all sites this page is shown dark.</p>"),
     "proxied": page("AIB Tour Proxy", "<h1>Through the proxy</h1><script>beacon('proxied','shown')</script>"),
@@ -172,6 +189,8 @@ class PageServer(http.server.BaseHTTPRequestHandler):
                     print(f"  [server] holding the player's first request for {name} {wait} s", flush=True)
                     time.sleep(wait)
             return self.media(name, with_body)
+        if p == "/img/article.svg":
+            return self.send(200, ARTICLE_SVG, "image/svg+xml", with_body=with_body)
         if p == "/download/tour.txt":
             return self.send(200, b"hello from the app tour\n", "text/plain; charset=utf-8",
                              {"Content-Disposition": 'attachment; filename="tour.txt"'}, with_body)
@@ -979,6 +998,62 @@ def desktop_mode():
     if r and "Android" in ua0 and "Android" not in ua1 and "Mobile" not in ua1:
         return "PASS", f"phone UA had Android; desktop UA: {ua1[:90]}"
     raise Fail(f"after «نسخة سطح المكتب» the page was {'not reloaded' if not r else 'asked with UA ' + ua1[:120]}")
+
+
+@check("Reading mode (✨ menu): a page without an article says so; an article opens clean in the same tab and Back returns to the page")
+def reading_mode():
+    # a page that holds one short line: nothing to read, and the page stays
+    open_url(f"{BASE}/p/home", "/p/home")
+    time.sleep(1.5)
+    menu("وضع القراءة", exact=True)
+    said = wait_for("لا أجد مقالاً يصلح للقراءة", 8)
+    shot("reading mode: no article")
+    if not said:
+        raise Fail("on a page with one short line the app did not say it found no article: " + " | ".join(labels(dump())[:12]))
+    # a page with an article
+    t0 = open_url(f"{BASE}/p/article", "/p/article")
+    if not wait_got("pageshow", t0, 12, lambda v: v.startswith("article")):
+        raise Fail("the article page did not show")
+    t1 = time.time()
+    menu("وضع القراءة", exact=True)
+    # the reading page is the app's own: its address says so, and it asks the tour server for the picture only, with no Referer
+    # (the article page's own request for it carried one)
+    pic = wait_seen("/img/article.svg", t1, 15)
+    time.sleep(1.5)
+    nodes = dump()
+    bar_text = address_text(nodes)
+    shot("reading mode")
+    if not pic:
+        raise Fail("the reading page never asked for the article's picture; the address bar says «" + bar_text + "»; on screen: " + " | ".join(labels(nodes)[:15]))
+    if any(r["referer"] for r in pic):
+        raise Fail("the reading page asked for the picture with a Referer: " + pic[-1]["referer"])
+    if "وضع القراءة" not in bar_text:
+        raise Fail("the address bar does not say reading mode: «" + bar_text + "»")
+    seen_text = " ".join(labels(nodes))
+    exposed = "The tour bridge opens" in seen_text
+    leaked = [w for w in ("SIDEBAR-TEXT", "FOOTER-TEXT", "Tour menu link") if w in seen_text]
+    if leaked:
+        raise Fail("the reading page shows what the article page keeps around it: " + ", ".join(leaked))
+    # the font buttons are named for TalkBack; the tour taps one when the WebView exposes it
+    bigger = tap("تكبير الخط", 4, exact=True, desc_only=True, must=False) if exposed else None
+    t2 = time.time()
+    bar("رجوع")
+    again = wait_got("pageshow", t2, 12, lambda v: v.startswith("article"))
+    shot("back from reading mode")
+    if not again:
+        raise Fail("Back from the reading page did not show the article page again")
+    # a reading page is not a visit: the history lists the article page by its title, and nothing by the article's own heading
+    bar("السجل")
+    if not wait_for("السجل", 6, exact=True):
+        raise Fail("the history sheet did not open")
+    listed, as_reader = wait_for("AIB Tour Article", 4), visible("The tour bridge opens")
+    shot("history after reading mode")
+    home()
+    if not listed or as_reader:
+        raise Fail("the history " + ("does not list the article page" if not listed else "lists the reading page as a visit"))
+    return "PASS", ("no article: said so; article: the reading page asked for the picture without a Referer, the address bar says reading mode, "
+                    "the menu, sidebar and footer text are not on screen; Back showed the page again; the history has the page and not the reading page"
+                    + ("; text and the font button were on screen" if bigger else ("; the text was on screen" if exposed else "; the WebView did not expose the text to the dump")))
 
 
 @check("Ad blocking on a page")

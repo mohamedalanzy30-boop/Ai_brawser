@@ -95,6 +95,8 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         if (path == "rtcleak" && request.isForMainFrame) return rtcLeakPage { a.assets.open("rtcleak.html") }
         // the open-source licenses (plan 6.1): the list and each full text, as pages of their own
         if ((path == "licenses" || path.startsWith("licenses/")) && request.isForMainFrame) return Licenses.response(path) { a.assets.open("licenses/$it") }
+        // reading mode (✨ menu): an article the app made from the page, kept in memory under a random id; a main frame only
+        if (path.startsWith("${Reader.PATH}/") && request.isForMainFrame) return Reader.response(path)
         if (path.startsWith("thumb/")) {
             val f = java.io.File(a.hist.thumbDir, path.substringAfter("thumb/"))
             val fromStart = request.requestHeaders["Referer"]?.let { StartPage.isStart(it) } == true

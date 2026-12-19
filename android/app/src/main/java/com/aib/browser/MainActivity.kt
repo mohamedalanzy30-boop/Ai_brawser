@@ -352,7 +352,9 @@ class MainActivity : Activity() {
     @Volatile internal var mainTarget: String? = null
     internal fun online() = try { (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).activeNetwork != null } catch (e: Exception) { true }
     /** A site's page (not the start page, not an error page): what bookmarks, saving, printing and site settings act on. */
-    internal fun isWebPage(url: String?) = url != null && (url.startsWith("https://") || url.startsWith("http://")) && !StartPage.isStart(url) && url != errorPageFor
+    internal fun isWebPage(url: String?) = url != null && (url.startsWith("https://") || url.startsWith("http://")) && !StartPage.isStart(url) && !isAppPage(url) && url != errorPageFor
+    /** One of the app's own pages (start page, reading mode, licenses, leak test): never a site, so no bookmark, site settings, history or page picture. */
+    internal fun isAppPage(url: String?) = url != null && Uri.parse(url).host == ASSET_HOST
     internal fun showErrorPage(w: WebView, url: String, html: String) { errorLoading = true; w.loadDataWithBaseURL(url, html, "text/html", "utf-8", url) }
     /** Reload button / pull to refresh: an error page tries its address again (WebView's reload would only redraw the error). */
     internal fun reloadPage() { val e = errorPageFor; if (e != null && web.url == e) { errorPageFor = null; load(e) } else web.reload() }
@@ -388,6 +390,8 @@ class MainActivity : Activity() {
     private val tapAsset by lazy { try { asset("tapguard.js") } catch (e: Exception) { addLog("[AIB] tapguard.js missing: $e"); "" } }
     private fun tapJs() = tapAsset.replace("true /*AIB_POPUPS*/", on("popups").toString()).replace("'AIB_NONCE'", NONCE_JS)
     private val bundle by lazy { asset("ort/ort.webgpu.min.js") + "\n;" + asset("engine.js") }
+    /** assets/reader_extract.js: reading mode's extractor ([openReader] runs it in the page on screen); null when the file is missing */
+    internal val readerJs: String? by lazy { try { asset("reader_extract.js") } catch (e: java.io.IOException) { addLog("[AIB] reader_extract.js missing: $e"); null } }
     /** the engine as registered at document start, with the bridge's secret (the late fallback injection gets none: Bridge) */
     private val engineJs by lazy { bundle.replace("'AIB_NONCE'", NONCE_JS) }
     /** Engine + ONNX Runtime injected at document start into EVERY frame (also embedded players in iframes). */
