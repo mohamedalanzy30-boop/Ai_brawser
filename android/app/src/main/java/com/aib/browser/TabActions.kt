@@ -182,9 +182,11 @@ internal fun MainActivity.updateStar() {
     starBtn.contentDescription = if (on) "إزالة من الإشارات المرجعية" else "إضافة إلى الإشارات المرجعية"
 }
 
-internal fun MainActivity.showBookmarks() {
-    BrowseSheets.bookmarks(this, { Bookmarks.load(this) }, onOpen = { load(it) }, onRemove = { Bookmarks.save(this, Bookmarks.load(this).remove(it)); updateStar() }).show()
-}
+internal fun MainActivity.showBookmarks() { bookmarkSheet("").show() }
+/** one folder's sheet on its own */
+internal fun MainActivity.showBookmarkFolder(folder: String) { bookmarkSheet(folder).show() }
+private fun MainActivity.bookmarkSheet(folder: String) = BrowseSheets.bookmarks(this, { Bookmarks.load(this) },
+    save = { Bookmarks.save(this, it); updateStar() }, onOpen = { load(it) }, importFile = { importBookmarks() }, folder = folder)
 
 /* ======================= site settings and permissions ======================= */
 internal fun MainActivity.showSiteSettings() {

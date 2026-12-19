@@ -53,7 +53,8 @@ class A11yTest {
         File(app.filesDir, "saved").mkdirs(); File(app.filesDir, "saved/مقالة_1700000000000.mht").writeText("x")
         File(app.filesDir, "tabs.json").writeText("""{"cur":0,"tabs":[{"id":1,"u":"https://en.wikipedia.org/wiki/Video_super-resolution","t":"Video","d":$now},""" +
             """{"id":2,"u":"https://github.com/","t":"GitHub","d":${now - 1000}}]}""")
-        com.aib.browser.Bookmarks.save(app, com.aib.browser.BookmarkList().add("https://github.com/", "GitHub", now - 3000))
+        com.aib.browser.Bookmarks.save(app, com.aib.browser.BookmarkList().add("https://github.com/", "GitHub", now - 3000)
+            .add("https://ar.wikipedia.org/wiki/x", "ويكيبيديا", now - 2000, "قراءة"))
         // in memory only: ActionLog.init here would keep this test's folder for every later test (see AibAppStub)
         com.aib.browser.ActionLog.problem(com.aib.browser.ActionLog.Kind.FAIL, "تحميل الفيديو الحالي", "SecurityException: x")
         val dm = app.getSystemService(android.app.DownloadManager::class.java)
@@ -146,7 +147,8 @@ class A11yTest {
             "downloads" to { App.call(a, "showDownloads") }, "saved pages" to { App.call(a, "showSaved") },
             "continue watching" to { App.call(a, "showContinue") }, "tech log" to { App.call(a, "showLog") },
             "problems" to { App.call(a, "showProblems") }, "tabs" to { App.call(a, "showTabs"); Thread.sleep(500) },
-            "bookmarks" to { App.call(a, "showBookmarks") }, "site settings" to { App.call(a, "showSiteSettings") },
+            "bookmarks" to { App.call(a, "showBookmarks") }, "bookmark folder" to { App.call(a, "showBookmarkFolder", "قراءة") },
+            "site settings" to { App.call(a, "showSiteSettings") },
             "permission" to { App.call(a, "showPermissionPrompt", "meet.google.com", "الكاميرا", true, decide) },
             "permission, private tab" to { App.call(a, "showPermissionPrompt", "meet.google.com", "الكاميرا", false, decide) },
             "link menu" to { App.call(a, "showLinkMenu", "https://www.youtube.com/watch?v=abc") },
@@ -156,7 +158,7 @@ class A11yTest {
         App.call(a, "load", com.aib.browser.StartPage.URL, App.web(a), true); App.call(a, "showAddress", com.aib.browser.StartPage.URL)
         found += sheet(a, "menu on the start page") { App.call(a, "showMenu") }
         println("A11Y controls $checked")
-        assertTrue("screens without a control: $checked", checked.size == 22 && checked.values.all { it > 0 })
+        assertTrue("screens without a control: $checked", checked.size == 23 && checked.values.all { it > 0 })
         assertTrue(found.distinct().joinToString("\n"), found.isEmpty())
     }
 

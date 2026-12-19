@@ -181,6 +181,7 @@ internal fun MainActivity.showSettings() {
             }
             link("تصدير بياناتك إلى ملف") { dlg.dismiss(); exportData() }
             link("استيراد بياناتك من ملف") { dlg.dismiss(); importData() }
+            link("استيراد إشارات من متصفح آخر") { dlg.dismiss(); importBookmarks() }
         }
         Ui.Group(this, col, "محرك البحث", "محرّكا DuckDuckGo و Startpage لا يبنيان ملفاً عن عمليات بحثك.").segmented(engineLabels, engine()) { i -> prefs.edit().putInt("engine", i).apply() }
         Ui.Group(this, col, "بدون إنترنت").apply {

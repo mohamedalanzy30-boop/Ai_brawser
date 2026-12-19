@@ -83,7 +83,7 @@ class Shots {
             """{"id":2,"u":"https://www.youtube.com/watch?v=abc","t":"مراجعة جالكسي S25 الترا: هل يستحق الترقية؟","d":${now - 1000}},""" +
             """{"id":3,"u":"https://github.com/","t":"GitHub","d":${now - 2000}},{"id":4,"u":"https://ar.wikipedia.org/wiki/x","t":"","d":${now - 3000}}]}""")
         com.aib.browser.Bookmarks.save(app, com.aib.browser.BookmarkList()
-            .add("https://github.com/", "GitHub", now - 3000).add("https://ar.wikipedia.org/wiki/x", "تحسين دقة الفيديو - ويكيبيديا", now - 2000)
+            .add("https://github.com/", "GitHub", now - 3000).add("https://ar.wikipedia.org/wiki/x", "تحسين دقة الفيديو - ويكيبيديا", now - 2000, "قراءة")
             .add("https://en.wikipedia.org/wiki/Video_super-resolution", "Video super-resolution - Wikipedia", now - 1000))
         com.aib.browser.ActionLog.init(app)
         if (com.aib.browser.ActionLog.count() == 0) {

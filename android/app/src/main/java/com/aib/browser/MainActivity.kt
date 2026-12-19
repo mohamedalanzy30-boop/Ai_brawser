@@ -51,6 +51,8 @@ internal const val STORAGE_REQ = 44
 /** «تصدير بياناتك» / «استيراد من ملف»: the file the person picked (DataBackup.kt) */
 internal const val EXPORT_REQ = 45
 internal const val IMPORT_REQ = 46
+/** a bookmarks file another browser exported (47 is ROLE_REQ) */
+internal const val IMPORT_HTML_REQ = 48
 
 class MainActivity : Activity() {
     /** The WebView of the tab on screen (all tabs: [tabs]; every WebView is set up by [setupWebView]). */
@@ -693,6 +695,7 @@ class MainActivity : Activity() {
             data?.data?.takeIf { resultCode == RESULT_OK }?.let { if (requestCode == EXPORT_REQ) writeBackup(it) else readBackup(it) }
             return
         }
+        if (requestCode == IMPORT_HTML_REQ) { data?.data?.takeIf { resultCode == RESULT_OK }?.let { readBookmarksFile(it) }; return }
         if (requestCode == FILE_REQ) { fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data)); fileCallback = null; return }
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
     }

@@ -51,17 +51,92 @@ object BrowseSheets {
             }
         }
 
-    /** Bookmarks: tap opens, long press removes. */
-    fun bookmarks(a: Activity, load: () -> BookmarkList, onOpen: (String) -> Unit, onRemove: (String) -> Unit): Ui.Sheet {
+    /**
+     * Bookmarks: the folders (each opens a sheet of its own), then the bookmarks outside any folder. A tap opens the page; a
+     * long press offers «نقل إلى مجلد», «إعادة تسمية» and «حذف». [save] stores a changed list; [importFile] asks for a file
+     * another browser exported. [folder] "": the top level; otherwise that folder's sheet, over [parent] (refreshed when it closes).
+     */
+    fun bookmarks(a: Activity, load: () -> BookmarkList, save: (BookmarkList) -> Unit, onOpen: (String) -> Unit, importFile: () -> Unit,
+                  folder: String = "", parent: Ui.Sheet? = null): Ui.Sheet {
         var sheet: Ui.Sheet? = null
-        sheet = Ui.sheet(a, "الإشارات المرجعية") { col, dlg ->
-            val items = load().items
-            if (items.isEmpty()) { Ui.empty(a, col, "اضغط ☆ في شريط العنوان لحفظ الصفحة هنا."); return@sheet }
-            val g = Ui.Group(a, col, null, "اضغط مطولاً للحذف.")
-            for (b in items) g.entry(b.title, host(b.url), "") { dlg.dismiss(); onOpen(b.url) }
-                .setOnLongClickListener { ActionLog.run("حذف إشارة مرجعية") { onRemove(b.url); sheet?.refresh() }; true }
+        val change: (BookmarkList) -> Unit = { l -> save(l); sheet?.refresh() }
+        sheet = Ui.sheet(a, folder.ifEmpty { "الإشارات المرجعية" }) { col, dlg ->
+            val list = load()
+            val items = if (folder.isEmpty()) list.items.filter { it.folder.isEmpty() } else list.inFolder(folder)
+            val folders = if (folder.isEmpty()) list.folders() else emptyList()
+            if (folders.isNotEmpty()) {
+                val g = Ui.Group(a, col, "المجلدات", "اضغط مطولاً على مجلد لإعادة تسميته أو حذفه.")
+                for (f in folders) g.link(f, "${list.inFolder(f).size}") { bookmarks(a, load, save, onOpen, importFile, f, sheet).show() }
+                    .setOnLongClickListener { folderMenu(a, f, load, change); true }
+            }
+            when {
+                list.items.isEmpty() -> Ui.empty(a, col, "اضغط ☆ في شريط العنوان لحفظ الصفحة هنا.")
+                items.isEmpty() -> if (folder.isNotEmpty()) Ui.empty(a, col, "لا شيء في هذا المجلد.")
+                else -> {
+                    val g = Ui.Group(a, col, if (folders.isEmpty()) null else "بلا مجلد", "اضغط مطولاً لنقل الإشارة إلى مجلد أو إعادة تسميتها أو حذفها.")
+                    for (b in items) g.entry(b.title, host(b.url), "") { dlg.dismiss(); parent?.dialog?.dismiss(); onOpen(b.url) }
+                        .setOnLongClickListener { bookmarkMenu(a, b, load, change); true }
+                }
+            }
+            if (folder.isEmpty()) Ui.Group(a, col, null, "ملف HTML يصدّره متصفح الحاسوب (Chrome أو Edge أو Firefox أو Safari) من مدير الإشارات. تُضاف الإشارات إلى ما عندك ولا يُحذف شيء.")
+                .action("استيراد إشارات من متصفح آخر") { dlg.dismiss(); importFile() }
+            else Ui.Group(a, col, null, "حذف المجلد لا يحذف إشاراته: تبقى خارج أي مجلد.").apply {
+                action("إعادة تسمية المجلد") { renameFolder(a, folder, load, change) { dlg.dismiss() } }
+                action("حذف المجلد", Ui.RED) { dropFolder(a, folder, load, change) { dlg.dismiss() } }
+            }
         }
+        if (parent != null) sheet.dialog.setOnDismissListener { parent.refresh() }
         return sheet
+    }
+
+    private fun alert(a: Activity) = android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+
+    /** a list of choices; each is logged by its name */
+    private fun choose(a: Activity, title: String, choices: List<Pair<String, () -> Unit>>) {
+        alert(a).setTitle(title).setItems(choices.map { it.first }.toTypedArray()) { _, w -> ActionLog.run(choices[w].first) { choices[w].second() } }.show()
+    }
+
+    /** One line of text; [done] gets it trimmed, when it is not empty. */
+    private fun ask(a: Activity, title: String, value: String, hint: String, ok: String, done: (String) -> Unit) {
+        val e = android.widget.EditText(a).apply {
+            setText(value); this.hint = hint; contentDescription = hint; setSingleLine(); setSelection(text.length)
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG; minHeight = Ui.dp(a, 48)
+        }
+        val box = android.widget.FrameLayout(a).apply { setPadding(Ui.dp(a, 20), Ui.dp(a, 8), Ui.dp(a, 20), 0); addView(e) }
+        val d = alert(a).setTitle(title).setView(box).setNegativeButton("إلغاء", null)
+            .setPositiveButton(ok) { _, _ -> e.text.toString().trim().takeIf { it.isNotEmpty() }?.let { t -> ActionLog.run(title) { done(t) } } }.create()
+        d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        d.show(); e.requestFocus()
+    }
+
+    /** Long press on a bookmark. */
+    private fun bookmarkMenu(a: Activity, b: Bookmark, load: () -> BookmarkList, change: (BookmarkList) -> Unit) = choose(a, b.title, listOf(
+        "نقل إلى مجلد" to { pickFolder(a, b, load, change) },
+        "إعادة تسمية" to { ask(a, "إعادة تسمية الإشارة", b.title, "اسم الإشارة", "حفظ") { change(load().rename(b.url, it.take(TITLE_MAX))) } },
+        "حذف" to { change(load().remove(b.url)) }))
+
+    private const val TITLE_MAX = 300
+
+    /** the other folders, out of any folder (when in one), or a new one */
+    private fun pickFolder(a: Activity, b: Bookmark, load: () -> BookmarkList, change: (BookmarkList) -> Unit) {
+        val others = load().folders().filter { it != b.folder }
+        choose(a, "نقل إلى مجلد", others.map { f -> f to { change(load().move(b.url, f)) } } +
+            listOfNotNull(if (b.folder.isNotEmpty()) "بلا مجلد" to { change(load().move(b.url, "")) } else null) +
+            ("مجلد جديد…" to { ask(a, "مجلد جديد", "", "اسم المجلد", "نقل") { change(load().move(b.url, it)) } }))
+    }
+
+    /** Long press on a folder. */
+    private fun folderMenu(a: Activity, f: String, load: () -> BookmarkList, change: (BookmarkList) -> Unit) = choose(a, f, listOf(
+        "إعادة تسمية المجلد" to { renameFolder(a, f, load, change) {} },
+        "حذف المجلد" to { dropFolder(a, f, load, change) {} }))
+
+    /** a name of a folder that exists already merges the two */
+    private fun renameFolder(a: Activity, f: String, load: () -> BookmarkList, change: (BookmarkList) -> Unit, after: () -> Unit) =
+        ask(a, "إعادة تسمية المجلد", f, "اسم المجلد", "حفظ") { change(load().renameFolder(f, it)); after() }
+
+    private fun dropFolder(a: Activity, f: String, load: () -> BookmarkList, change: (BookmarkList) -> Unit, after: () -> Unit) {
+        alert(a).setTitle("حذف المجلد «\u2068$f\u2069»؟").setMessage("تبقى إشاراته في الإشارات المرجعية خارج أي مجلد.")
+            .setNegativeButton("إلغاء", null).setPositiveButton("حذف") { _, _ -> ActionLog.run("حذف مجلد إشارات") { change(load().dropFolder(f)); after() } }.show()
     }
 
     /** What the toggles show when a site has no rule of its own: the global settings. */

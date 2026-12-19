@@ -70,6 +70,61 @@ internal fun MainActivity.importData() {
     } catch (e: ActivityNotFoundException) { snack("لا يوجد في الجوال تطبيق لاختيار الملف") }
 }
 
+/** Bookmarks another browser exported (an HTML file, [BookmarksHtml]): the phone's file picker, then [readBookmarksFile]. */
+internal fun MainActivity.importBookmarks() {
+    try {
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/html", "text/plain", "application/octet-stream")), IMPORT_HTML_REQ)
+    } catch (e: ActivityNotFoundException) { snack("لا يوجد في الجوال تطبيق لاختيار الملف") }
+}
+
+/** Off the main thread: an export with icons is many MB, and a cloud drive can take a while. */
+internal fun MainActivity.readBookmarksFile(uri: Uri) = Thread({
+    val r = try {
+        contentResolver.openInputStream(uri)?.use { BookmarksHtml.read(java.io.InputStreamReader(it, Charsets.UTF_8)) }
+    } catch (e: Exception) { addLog("[AIB] bookmarks import: cannot read the file: $e"); null }
+    runOnUiThread {
+        when {
+            r == null -> snack("تعذّرت قراءة الملف")
+            r.notBookmarks -> snack("هذا ليس ملف إشارات مرجعية من متصفح")
+            r.bookmarks.isEmpty() -> snack("لا توجد في الملف إشارات لصفحات ويب")
+            else -> confirmBookmarks(r)
+        }
+    }
+}, "aib-bookmarks-import").start()
+
+private fun MainActivity.confirmBookmarks(r: BookmarksHtml.Read) {
+    if (isFinishing || isDestroyed) return
+    val mine = Bookmarks.load(this)
+    val pages = r.bookmarks.distinctBy { BookmarkList.key(it.url) }
+    val already = pages.count { mine.contains(it.url) }
+    val added = mine.addMissing(r.bookmarks, Backup.BOOKMARKS_MAX).items.size - mine.items.size
+    if (added == 0 && already == pages.size) { snack("كل إشارات الملف موجودة عندك"); return }
+    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        .setTitle("استيراد الإشارات المرجعية؟")
+        .setMessage("• الإشارات في الملف: ${r.bookmarks.size}\n" +
+            (if (r.folders > 0) "• المجلدات: ${r.folders}\n" else "") +
+            (if (already > 0) "• موجودة عندك من قبل: $already\n" else "") +
+            (if (r.skipped > 0) "• روابط ليست صفحات ويب ولا تُستورد: ${r.skipped}\n" else "") +
+            "• تُضاف: $added\n" +
+            (if (added < pages.size - already) "\nيبقى في الجوال ${Backup.BOOKMARKS_MAX} إشارة على الأكثر: إشاراتك كلها ثم الأحدث من الملف.\n" else "") +
+            (if (r.tooBig) "\nالملف كبير جداً، فقُرئ أوله فقط.\n" else "") +
+            "\nلا يُحذف شيء من إشاراتك. المجلد الذي داخل مجلد يصير مجلداً واحداً باسم مساره.")
+        .setNegativeButton("إلغاء", null)
+        .setPositiveButton("استيراد") { _, _ -> addBookmarks(r) }
+        .show()
+}
+
+internal fun MainActivity.addBookmarks(r: BookmarksHtml.Read) {
+    val before = Bookmarks.load(this)
+    val after = before.addMissing(r.bookmarks, Backup.BOOKMARKS_MAX)
+    Bookmarks.save(this, after); updateStar()
+    val n = after.items.size - before.items.size
+    addLog("[AIB] bookmarks import: $n added of ${r.bookmarks.size}, ${r.folders} folders, ${r.skipped} not web pages${if (r.tooBig) ", file cut" else ""}")
+    snack("أُضيفت الإشارات: $n", "عرض") { showBookmarks() }
+}
+
 /** Off the main thread: a cloud drive can take a while to take the file. */
 internal fun MainActivity.writeBackup(uri: Uri) = Thread({
     val ok = try {
