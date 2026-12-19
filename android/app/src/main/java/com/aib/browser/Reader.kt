@@ -184,13 +184,15 @@ internal object Reader {
     private fun sha256(s: String) = "'sha256-" + java.util.Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))) + "'"
     /** what the page may load: its one script and one style by hash, pictures from the web, nothing else */
     internal val CSP = "default-src 'none'; img-src https: http:; style-src ${sha256(STYLE)}; script-src ${sha256(SCRIPT)}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    /** the same policy for the <meta> tag: a meta tag ignores frame-ancestors and logs an error for it on every page, so it carries the rest */
+    internal val CSP_META = CSP.replace("; frame-ancestors 'none'", "")
 
     private fun esc(s: String) = TextUtils.htmlEncode(s)
 
     internal fun html(a: Article): String {
         val sb = StringBuilder(8_192 + a.blocks.size * 64)
         sb.append("<!doctype html>\n<html${if (a.lang.isNotEmpty()) " lang=\"${esc(a.lang)}\"" else ""} data-t=\"d\"><head><meta charset=\"utf-8\">")
-        sb.append("<meta http-equiv=\"Content-Security-Policy\" content=\"$CSP\"><meta name=\"referrer\" content=\"no-referrer\">")
+        sb.append("<meta http-equiv=\"Content-Security-Policy\" content=\"$CSP_META\"><meta name=\"referrer\" content=\"no-referrer\">")
         sb.append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${esc(a.title)}</title><style>$STYLE</style><script>$SCRIPT</script></head><body>")
         sb.append("<div class=\"bar\" lang=\"ar\" dir=\"rtl\"><a href=\"${esc(a.origin)}\" rel=\"noreferrer\">الصفحة الأصلية</a>")
         sb.append("<button type=\"button\" data-act=\"-\" aria-label=\"تصغير الخط\">A−</button><button type=\"button\" data-act=\"+\" aria-label=\"تكبير الخط\">A+</button>")

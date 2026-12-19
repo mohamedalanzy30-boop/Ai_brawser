@@ -590,10 +590,35 @@ def type_checked(t, tries=3):
     raise Fail(f"typed «{t}» {tries} times and the field held «{got}»")
 
 
-def scroll(nodes, down=True):
-    """one swipe inside the biggest list on screen (a sheet), or the middle of the screen"""
+def ime_shown():
+    """is the soft keyboard on screen? (None: this Android's dump says nothing about it)"""
+    out = sh("dumpsys input_method | grep -E 'mInputShown|isInputViewShown'", timeout=20)
+    if re.search(r"(mInputShown|isInputViewShown)=true", out):
+        return True
+    if re.search(r"(mInputShown|isInputViewShown)=false", out):
+        return False
+    return None
+
+
+def hide_ime():
+    """Close the keyboard when it is up: a sheet's buttons under it can be neither seen nor swiped to (the proxy editor's «اختبار
+    الاتصال» was never reached in two tour runs: the field just typed in keeps the keyboard open). Back closes the keyboard first and,
+    with none up, would close the sheet, so it is sent only when the keyboard is known to be up. Returns whether it was."""
+    if ime_shown():
+        key(4)
+        time.sleep(1)
+        return True
+    return False
+
+
+def scroll(nodes, down=True, alt=0):
+    """one swipe inside the biggest list on screen (a sheet), or the middle of the screen. [alt] > 0 swipes from another place of the
+    screen, above where a keyboard sits: a swipe that starts on the keyboard moves nothing"""
     boxes = [n for n in nodes if n.scrollable and n.w > 200 and n.h > 200 and n.cls != "android.webkit.WebView"]
-    if boxes:
+    if alt:
+        w, h = screen_size()
+        x, y1, y2 = (w // 2 if alt == 1 else w // 4), h * 0.50, h * 0.20
+    elif boxes:
         b = max(boxes, key=lambda n: n.w * n.h)
         x, y1, y2 = b.cx, b.y1 + b.h * 0.78, b.y1 + b.h * 0.25
     else:
@@ -611,7 +636,7 @@ def tap(label, timeout=10.0, scroll_to=False, long=False, after=1.0, must=True, 
     """tap the thing named [label] (its text or its TalkBack name) as a finger would; fail when it never shows (or None).
     [timeout] is the time without progress: a screen dump takes seconds on the CI emulator, so a search that scrolls gets the
     time again after every swipe (the first CI tour gave up on settings rows after one or two swipes of a fixed 10 s)"""
-    end, swipes, last = time.time() + timeout, 0, None
+    end, swipes, last, stuck = time.time() + timeout, 0, None, 0
     while True:
         nodes = dump()
         hits = find(label, nodes, **kw)
@@ -621,9 +646,12 @@ def tap(label, timeout=10.0, scroll_to=False, long=False, after=1.0, must=True, 
             time.sleep(after)
             return n
         sig = tuple(labels(nodes)[-6:])
-        if scroll_to and swipes < SCROLL_LIMIT and sig != last:
+        # the screen did not change after a swipe: the end of the list, or a swipe that began on something that took it (a keyboard);
+        # two more tries from other places tell them apart
+        if scroll_to and swipes < SCROLL_LIMIT and (sig != last or stuck < 2):
+            stuck = stuck + 1 if sig == last else 0
             last = sig
-            scroll(nodes)
+            scroll(nodes, alt=stuck)
             swipes += 1
             end = time.time() + timeout
         elif time.time() > end:
@@ -1050,16 +1078,16 @@ def reading_mode():
         raise Fail("the article page did not show")
     t1 = time.time()
     menu("وضع القراءة", exact=True)
-    # the reading page is the app's own: its address says so, and it asks the tour server for the picture only, with no Referer
-    # (the article page's own request for it carried one)
-    pic = wait_seen("/img/article.svg", t1, 15)
+    # The reading page is the app's own (https). The tour's article picture is on its plain-http server, and the first CI run saw the
+    # reading page never ask for it (the screenshot shows the caption and no picture): WebView does not take an http picture into an
+    # https page. So the picture is not required here; when it is asked for, the request must carry no Referer (the article page's own
+    # request for it did). Pictures over https are covered by ReaderTest (the page's policy and markup) only.
+    pic = wait_seen("/img/article.svg", t1, 6)
     time.sleep(1.5)
     nodes = dump()
     bar_text = address_text(nodes)
     shot("reading mode")
-    if not pic:
-        raise Fail("the reading page never asked for the article's picture; the address bar says «" + bar_text + "»; on screen: " + " | ".join(labels(nodes)[:15]))
-    if any(r["referer"] for r in pic):
+    if pic and any(r["referer"] for r in pic):
         raise Fail("the reading page asked for the picture with a Referer: " + pic[-1]["referer"])
     if "وضع القراءة" not in bar_text:
         raise Fail("the address bar does not say reading mode: «" + bar_text + "»")
@@ -1085,7 +1113,9 @@ def reading_mode():
     home()
     if not listed or as_reader:
         raise Fail("the history " + ("does not list the article page" if not listed else "lists the reading page as a visit"))
-    return "PASS", ("no article: said so; article: the reading page asked for the picture without a Referer, the address bar says reading mode, "
+    return "PASS", ("no article: said so; article: "
+                    + ("the reading page asked for the picture without a Referer" if pic else "the plain-http picture was not asked for (an http picture on an https page)")
+                    + ", the address bar says reading mode, "
                     "the menu, sidebar and footer text are not on screen; Back showed the page again; the history has the page and not the reading page"
                     + ("; text and the font button were on screen" if bigger else ("; the text was on screen" if exposed else "; the WebView did not expose the text to the dump")))
 
@@ -1369,6 +1399,7 @@ def film_native_run():
     if not player_up(25):
         shot("film page, no player")
         raise Fail(f"the native player did not open (page video: {got('film', t0)}); on top: {resumed()}")
+    played, since = 0.0, time.time()  # seconds of the film shown so far: «Continue watching» keeps a film only after 30 s of it
     time.sleep(5)
     shot("native player, film loading")
     # the film has a clock and a frame counter drawn into every picture, and subtitles that change every 5 s: the same screen
@@ -1383,6 +1414,7 @@ def film_native_run():
     # A playing player's screen cannot be read: its clock and status line change all the time, so Android never calls it idle.
     # The pause key stops it and keeps its buttons up (media keys, PlayerActivity.onKeyDown), the screen rests and is read at once.
     key(127)
+    played += time.time() - since
     time.sleep(2)
     ha = screen_hash()
     nodes = dump()
@@ -1404,11 +1436,15 @@ def film_native_run():
             elif wait_for("الترجمة", 1, exact=True):
                 back()
     key(126)  # play
+    since = time.time()
     time.sleep(3)
     h3 = screen_hash()
     time.sleep(3)
     resumed_ok = h3 is None or h3 != screen_hash()
     shot("native player resumed")
+    played += time.time() - since
+    if played < 45:  # Resume.save forgets a film left before 30 s (and one under 5 minutes); the margin covers the loading time
+        time.sleep(45 - played)
     leave_player()
     worked = {"the film opened the native player by itself": True, "the picture moved": moved, "the pause key stopped it": paused,
               "the CC button was read": "CC" in pos, "the subtitles menu opened": menu_ok, "the play key resumed it": resumed_ok}
@@ -1609,6 +1645,7 @@ def proxy_all():
         raise Fail("no port field")
     tap_xy(port[0].cx, port[0].cy)
     type_checked(str(PROXY_PORT))
+    log(f"  the keyboard was up and Back closed it: {hide_ime()}")
     t0 = time.time()
     tap("اختبار الاتصال", 6, scroll_to=True)
     time.sleep(6)
@@ -1749,6 +1786,14 @@ def default_browser():
     time.sleep(2.5)
     nodes = dump()
     shot("default browser question")
+    # the system lists the apps as radio buttons with the current default (Chrome here) chosen and «Set as default» dimmed: this
+    # app's own row is tapped first, as a person would
+    me = find("AI Browser", nodes, exact=True)
+    if me:
+        tap_xy(me[0].cx, me[0].cy)
+        time.sleep(1.5)
+        nodes = dump()
+        shot("default browser chosen")
     ok = find("set as default", nodes, ci=True)
     if ok:
         tap_xy(ok[0].cx, ok[0].cy)

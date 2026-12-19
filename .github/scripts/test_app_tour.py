@@ -171,20 +171,24 @@ class FakeClock:
         cls.now += s
 
 
-def scroll_search(row_at, dump_cost, timeout=10.0, list_ends=10 ** 6):
-    """a sheet whose «the row» shows after [row_at] swipes; the list stops moving after [list_ends] swipes"""
-    state = {"swipes": 0, "taps": []}
+def scroll_search(row_at, dump_cost, timeout=10.0, list_ends=10 ** 6, alt_needed=False):
+    """a sheet whose «the row» shows after [row_at] swipes; the list stops moving after [list_ends] swipes. [alt_needed]: a swipe
+    from the sheet's own place moves nothing (it starts on a keyboard); only one from another place (alt > 0) does"""
+    state = {"swipes": 0, "moved": 0, "taps": [], "alts": []}
 
     def fake_dump(tries=3):
         FakeClock.now += dump_cost
-        n = min(state["swipes"], list_ends)
+        n = min(state["moved"], list_ends)
         rows = [node(text=f"label {n}-{i}") for i in range(6)]
-        if state["swipes"] >= row_at:
+        if state["moved"] >= row_at:
             rows.append(node(text="the row", bounds="[0,0][100,100]"))
         return rows
 
-    def fake_scroll(nodes, down=True):
+    def fake_scroll(nodes, down=True, alt=0):
         state["swipes"] += 1
+        state["alts"].append(alt)
+        if alt or not alt_needed:
+            state["moved"] += 1
         FakeClock.now += 1.4
 
     real = (t.time, t.dump, t.scroll, t.tap_xy)
@@ -204,7 +208,32 @@ expect(st["taps"] and not msg, "a row nine swipes down is found although every s
 st, msg = scroll_search(row_at=30, dump_cost=1.0)
 expect(not st["taps"] and "not on screen" in msg and st["swipes"] == t.SCROLL_LIMIT, "a row that never comes stops at the swipe limit and says so")
 st, msg = scroll_search(row_at=99, dump_cost=1.0, list_ends=4)
-expect(not st["taps"] and "not on screen" in msg and 4 <= st["swipes"] <= 6, "at the end of the list (the screen stops changing) the search ends, it does not swipe on")
+expect(not st["taps"] and "not on screen" in msg and 4 <= st["swipes"] <= 8, "at the end of the list (the screen stops changing) the search ends, it does not swipe on")
+expect(st["alts"][-2:] == [1, 2], "before it gives up on a screen that stopped changing, it swipes from two other places of the screen")
+st, msg = scroll_search(row_at=2, dump_cost=1.0, alt_needed=True)
+expect(st["taps"] and not msg and 1 in st["alts"], "a swipe that begins on a keyboard moves nothing: the search swipes again from another place and finds the row")
+
+
+# ------------------------------------------------------------------------------------------------ the keyboard
+def keyboard(dump_text):
+    """hide_ime() with a phone whose input method service prints [dump_text]"""
+    keys = []
+    real = (t.sh, t.key, t.time)
+    t.sh = lambda cmd, timeout=60: dump_text
+    t.key = lambda k: keys.append(k)
+    t.time = FakeClock
+    try:
+        return t.hide_ime(), keys
+    finally:
+        t.sh, t.key, t.time = real
+
+
+was, keys = keyboard("  mShowRequested=true mInputShown=true\n")
+expect(was is True and keys == [4], "a keyboard that is up is closed with Back")
+was, keys = keyboard("  mShowRequested=false mInputShown=false\n")
+expect(was is False and not keys, "no keyboard: Back is not sent (it would close the sheet)")
+was, keys = keyboard("")
+expect(was is False and not keys, "a phone that prints nothing about the keyboard: Back is not sent")
 
 
 # ------------------------------------------------------------------------------------------------ typing that is read back

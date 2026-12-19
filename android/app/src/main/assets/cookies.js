@@ -9,11 +9,24 @@
     '.cookie-banner', '.cookie-consent', '.cookie-notice', '#cookie-banner', '#cookie-consent', '#cookie-notice', '#cookieConsent', '.cookieConsent',
     'div[aria-label="cookieconsent"]', 'div[class*="CookieConsent"]', 'div[id*="cookie-consent"]', 'div[class*="cookie-consent"]']
   var css = SEL.join(',') + '{display:none!important;visibility:hidden!important}'
+  // a constructed stylesheet first: a page whose Content-Security-Policy has a strict style-src refuses a <style> element (and logs an error
+  // for it) but not this, so the banner is hidden there too. Without it (an old WebView) the <style> element, as before.
+  var sheet = null
   function addCss () {
+    try {
+      if (typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in document) {
+        sheet = new CSSStyleSheet(); sheet.replaceSync(css)
+        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]); return
+      }
+    } catch (e) { sheet = null }
     var r = document.head || document.documentElement; if (!r) return setTimeout(addCss, 30)
     var s = document.createElement('style'); s.textContent = css; r.appendChild(s)
   }
   addCss()
+  // a page that sets document.adoptedStyleSheets itself replaces the whole list: put ours back
+  function keepCss () {
+    try { if (sheet && document.adoptedStyleSheets.indexOf(sheet) < 0) document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]) } catch (e) {}
+  }
   // banners lock scrolling with classes/inline styles on <html>/<body>
   var LOCK = /(cookie|consent|didomi|onetrust|cmp|sp-message|qc-cmp)/i
   function unlock () {
@@ -23,5 +36,5 @@
       if (el.style.overflow === 'hidden' && document.querySelector(SEL.join(','))) el.style.overflow = ''
     })
   }
-  var n = 0, t = setInterval(function () { unlock(); if (++n > 20) clearInterval(t) }, 500)
+  var n = 0, t = setInterval(function () { unlock(); keepCss(); if (++n > 20) clearInterval(t) }, 500)
 })()
