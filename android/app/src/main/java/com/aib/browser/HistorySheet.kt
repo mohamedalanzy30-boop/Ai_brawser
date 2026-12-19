@@ -21,11 +21,12 @@ internal fun MainActivity.recordHistory(view: android.webkit.WebView, url: Strin
 
 /**
  * Copies the top of the page as it is on screen (PixelCopy: the GPU scales it, nothing is re-drawn, so it costs about
- * a millisecond and does not touch the video upscaler). Pages still loading, video in full screen, PiP, the native player and private tabs are skipped.
+ * a millisecond and does not touch the video upscaler). Pages still loading, video in full screen, PiP, the native player, private tabs and
+ * a page with the find bar open (it sits over the top of the page, where the picture is taken, and would be in it) are skipped.
  */
 internal fun MainActivity.captureThumb() {
     val url = web.url ?: return
-    if (!isWebPage(url) || customView != null || nativeOpen || web.progress < 100 || web.width == 0 || web.height == 0) return
+    if (!isWebPage(url) || customView != null || nativeOpen || findBar != null || web.progress < 100 || web.width == 0 || web.height == 0) return
     if (isInPictureInPictureMode || isAd(Uri.parse(url).host) || isPrivate(web)) return
     val loc = IntArray(2); web.getLocationInWindow(loc)
     var w = web.width; var h = (w * History.THUMB_RATIO).toInt()
