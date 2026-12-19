@@ -348,6 +348,64 @@ jobs:
           path: ${{ runner.temp }}/selftest/
           if-no-files-found: ignore
 
+  # the app as a person uses it, on a phone-sized emulator: typed addresses, taps on pages and buttons, menus, settings,
+  # the native player, the proxy, the system's file picker and share sheet (.github/scripts/app-tour.py). Each feature
+  # is a check with its reason in the run summary; screenshots are in the artifact and, as base64, in the job log.
+  app-tour:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with: { distribution: temurin, java-version: '25' }
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with: { validate-wrappers: true }
+      # as in selftest-emulator: no models or full lists here; the ad host of the tour's ad page is on the stand-in list
+      - name: Stand-in page assets
+        run: |
+          mkdir -p android/app/src/main/assets/ort
+          : > android/app/src/main/assets/ort/ort.webgpu.min.js
+          printf 'doubleclick.net\nad.doubleclick.net\n' > android/app/src/main/assets/adhosts.txt
+      - name: Build x86_64 debug APK
+        working-directory: android
+        run: ./gradlew --no-daemon :browser-core:assembleDebug -Pabi=x86_64 -Pvc=${{ github.run_number }}
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # the tour's films, made from the self-test clip: a long one (over 10 minutes, so it opens the native player by
+      # itself and is kept in «أكمل المشاهدة»), the short clip, and Arabic subtitles
+      - name: Tour films
+        run: |
+          command -v ffmpeg > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
+          M="$RUNNER_TEMP/tourmedia"; mkdir -p "$M"
+          cp android/app/src/main/assets/selftest/clip360.mp4 "$M/"
+          ffmpeg -v error -stream_loop 79 -i "$M/clip360.mp4" -f lavfi -i "sine=frequency=440:duration=640" -map 0:v -map 1:a \
+            -c:v copy -c:a aac -b:a 32k -shortest -movflags +faststart "$M/long.mp4"
+          { echo WEBVTT; echo; for i in $(seq 0 5 595); do
+              printf '%02d:%02d.500 --> %02d:%02d.000\nترجمة الجولة %d\n\n' $((i / 60)) $((i % 60)) $(((i + 4) / 60)) $(((i + 4) % 60)) "$i"
+            done; } > "$M/tour.vtt"
+          ls -la "$M"; head -n 8 "$M/tour.vtt"
+      - name: Tour the app on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 .github/scripts/app-tour.py android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/tour" "$RUNNER_TEMP/tourmedia"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        continue-on-error: true
+        with:
+          name: app-tour
+          path: ${{ runner.temp }}/tour/
+          if-no-files-found: ignore
+
   # page engine tests (engine-tests.yml, which also runs on its own for changes to the page scripts); here before a manual release
   engine-tests:
     if: github.event_name == 'workflow_dispatch'
@@ -355,13 +413,13 @@ jobs:
 
   # the phone download: only when Basil runs the workflow by hand (Actions -> Build Android APK -> Run workflow); pushes and pull
   # requests only check that the app builds. Published only when every check of the run passed (the build job with its unit
-  # tests, lint and release build, the UI harness, the emulator self-test, the engine tests) and the debug APK was built,
+  # tests, lint and release build, the UI harness, the emulator self-test, the app tour, the engine tests) and the debug APK was built,
   # verified (apksigner) and uploaded. A run from main replaces `latest`, the phone download; a run from any other branch
   # replaces `preview` and leaves `latest` alone (plan 1.3). The only job with write access, and it runs no code from the
   # repository.
   release:
-    needs: [build, ui-harness, selftest-emulator, engine-tests]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.build.result == 'success' && needs.build.outputs.apk == 'success' && needs.ui-harness.result == 'success' && needs.selftest-emulator.result == 'success' && needs.engine-tests.result == 'success' }}
+    needs: [build, ui-harness, selftest-emulator, app-tour, engine-tests]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.build.result == 'success' && needs.build.outputs.apk == 'success' && needs.ui-harness.result == 'success' && needs.selftest-emulator.result == 'success' && needs.app-tour.result == 'success' && needs.engine-tests.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # usually under a minute
     permissions:
