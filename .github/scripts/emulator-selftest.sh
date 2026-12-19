@@ -66,6 +66,11 @@ webtest() { # <label> [more am arguments]
   adb shell am start -W -n "$PKG/.ShellStart" --ez aib_webtest true "$@" > /dev/null
   said() { adb logcat -d -v raw -s AIBWebTest:V | grep -q "webtest $1"; }
   for ((t = 0; t < 60; t++)); do said "ready" && break; sleep 1; done
+  # which of Google Play services' content providers the app holds when the page is up: Android kills an app that holds one
+  # (stable) when the process serving it dies, as happened here (FontsProvider, com.google.android.gms.persistent)
+  adb shell dumpsys activity providers com.google.android.gms > "$OUT/rtcleak-$label-providers.txt" 2> /dev/null || true
+  echo "providers of com.google.android.gms connected to the app at ready:"
+  awk '/ContentProviderRecord\{/ { p = $0 } /com\.aib\.browser/ && p != "" { print "  " p; print "    " $0 }' "$OUT/rtcleak-$label-providers.txt" | tr -d '\r' | head -n 20
   size=$(adb shell wm size | tr -d '\r' | sed -n 's/.*: *\([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -n 1)
   w=${size% *}; h=${size#* }
   adb shell input tap $((w / 2)) $((h / 2))
@@ -108,6 +113,11 @@ rtcleak() { # <label> [more am arguments]
   adb shell am start -W -n "$PKG/.ShellStart" --ez aib_webtest true --ez aib_rtcleak true "$@" > /dev/null
   said() { adb logcat -d -v raw -s AIBWebTest:V | grep -q "rtcleak $1"; }
   for ((t = 0; t < 60; t++)); do said "ready" && break; sleep 1; done
+  # which of Google Play services' content providers the app holds when the page is up: Android kills an app that holds one
+  # (stable) when the process serving it dies, as happened here (FontsProvider, com.google.android.gms.persistent)
+  adb shell dumpsys activity providers com.google.android.gms > "$OUT/rtcleak-$label-providers.txt" 2> /dev/null || true
+  echo "providers of com.google.android.gms connected to the app at ready:"
+  awk '/ContentProviderRecord\{/ { p = $0 } /com\.aib\.browser/ && p != "" { print "  " p; print "    " $0 }' "$OUT/rtcleak-$label-providers.txt" | tr -d '\r' | head -n 20
   size=$(adb shell wm size | tr -d '\r' | sed -n 's/.*: *\([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -n 1)
   w=${size% *}; h=${size#* }
   # the button fills the middle of the page; a tap on the line above it does nothing, so a little lower until the page starts
@@ -122,7 +132,12 @@ rtcleak() { # <label> [more am arguments]
     pid=$(sed -n 's/.*Start proc \([0-9]*\):com\.aib\.browser\/.*/\1/p' "$log" | tail -n 1)
     echo "::group::logcat of the WebRTC leak test page, $label (no result; app pid ${pid:-?})"
     echo "--- crashes, ANRs and kills in the whole run ---"
-    grep -E 'FATAL EXCEPTION|Fatal signal|Abort message|ANR in|lowmemorykiller|/DEBUG *\(|crash_dump|Killing [0-9]+:com\.aib|com\.aib\.browser.*(died|[Kk]ill)|Render process' "$log" | head -n 80
+    grep -E 'FATAL EXCEPTION|Fatal signal|Abort message|ANR in|lowmemorykiller|/DEBUG *\(|crash_dump|Killing [0-9]+:com\.aib|com\.aib\.browser.*(died|[Kk]ill)|Render process|depends on provider|has died|Start proc [0-9]+:com\.google\.android\.gms' "$log" | head -n 80
+    # a process of Google Play services that died in the run: its last lines (why it went)
+    for g in $(sed -n 's/.*Process com\.google\.android\.gms[^ ]* (pid \([0-9]*\)) has died.*/\1/p' "$log" | sort -u | head -n 3); do
+      echo "--- the last lines of Google Play services process $g ---"
+      grep -E "\( *$g\): " "$log" | tail -n 40
+    done
     if [ -n "$pid" ]; then
       echo "--- the app's last lines (pid $pid) ---"
       grep -E "\( *$pid\): " "$log" | grep -v -E 'Shader|GLES|EGL|nativeloader' | tail -n 120
