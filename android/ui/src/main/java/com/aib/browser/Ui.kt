@@ -393,9 +393,14 @@ object Ui {
         return bar
     }
 
-    /** ScrollView that grows with its content up to [max] px, so short sheets are short and long ones scroll. */
+    /** ScrollView that grows with its content up to [max] px, so short sheets are short and long ones scroll. It never takes more room
+     *  than its parent offers: a sheet's window is only as tall as the space above the keyboard when a field is open, and what a list
+     *  measures below that is cut off and cannot be scrolled to (the proxy editor's buttons stayed under the keyboard). */
     private class MaxScroll(a: Activity, private val max: Int) : ScrollView(a) {
-        override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.AT_MOST))
+        override fun onMeasure(w: Int, h: Int) {
+            val room = if (View.MeasureSpec.getMode(h) == View.MeasureSpec.UNSPECIFIED) max else minOf(max, View.MeasureSpec.getSize(h))
+            super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(room, View.MeasureSpec.AT_MOST))
+        }
     }
 
     /**
