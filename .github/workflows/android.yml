@@ -353,7 +353,7 @@ jobs:
   # is a check with its reason in the run summary; screenshots are in the artifact and, as base64, in the job log.
   app-tour:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75 # usually 40, 51 on a slow runner, and some more when the emulator has to be started again
     env:
       # for the action's emulator and for the ones the tour starts itself (app-tour.py: one for the films, one if the first dies).
       # swangle = OpenGL ES through ANGLE on SwiftShader's Vulkan. swiftshader_indirect, used until 2026-12-20, is deprecated since

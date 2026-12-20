@@ -1437,6 +1437,29 @@ def player_buttons(nodes):
     return pos
 
 
+def film_seconds(nodes):
+    """where the paused film stands, from the player's own «0:13 / 10:40» (None when it is not on screen)"""
+    for s in labels(nodes):
+        m = re.match(r"(?:(\d+):)?(\d+):(\d\d) / \d", s)
+        if m:
+            return int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+    return None
+
+
+def watch_until(second, at):
+    """let the playing film run from [at] to [second] of the film and pause it there; returns where it stands. The film's own clock
+    counts, not ours: on a slow runner 45 s of watching were 25 s of film (run 139)"""
+    for _ in range(4):
+        time.sleep(5 + second - at)  # a little more each time: a slow film would creep up on the mark
+        key(127)
+        time.sleep(2)
+        at = film_seconds(dump()) or at
+        if at >= second:
+            break
+        key(126)
+    return at
+
+
 def film_native_run():
     t0 = open_url(f"{BASE}/p/film", "/p/film")
     time.sleep(4)  # the page reads the film's length first: only a film of 10 minutes or more opens the player by itself
@@ -1445,7 +1468,6 @@ def film_native_run():
     if not player_up(25):
         shot("film page, no player")
         raise Fail(f"the native player did not open (page video: {got('film', t0)}); on top: {resumed()}")
-    played, since = 0.0, time.time()  # seconds of the film shown so far: «Continue watching» keeps a film only after 30 s of it
     time.sleep(5)
     shot("native player, film loading")
     # the film has a clock and a frame counter drawn into every picture, and subtitles that change every 5 s: the same screen
@@ -1460,7 +1482,6 @@ def film_native_run():
     # A playing player's screen cannot be read: its clock and status line change all the time, so Android never calls it idle.
     # The pause key stops it and keeps its buttons up (media keys, PlayerActivity.onKeyDown), the screen rests and is read at once.
     key(127)
-    played += time.time() - since
     time.sleep(2)
     ha = screen_hash()
     nodes = dump()
@@ -1482,15 +1503,13 @@ def film_native_run():
             elif wait_for("الترجمة", 1, exact=True):
                 back()
     key(126)  # play
-    since = time.time()
     time.sleep(3)
     h3 = screen_hash()
     time.sleep(3)
     resumed_ok = h3 is None or h3 != screen_hash()
     shot("native player resumed")
-    played += time.time() - since
-    if played < 45:  # Resume.save forgets a film left before 30 s (and one under 5 minutes); the margin covers the loading time
-        time.sleep(45 - played)
+    # Resume.save forgets a film left before its 30th second (and one under 5 minutes): «Continue watching» needs it further on
+    log(f"  the film was left at second {watch_until(35, film_seconds(nodes) or 0)}")
     leave_player()
     worked = {"the film opened the native player by itself": True, "the picture moved": moved, "the pause key stopped it": paused,
               "the CC button was read": "CC" in pos, "the subtitles menu opened": menu_ok, "the play key resumed it": resumed_ok}

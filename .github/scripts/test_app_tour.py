@@ -309,6 +309,32 @@ expect(pos == {"CC": (1620, 90), "⏸": (1200, 540), "AI": (2160, 90)}, "the pla
 pos = t.player_buttons([node(text="▶", bounds="[0,0][100,100]"), node(text="CC (2)", bounds="[10,10][30,30]")])
 expect(pos == {"▶": (50, 50), "CC": (20, 20)}, "paused shows ▶ and the CC button may carry a count")
 
+
+def watching(speed, start):
+    """watch_until(35) on a runner that plays [speed] seconds of film in a second; returns where it says the film stands and is"""
+    state = {"at": float(start), "playing": True}
+    real = (t.key, t.dump, t.time)
+
+    class Clock:
+        @staticmethod
+        def sleep(s):
+            state["at"] += s * speed if state["playing"] else 0
+
+    t.time = Clock
+    t.key = lambda k: state.__setitem__("playing", k == 126)
+    t.dump = lambda tries=3: [node(text="CC"), node(text=f"{int(state['at']) // 60}:{int(state['at']) % 60:02d} / 10:40")]
+    try:
+        return t.watch_until(35, start), state
+    finally:
+        t.key, t.dump, t.time = real
+
+
+expect(t.film_seconds([node(text="0:13 / 10:40")]) == 13 and t.film_seconds([node(text="1:02:03 / 2:00:00")]) == 3723
+       and t.film_seconds([node(text="640×360 AI مطفأ")]) is None, "the film's position is read from the player's clock")
+for speed in (1.0, 0.6):
+    got, st = watching(speed, 13)
+    expect(35 <= got < 60 and not st["playing"] and int(st["at"]) == got, f"a film that runs at {speed} of its speed is watched past its 30th second")
+
 # ------------------------------------------------------------------------------------------------ a system window over the app
 def norm_text(n):
     return t.norm(n.text)
