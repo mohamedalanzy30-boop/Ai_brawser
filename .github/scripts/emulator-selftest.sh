@@ -19,6 +19,13 @@ for p in com.google.android.gms com.google.android.gsf com.android.vending; do
   echo "pm disable-user $p: $(adb shell pm disable-user --user 0 "$p" 2>&1 | tr -d '\r' | head -n 1)"
 done
 echo "disabled packages: $(adb shell pm list packages -d | tr -d '\r' | tr '\n' ' ')"
+# With Play services off, Google's apps post «Enable Google Play services» again every 5 s, each time with a sound and a card
+# sliding in. This emulator draws in software on 2 cores, so every one of them took time from the film: the app's main thread and the
+# system's own screen stood still together for 1 to 3 s (2026-12-20). A subtitle line due in that time came 2 s late, and from 2 s on
+# the system's video and audio decoder loses pictures and sound, after which the film stands still. No cards and no sounds.
+adb shell settings put global heads_up_notifications_enabled 0
+adb shell cmd notification set_dnd priority
+echo "heads-up notifications: $(adb shell settings get global heads_up_notifications_enabled | tr -d '\r'), do not disturb: $(adb shell settings get global zen_mode | tr -d '\r') (1 = priority only)"
 adb install -r -g "$APK" || { echo "::error::install failed"; exit 1; }
 adb logcat -c || true
 adb shell am start -W -n "$PKG/.ShellStart" --ez aib_selftest true
@@ -189,7 +196,7 @@ if [ -n "$DASH" ] && [ -f "$DASH/clip.mpd" ]; then
     { echo "## Player test, $label"; echo '```'; cat "$OUT/playtest-$label.txt"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     # a film that stalled or never finished: the device's warnings and errors from the player, codecs and audio (the logcat
     # file itself is only in the artifact)
-    if ! grep -q 'PLAYTEST DONE' "$OUT/playtest-$label.txt" || grep -qE '^\[playtest\] (not ended|playing false)' "$OUT/playtest-$label.txt"; then
+    if ! grep -q 'PLAYTEST DONE' "$OUT/playtest-$label.txt" || grep -qE '^\[playtest\] (not ended|playing false|playing true at [01]s$)' "$OUT/playtest-$label.txt"; then
       echo "----- device log, $label: player, codecs, audio (warnings and errors) -----"
       grep -iE 'exoplayer|mediacodec|codec2|ccodec|audiotrack|audiosink|audioflinger' "$OUT/playtest-$label-logcat.txt" | grep -E ' [WEF]/' | tail -n 60
       echo "----- test server, last requests -----"; tail -n 20 "$OUT/playtest-server.txt"
@@ -203,7 +210,9 @@ if [ -n "$DASH" ] && [ -f "$DASH/clip.mpd" ]; then
   grep -qE '^\[player\] audio choices 2: ' "$P" || pfail "the two audio languages were not offered"
   grep -qE '^\[player\] audio track: ar ' "$P" || pfail "the switch to Arabic was not made: $(grep -E '^\[(player|playtest)\] (audio track|no audio)' "$P" | tr '\n' ' ')"
   grep -qE '^\[player\] audio \S+ 2ch ar supported \(playing\)$' "$P" || pfail "the Arabic track is not the one playing"
-  grep -qE '^\[playtest\] playing true ' "$P" || pfail "the DASH film was not playing at the end: $(grep '^\[playtest\] playing' "$P")"
+  # read 6 s after the first frame: a film that stands still says «playing true» too, so it must also have moved (2 to 5 s in the runs
+  # where it played, 0 s in the three where it stood still)
+  grep -qE '^\[playtest\] playing true at ([2-9]|[1-9][0-9]+)s$' "$P" || pfail "the DASH film was not playing at the end: $(grep '^\[playtest\] playing' "$P")"
   playtest missing "http://127.0.0.1:$PORT/missing.mpd"
   M="$OUT/playtest-missing.txt"
   grep -qE '^\[player\] error ERROR_CODE_IO_BAD_HTTP_STATUS HTTP 404 from 127\.0\.0\.1 ' "$M" || pfail "the HTTP status is not in the error line: $(grep '^\[player\] error' "$M")"
