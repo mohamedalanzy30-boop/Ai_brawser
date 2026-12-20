@@ -9,13 +9,13 @@ stopped answering before it) with its reason, and leaves screenshots. The emulat
 app as a phone runs it.
 
 The checks that play a film (they push the software GPU of a CI emulator hardest) run last, on an emulator started anew for
-them. The CI emulator freezes now and then, film or no film, and its process ends about a minute later (4 of the first 11
-tours). That says nothing about the app, so ONCE in a tour the emulator is started again with the same data and the check it
-died in runs again from its beginning. A check that fails on a living emulator is never repeated, and neither is an emulator
-that stays up but hangs: those fail the tour. After a second death the checks still to come are marked SKIP and the tour fails,
-and the log says whether the process is still there (hung) or gone (killed), with the runner's memory. Every restart is a line
-of the result table. The Play services are switched off first: their restart kills any app that holds one of their providers
-(the self-test run showed it).
+them. The CI emulator can freeze, and its hang detector then ends its process about a minute later (4 of the first 11 tours;
+mostly as a film began, see HardwareDecoder in android.yml). That says nothing about the app, so ONCE in a tour the emulator is
+started again with the same data and the check it died in runs again from its beginning. A check that fails on a living emulator
+is never repeated, and neither is an emulator that stays up but hangs: those fail the tour. After a second death the checks
+still to come are marked SKIP and the tour fails, and the log says whether the process is still there (hung) or gone (killed),
+with the runner's memory. Every restart is a line of the result table. The Play services are switched off first: their restart
+kills any app that holds one of their providers (the self-test run showed it).
 
 Screenshots go to the output dir (PNG) and into the job log as base64 JPEG between "AIB-SHOT-BEGIN <name>" and "AIB-SHOT-END"
 lines, because the job log can be read where the artifact cannot.
@@ -1641,7 +1641,7 @@ def settings_screens():
 @check("Open-source licenses page")
 def licenses():
     settings("تراخيص المصادر المفتوحة", exact=True)
-    time.sleep(4)
+    wait_for("ONNX Runtime", 40)  # like the leak page: the texts reach uiautomator later than the screen
     nodes = home()
     shot("licenses page")
     a = address_text(nodes)
@@ -2142,6 +2142,7 @@ def prepare(first):
     follow_log()
     log(f"WebView: {sh('dumpsys webviewupdate | grep -m 2 -E \"Current WebView package|versionName\"').strip()}")
     log(f"screen: {sh('wm size').strip()} {sh('wm density').strip()}")
+    log("H.264 decoder on the host: " + (sh("getprop ro.boot.qemu.hwcodec.avcdec").strip() or "off"))
     return True
 
 
