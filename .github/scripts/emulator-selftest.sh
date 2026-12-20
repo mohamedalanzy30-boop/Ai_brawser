@@ -189,7 +189,7 @@ if [ -n "$DASH" ] && [ -f "$DASH/clip.mpd" ]; then
     { echo "## Player test, $label"; echo '```'; cat "$OUT/playtest-$label.txt"; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     # a film that stalled or never finished: the device's warnings and errors from the player, codecs and audio (the logcat
     # file itself is only in the artifact)
-    if ! grep -q 'PLAYTEST DONE' "$OUT/playtest-$label.txt" || grep -qE '^\[playtest\] (not ended|playing false)' "$OUT/playtest-$label.txt"; then
+    if ! grep -q 'PLAYTEST DONE' "$OUT/playtest-$label.txt" || grep -qE '^\[playtest\] (not ended|playing false|playing true at [01]s$)' "$OUT/playtest-$label.txt"; then
       echo "----- device log, $label: player, codecs, audio (warnings and errors) -----"
       grep -iE 'exoplayer|mediacodec|codec2|ccodec|audiotrack|audiosink|audioflinger' "$OUT/playtest-$label-logcat.txt" | grep -E ' [WEF]/' | tail -n 60
       echo "----- test server, last requests -----"; tail -n 20 "$OUT/playtest-server.txt"
@@ -203,7 +203,9 @@ if [ -n "$DASH" ] && [ -f "$DASH/clip.mpd" ]; then
   grep -qE '^\[player\] audio choices 2: ' "$P" || pfail "the two audio languages were not offered"
   grep -qE '^\[player\] audio track: ar ' "$P" || pfail "the switch to Arabic was not made: $(grep -E '^\[(player|playtest)\] (audio track|no audio)' "$P" | tr '\n' ' ')"
   grep -qE '^\[player\] audio \S+ 2ch ar supported \(playing\)$' "$P" || pfail "the Arabic track is not the one playing"
-  grep -qE '^\[playtest\] playing true ' "$P" || pfail "the DASH film was not playing at the end: $(grep '^\[playtest\] playing' "$P")"
+  # read 6 s after the first frame: a film that stands still says «playing true» too, so it must also have moved (2 to 5 s in the runs
+  # where it played, 0 s in the three where it stood still)
+  grep -qE '^\[playtest\] playing true at ([2-9]|[1-9][0-9]+)s$' "$P" || pfail "the DASH film was not playing at the end: $(grep '^\[playtest\] playing' "$P")"
   playtest missing "http://127.0.0.1:$PORT/missing.mpd"
   M="$OUT/playtest-missing.txt"
   grep -qE '^\[player\] error ERROR_CODE_IO_BAD_HTTP_STATUS HTTP 404 from 127\.0\.0\.1 ' "$M" || pfail "the HTTP status is not in the error line: $(grep '^\[player\] error' "$M")"

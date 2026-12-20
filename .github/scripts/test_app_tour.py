@@ -302,6 +302,24 @@ def typed_on_slow_phone(text, per_key=0.55):
 expect(typed_on_slow_phone(URL) == URL and typed_on_slow_phone("http://127.0.0.1:8780/p/it's a b&c?x=$1") == "http://127.0.0.1:8780/p/it's a b&c?x=$1",
        "a long address arrives whole on a phone that takes half a second a letter")
 
+# ------------------------------------------------------------------------------------------------ a page whose text does not come
+def paging(stuck, own=False):
+    """wait_page() over a page that gives its text only after [stuck] loads; returns (found, loads by the bar, loads by the check)"""
+    state = {"bar": 0, "own": 0}
+    real = (t.wait_for, t.bar)
+    t.wait_for = lambda label, timeout=15.0, **kw: [label] if state["bar"] + state["own"] >= stuck else []
+    t.bar = lambda desc, **kw: state.__setitem__("bar", state["bar"] + (desc == "إعادة التحميل"))
+    try:
+        got = t.wait_page("text", (lambda: state.__setitem__("own", state["own"] + 1)) if own else None)
+        return bool(got), state["bar"], state["own"]
+    finally:
+        t.wait_for, t.bar = real
+
+
+expect(paging(0) == (True, 0, 0), "a page that is read at once is not loaded again")
+expect(paging(1) == (True, 1, 0) and paging(1, own=True) == (True, 0, 1), "a page whose text does not come is loaded once more, in the check's own way if it has one")
+expect(paging(9) == (False, 1, 0), "a page that never shows the text fails after one more load")
+
 # ------------------------------------------------------------------------------------------------ the player's buttons
 pos = t.player_buttons([node(text="CC", bounds="[1600,70][1640,110]"), node(text="تلقائي 360p"), node(text="⏸", bounds="[1180,520][1220,560]"),
                         node(text="AI ✗", bounds="[2140,70][2180,110]"), node(text="1×")])

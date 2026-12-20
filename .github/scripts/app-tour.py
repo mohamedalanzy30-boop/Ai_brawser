@@ -846,6 +846,18 @@ def bar(desc, **kw):
     return tap(desc, exact=True, desc_only=True, **kw)
 
 
+def wait_page(label, reload=None):
+    """wait_for() a text of a web page. Now and then WebView hands uiautomator only the title of a page that is drawn in full, and
+    stays that way: 15 reads in 45 s saw no more (run 142), and the next page was read at once. So a page whose text does not come
+    is loaded once more ([reload], the address bar's button when not given)"""
+    hit = wait_for(label, 20)
+    if not hit:
+        log(f"  («{label}» was not read from the page: loading it once more)")
+        (reload or (lambda: bar("إعادة التحميل")))()
+        hit = wait_for(label, 30)
+    return hit
+
+
 def menu(item, **kw):
     """✨ (the page menu), then one of its items"""
     bar("القائمة")
@@ -1214,7 +1226,7 @@ def error_page():
     # nothing listens on this port (not 9 or another one Chromium refuses by itself): the https try is refused, the page's own http
     # is refused too, and what is left is the error
     open_url("http://localhost:8799/")
-    ok = wait_for("إعادة المحاولة", 30)
+    ok = wait_page("إعادة المحاولة", lambda: open_url("http://localhost:8799/"))
     nodes = dump()
     shot("error page")
     names = labels(nodes)
@@ -1663,7 +1675,7 @@ def settings_screens():
 @check("Open-source licenses page")
 def licenses():
     settings("تراخيص المصادر المفتوحة", exact=True)
-    wait_for("ONNX Runtime", 40)  # like the leak page: the texts reach uiautomator later than the screen
+    wait_page("ONNX Runtime")
     nodes = home()
     shot("licenses page")
     a = address_text(nodes)
@@ -1686,8 +1698,7 @@ def rtc_leak():
     settings("فحص تسريب WebRTC", exact=True)
     time.sleep(4)
     shot("webrtc leak page")
-    # WebView gives uiautomator a page's texts some time after it draws them: 13 s were not enough once (the button was in the picture)
-    if not wait_for("ابدأ الفحص", 40):
+    if not wait_page("ابدأ الفحص"):
         raise Fail("the leak test page did not show its button")
     texts = leak_test("no proxy")
     log("  leak page: " + " | ".join(texts[:40]))
