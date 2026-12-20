@@ -11,7 +11,7 @@
 const { run, check, ENGINE, TAPGUARD_PATH, fixture, serveMedia, fs, path, nonceJs, appSnippet, withSecret } = require('./lib')
 
 const SECRET = 'bridge-secret-5f0c2a9e'
-const APP = 'window.__minCfg0 = { enabled: true, video: false, gestures: true, autoNative: true, images: false, neural: false };\n' +
+const APP = 'window.__minCfg0 = { enabled: true, gestures: true, autoNative: true, images: false, neural: false };\n' +
   withSecret(ENGINE, SECRET) + '\n;' + appSnippet('PULL_JS', SECRET) + '\n;' + appSnippet('SHARE_JS', SECRET) + '\n;' +
   withSecret(fs.readFileSync(TAPGUARD_PATH, 'utf8').replace('true /*AIB_POPUPS*/', 'true'), SECRET)
 const asWebView = (src) => `if (document.URL !== 'about:blank') {\n${src}\n}` // WebView injects nothing in a frame's first, empty document

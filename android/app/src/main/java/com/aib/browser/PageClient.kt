@@ -34,15 +34,10 @@ internal fun MainActivity.siteOf(view: WebView, u: Uri): String = if (isPrivate(
 /**
  * The app's files a page may load from https://$ASSET_HOST/ (plan 5.5), with their type; any other path is 404. Before, every
  * file of assets/ went to any site that asked (the page scripts, the ad stand-ins, the self-test film, the NPU models). Listed:
- * the start page's logo, and for the engine's in-page video path (cfg.video: the app sends false, engine-tests run it) ONNX
- * Runtime's module and wasm (the bundle itself is injected, never fetched) and its 4x model. The start page, its page pictures
- * and the WebView test page are answered before this list.
+ * the start page's logo. The start page, its page pictures and the WebView test page are answered before this list.
  */
 internal fun assetMime(path: String): String? = when {
     path == "brand/logo.webp" -> "image/webp"
-    path == "model/realesr-general-x4v3.onnx" -> "application/octet-stream"
-    path.startsWith("ort/ort-wasm-") && '/' !in path.substringAfter("ort/") && path.endsWith(".mjs") -> "text/javascript"
-    path.startsWith("ort/ort-wasm-") && '/' !in path.substringAfter("ort/") && path.endsWith(".wasm") -> "application/wasm"
     else -> null
 }
 /** assets/rtcleak.html with the proxy's state written in (ready, applying, failed or off: [ProxyGate.Phase]) */
