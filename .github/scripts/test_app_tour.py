@@ -7,6 +7,7 @@ after a half-hour emulator run. Usage: python3 .github/scripts/test_app_tour.py
 """
 import importlib.util
 import os
+import shlex
 import socket
 import sys
 import tempfile
@@ -277,6 +278,29 @@ st, msg = typing([""], tries=2)
 expect(st["typed"] == 2 and "2 times" in msg, "an empty field (nothing arrived) is typed again too")
 st, msg = typing([None])
 expect(st["typed"] == 1 and not msg and not st["keys"], "a screen that cannot be read is no reason to empty a field that may be right")
+
+
+def typed_on_slow_phone(text, per_key=0.55):
+    """what arrives when every key press takes [per_key] s and a press older than 10 s is dropped; all presses of one command are as
+    old as the command"""
+    arrived, real = [], t.adb
+
+    def slow_adb(*a, timeout=60):
+        word = shlex.split(a[1])
+        assert word[:2] == ["input", "text"] and len(word) == 3, a
+        arrived.extend(c for i, c in enumerate(word[2]) if (i + 1) * per_key <= 10)
+        return 0, b"", b""
+
+    t.adb = slow_adb
+    try:
+        t.type_text(text)
+    finally:
+        t.adb = real
+    return "".join(arrived)
+
+
+expect(typed_on_slow_phone(URL) == URL and typed_on_slow_phone("http://127.0.0.1:8780/p/it's a b&c?x=$1") == "http://127.0.0.1:8780/p/it's a b&c?x=$1",
+       "a long address arrives whole on a phone that takes half a second a letter")
 
 # ------------------------------------------------------------------------------------------------ the player's buttons
 pos = t.player_buttons([node(text="CC", bounds="[1600,70][1640,110]"), node(text="تلقائي 360p"), node(text="⏸", bounds="[1180,520][1220,560]"),

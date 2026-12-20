@@ -600,7 +600,10 @@ def back():
 
 
 def type_text(t):
-    adb("shell", "input text " + shlex.quote(t))
+    """in pieces of 6: one `input text` gives all its key presses the time it began, and Android drops a press older than 10 s
+    («Dropped event because it is stale»). At half a second a letter the end of an address was lost every time (run 137)"""
+    for i in range(0, len(t), 6):
+        adb("shell", "input text " + shlex.quote(t[i:i + 6]))
 
 
 def typed_now():
