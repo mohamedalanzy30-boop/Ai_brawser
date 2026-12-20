@@ -10,7 +10,7 @@ app as a phone runs it.
 
 The checks that play a film (they push the software GPU of a CI emulator hardest) run last, on an emulator started anew for
 them. The CI emulator can freeze, and its hang detector then ends its process about a minute later (4 of the first 11 tours;
-mostly as a film began, see HardwareDecoder in android.yml). That says nothing about the app, so ONCE in a tour the emulator is
+mostly as a film began, see EMU_OPTIONS in android.yml). That says nothing about the app, so ONCE in a tour the emulator is
 started again with the same data and the check it died in runs again from its beginning. A check that fails on a living emulator
 is never repeated, and neither is an emulator that stays up but hangs: those fail the tour. After a second death the checks
 still to come are marked SKIP and the tour fails, and the log says whether the process is still there (hung) or gone (killed),
@@ -2142,7 +2142,7 @@ def prepare(first):
     follow_log()
     log(f"WebView: {sh('dumpsys webviewupdate | grep -m 2 -E \"Current WebView package|versionName\"').strip()}")
     log(f"screen: {sh('wm size').strip()} {sh('wm density').strip()}")
-    log("H.264 decoder on the host: " + (sh("getprop ro.boot.qemu.hwcodec.avcdec").strip() or "off"))
+    log("renderer: " + sh("dumpsys SurfaceFlinger | grep -m 1 GLES:").strip()[:200])
     return True
 
 
