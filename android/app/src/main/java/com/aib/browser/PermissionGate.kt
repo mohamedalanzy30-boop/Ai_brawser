@@ -16,8 +16,8 @@ class PermissionGate(
     private val a: Activity,
     private val policies: () -> SitePolicies,
     private val save: (SitePolicies) -> Unit,
-    /** shows the Arabic prompt (allow once / always / block); the callback gets 0 / 1 / 2, or -1 when closed */
-    private val prompt: (host: String, what: String, (Int) -> Unit) -> Unit,
+    /** shows the Arabic prompt (allow once / always / block; without "always" when not remembered); the callback gets 0 / 1 / 2, or -1 when closed */
+    private val prompt: (host: String, what: String, remember: Boolean, (Int) -> Unit) -> Unit,
 ) {
     enum class Kind(val ar: String, val perms: Array<String>) {
         CAMERA("الكاميرا", arrayOf(Manifest.permission.CAMERA)),
@@ -29,17 +29,20 @@ class PermissionGate(
 
     private var pending: Pair<Set<Kind>, (Set<Kind>) -> Unit>? = null
 
-    /** [done] gets the kinds the page may use now (possibly none). Always called once, on the main thread. */
-    fun request(host: String?, kinds: Set<Kind>, done: (Set<Kind>) -> Unit) {
+    /**
+     * [done] gets the kinds the page may use now (possibly none). Always called once, on the main thread.
+     * [remember] false (a private tab): the answer is for this time only, and a site's "always allow" asks again; "block" still blocks.
+     */
+    fun request(host: String?, kinds: Set<Kind>, remember: Boolean = true, done: (Set<Kind>) -> Unit) {
         if (host.isNullOrEmpty() || kinds.isEmpty()) { done(emptySet()); return }
         val p = policies().lookup(host)
-        val allowed = kinds.filter { it.of(p) == Perm.ALLOW }.toSet()
-        val ask = kinds.filter { it.of(p) == Perm.ASK }.toSet()
+        val allowed = if (remember) kinds.filter { it.of(p) == Perm.ALLOW }.toSet() else emptySet()
+        val ask = kinds.filter { it.of(p) == Perm.ASK || (!remember && it.of(p) == Perm.ALLOW) }.toSet()
         if (ask.isEmpty()) { withAndroid(allowed, done); return }
         val what = ask.sortedBy { it.ordinal }.joinToString(" و") { it.ar }
-        prompt(host, what) { d ->
+        prompt(host, what, remember) { d ->
             when (d) {
-                1, 2 -> { // remembered for this site
+                1, 2 -> if (remember) { // remembered for this site
                     var s = policies(); var sp = s.lookup(host)
                     for (k in ask) sp = k.set(sp, if (d == 1) Perm.ALLOW else Perm.BLOCK)
                     s = s.with(host, sp); save(s)

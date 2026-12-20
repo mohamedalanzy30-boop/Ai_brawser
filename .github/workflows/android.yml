@@ -29,6 +29,8 @@ jobs:
     # APK was built, verified and uploaded (that upload's outcome)
     outputs:
       apk: ${{ steps.apk-upload.outcome }}
+      # "yes" when this build made the model pack of the ladder's students (tools/packs/students.txt): the release publishes it
+      model-pack: ${{ steps.model-pack.outputs.list && 'yes' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
@@ -86,7 +88,12 @@ jobs:
           ( pip install --quiet --only-binary=:all: onnxruntime==1.29.0 numpy && [ -s "$RUNNER_TEMP/calib.rgb" ] &&
             for S in $SIZES; do
               python3 "$GITHUB_WORKSPACE/tools/srq/quantize.py" --act 8 --frames "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S.onnx:"$RUNNER_TEMP/w8-$S.onnx" &&
-              python3 "$GITHUB_WORKSPACE/tools/srq/transplant.py" "$GITHUB_WORKSPACE/tools/srq/models/x4v3-w8a8-qat-64.onnx" "$RUNNER_TEMP/w8-$S.onnx" model/realesr-x4v3-$S-w8a8qat.onnx || exit 1; done
+              python3 "$GITHUB_WORKSPACE/tools/srq/transplant.py" "$GITHUB_WORKSPACE/tools/srq/models/x4v3-w8a8-qat-64.onnx" "$RUNNER_TEMP/w8-$S.onnx" model/realesr-x4v3-$S-w8a8qat.onnx || exit 1
+              # plan 2.1: the model hands back its 8-bit output as it is (the GPU turns it into pixels, the CPU no longer converts 11 million
+              # floats a frame). Same integers on the NPU; a model this cannot change keeps its float output, which the app reads too
+              if python3 "$GITHUB_WORKSPACE/tools/srq/u8_output.py" "model/realesr-x4v3-$S-w8a8qat.onnx" > "$RUNNER_TEMP/u8.txt"; then
+                echo "- W8A8 $S: 8-bit output ($(sed 's/.*uint8 output, //' "$RUNNER_TEMP/u8.txt"))" >> "$GITHUB_STEP_SUMMARY"
+              else echo "::warning::W8A8 $S keeps its float output (u8_output.py failed)"; fi; done
           ) || { echo "::warning::W8A8 QAT models skipped"; rm -f model/*-w8a8qat.onnx
                  echo "- **W8A8 QAT NPU models: skipped** (calibration frames, quantization or transplant failed)" >> "$GITHUB_STEP_SUMMARY"; }
           # the float (fp16) copy was only the input of the two steps above: on the NPU it takes 73-79 ms at 360p (S25 Ultra),
@@ -113,6 +120,37 @@ jobs:
             | grep -v '^#' | tr 'A-Z' 'a-z' | grep -E '^[a-z0-9.-]+$' | sort -u > adulthosts.txt)
           test "$(wc -l < adulthosts.txt)" -gt 1000
           ls -la ort model adhosts.txt adulthosts.txt
+      # The model ladder's students for the phones (plan 3.6): only those listed in tools/packs/students.txt, after SR Bench passed
+      # them on the phone. They become one model pack (build_packs.py --models-only) that the APK lists as an optional download
+      # (Wi-Fi) and the release job publishes next to it; the APK keeps the HTP libraries and x4v3 640x360. No student listed (as
+      # now): this step does nothing and the APK has no pack list, as before.
+      - name: Model pack (ladder students)
+        id: model-pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/packs/test_build_packs.py
+          LIST=$(grep -vE '^[[:space:]]*(#|$)' tools/packs/students.txt || true)
+          if [ -z "$LIST" ]; then echo "no student in tools/packs/students.txt: no model pack"; exit 0; fi
+          D="$RUNNER_TEMP/students"; mkdir -p "$D/release" "$D/model"
+          gh release download sr-ladder --repo "$GITHUB_REPOSITORY" --pattern ladder-pack.zip --dir "$D/release"
+          unzip -q "$D/release/ladder-pack.zip" 'time/*' -d "$D/release"
+          # each student is the very file SR Bench measured: a release that now holds another file stops the build here
+          (cd "$D/release/time" && echo "$LIST" | sha256sum --strict -c -)
+          while read -r F; do
+            cp "$D/release/time/$F" "$D/model/$F"
+            # the 8-bit output the player hands to the GPU as it is (plan 2.1); a student that does not take it keeps a float output
+            python3 tools/srq/u8_output.py "$D/model/$F" > /dev/null || echo "::warning::$F keeps its float output"
+          done < <(echo "$LIST" | awk '{print $2}')
+          python3 tools/packs/build_packs.py --models-only --extra "$D/model" --out "$RUNNER_TEMP/model-pack"
+          echo "list=$RUNNER_TEMP/model-pack/packs.txt" >> "$GITHUB_OUTPUT"
+          { echo "### Model pack (ladder students)"; echo '```'; ls -l "$RUNNER_TEMP"/model-pack/*.zip; cat "$RUNNER_TEMP/model-pack/packs.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ steps.model-pack.outputs.list != '' }}
+        with:
+          name: npu-model-pack
+          path: ${{ runner.temp }}/model-pack/
+          retention-days: 14
       # Gradle itself comes from the wrapper (android/gradlew: version and SHA-256 pinned in gradle/wrapper/gradle-wrapper.properties);
       # setup-gradle caches downloads and checks the wrapper jar against the checksums Gradle publishes
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
@@ -129,7 +167,9 @@ jobs:
           test -n "$PIN" && test "$PIN" = "$PUB"
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew --no-daemon assembleDebug -Pvc=${{ github.run_number }}
+        env:
+          PACKS_LIST: ${{ steps.model-pack.outputs.list }}
+        run: ./gradlew --no-daemon assembleDebug -Pvc=${{ github.run_number }} ${PACKS_LIST:+"-PpacksList=$PACKS_LIST"}
       - name: Stage APK (outside the workspace; its path contains '..')
         run: |
           mkdir -p "$RUNNER_TEMP/apk"
@@ -166,6 +206,7 @@ jobs:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          PACKS_LIST: ${{ steps.model-pack.outputs.list }}
         run: |
           set -e
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_KEYSTORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
@@ -178,7 +219,7 @@ jobs:
             unset RELEASE_KEYSTORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD
           fi
           unset RELEASE_KEYSTORE_BASE64
-          status=0; ./gradlew --no-daemon :browser-core:assembleRelease -Pvc=${{ github.run_number }} || status=$?
+          status=0; ./gradlew --no-daemon :browser-core:assembleRelease -Pvc=${{ github.run_number }} ${PACKS_LIST:+"-PpacksList=$PACKS_LIST"} || status=$?
           rm -f "$RUNNER_TEMP/release.keystore"
           exit $status
       - name: Stage release APK
@@ -197,18 +238,29 @@ jobs:
       # qnn-runtime AAR + the video models built above, and a lean APK (-Ppacks=true) without them that downloads its pack.
       # Workflow artifacts only: never a release, never `latest`. The app looks for the packs in release npu-packs-<run number>,
       # which only exists if someone creates it from these artifacts.
+      # Settings > حول > «تراخيص المصادر المفتوحة» (plan 6.1) shows the Qualcomm notices: they must be the NOTICE.txt of the AAR the APK took
+      - name: Licenses page has the QNN AAR's notices
+        run: |
+          AAR=$(find ~/.gradle/caches/modules-2/files-2.1/com.qualcomm.qti/qnn-runtime -name 'qnn-runtime-*.aar' | sort | tail -1)
+          test -n "$AAR"
+          unzip -p "$AAR" NOTICE.txt | cmp - android/app/src/main/assets/licenses/qualcomm-notice.txt ||
+            { echo "::error::android/app/src/main/assets/licenses/qualcomm-notice.txt is not the NOTICE.txt of $(basename "$AAR"): copy it from there"; exit 1; }
       - name: Build NPU packs + lean APK (-Ppacks=true)
         run: |
           set -e
           AAR=$(find ~/.gradle/caches/modules-2/files-2.1/com.qualcomm.qti/qnn-runtime -name 'qnn-runtime-*.aar' | sort | tail -1)
           test -n "$AAR"
-          python3 tools/packs/build_packs.py --aar "$AAR" --models android/app/src/main/assets/model --out "$RUNNER_TEMP/packs"
+          # the ladder's students, when the step above fetched any, ride in these packs too
+          python3 tools/packs/build_packs.py --aar "$AAR" --models android/app/src/main/assets/model --extra "$RUNNER_TEMP/students/model" --out "$RUNNER_TEMP/packs"
           (cd android && ./gradlew --no-daemon :browser-core:assembleDebug -Ppacks=true -PpacksList="$RUNNER_TEMP/packs/packs.txt" -Pvc=${{ github.run_number }})
           mkdir -p "$RUNNER_TEMP/apk-lean"
           cp android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk"
           cp "$RUNNER_TEMP/packs/packs.txt" "$RUNNER_TEMP/apk-lean/"
           ls -la "$RUNNER_TEMP/packs" "$RUNNER_TEMP/apk-lean" "$RUNNER_TEMP/apk"
           { echo "### NPU packs (artifacts only)"; echo '```'; ls -l "$RUNNER_TEMP/apk/ai-browser-debug.apk" "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk" "$RUNNER_TEMP"/packs/*.zip; cat "$RUNNER_TEMP/packs/packs.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # every build records the size of its three APKs (plan 6.4)
+          { echo "### APK sizes"; for f in "$RUNNER_TEMP/apk/ai-browser-debug.apk" "$RUNNER_TEMP"/apk-release/*.apk "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk"; do
+              b=$(stat -c %s "$f"); echo "- $(basename "$f"): $(awk -v b="$b" 'BEGIN { printf "%.1f", b / 1048576 }') MB ($b bytes)"; done; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ai-browser-lean-apk
@@ -269,6 +321,15 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # plan 4: the player test's DASH film with two audio languages, made here from the self-test clip (not shipped in the app)
+      - name: DASH test film
+        run: |
+          command -v ffmpeg > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
+          mkdir -p "$RUNNER_TEMP/dash"
+          ffmpeg -v error -i android/app/src/main/assets/selftest/clip360.mp4 -f lavfi -i "sine=frequency=440:duration=8" -f lavfi -i "sine=frequency=880:duration=8" \
+            -map 0:v -map 1:a -map 2:a -c:v copy -c:a aac -b:a 48k -ac 2 -metadata:s:a:0 language=ara -metadata:s:a:1 language=eng \
+            -f dash -seg_duration 2 -use_template 1 -use_timeline 0 -adaptation_sets "id=0,streams=v id=1,streams=1 id=2,streams=2" "$RUNNER_TEMP/dash/clip.mpd"
+          ls -la "$RUNNER_TEMP/dash"
       - name: Run self-test on the emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -278,13 +339,74 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           # one line: the action runs every script line as its own shell
-          script: bash .github/scripts/emulator-selftest.sh android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/selftest"
+          script: bash .github/scripts/emulator-selftest.sh android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/selftest" "$RUNNER_TEMP/dash"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         continue-on-error: true
         with:
           name: selftest-emulator
           path: ${{ runner.temp }}/selftest/
+          if-no-files-found: ignore
+
+  # the app as a person uses it, on a phone-sized emulator: typed addresses, taps on pages and buttons, menus, settings,
+  # the native player, the proxy, the system's file picker and share sheet (.github/scripts/app-tour.py). Each feature
+  # is a check with its reason in the run summary; screenshots are in the artifact and, as base64, in the job log.
+  app-tour:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # the tour's page server and proxy and the way it reads the tab button, in seconds (the emulator run takes half an hour)
+      - name: Tour helpers test
+        run: python3 .github/scripts/test_app_tour.py
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with: { distribution: temurin, java-version: '25' }
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with: { validate-wrappers: true }
+      # as in selftest-emulator: no models or full lists here; the ad host of the tour's ad page is on the stand-in list
+      - name: Stand-in page assets
+        run: |
+          mkdir -p android/app/src/main/assets/ort
+          : > android/app/src/main/assets/ort/ort.webgpu.min.js
+          printf 'doubleclick.net\nad.doubleclick.net\n' > android/app/src/main/assets/adhosts.txt
+      - name: Build x86_64 debug APK
+        working-directory: android
+        run: ./gradlew --no-daemon :browser-core:assembleDebug -Pabi=x86_64 -Pvc=${{ github.run_number }}
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # the tour's films, made from the self-test clip: a long one (over 10 minutes, so it opens the native player by
+      # itself and is kept in «أكمل المشاهدة»), the short clip, and Arabic subtitles
+      - name: Tour films
+        run: |
+          command -v ffmpeg > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
+          M="$RUNNER_TEMP/tourmedia"; mkdir -p "$M"
+          cp android/app/src/main/assets/selftest/clip360.mp4 "$M/"
+          ffmpeg -v error -stream_loop 79 -i "$M/clip360.mp4" -f lavfi -i "sine=frequency=440:duration=640" -map 0:v -map 1:a \
+            -c:v copy -c:a aac -b:a 32k -shortest -movflags +faststart "$M/long.mp4"
+          { echo WEBVTT; echo; for i in $(seq 0 5 595); do
+              printf '%02d:%02d.500 --> %02d:%02d.000\nترجمة الجولة %d\n\n' $((i / 60)) $((i % 60)) $(((i + 4) / 60)) $(((i + 4) % 60)) "$i"
+            done; } > "$M/tour.vtt"
+          ls -la "$M"; head -n 8 "$M/tour.vtt"
+      - name: Tour the app on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 .github/scripts/app-tour.py android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/tour" "$RUNNER_TEMP/tourmedia"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        continue-on-error: true
+        with:
+          name: app-tour
+          path: ${{ runner.temp }}/tour/
           if-no-files-found: ignore
 
   # page engine tests (engine-tests.yml, which also runs on its own for changes to the page scripts); here before a manual release
@@ -294,13 +416,13 @@ jobs:
 
   # the phone download: only when Basil runs the workflow by hand (Actions -> Build Android APK -> Run workflow); pushes and pull
   # requests only check that the app builds. Published only when every check of the run passed (the build job with its unit
-  # tests, lint and release build, the UI harness, the emulator self-test, the engine tests) and the debug APK was built,
+  # tests, lint and release build, the UI harness, the emulator self-test, the app tour, the engine tests) and the debug APK was built,
   # verified (apksigner) and uploaded. A run from main replaces `latest`, the phone download; a run from any other branch
   # replaces `preview` and leaves `latest` alone (plan 1.3). The only job with write access, and it runs no code from the
   # repository.
   release:
-    needs: [build, ui-harness, selftest-emulator, engine-tests]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.build.result == 'success' && needs.build.outputs.apk == 'success' && needs.ui-harness.result == 'success' && needs.selftest-emulator.result == 'success' && needs.engine-tests.result == 'success' }}
+    needs: [build, ui-harness, selftest-emulator, app-tour, engine-tests]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.build.result == 'success' && needs.build.outputs.apk == 'success' && needs.ui-harness.result == 'success' && needs.selftest-emulator.result == 'success' && needs.app-tour.result == 'success' && needs.engine-tests.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # usually under a minute
     permissions:
@@ -316,6 +438,29 @@ jobs:
           sparse-checkout: tools/release_notes.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      # The model pack the APK lists (plan 3.6) must be downloadable before the APK is published: release npu-packs-<run> of THIS
+      # repository, the folder the app downloads it from (NPU_PACK_URL in android/app/build.gradle.kts). Only when the build made one
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ needs.build.outputs.model-pack == 'yes' }}
+        with:
+          name: npu-model-pack
+          path: ${{ runner.temp }}/model-pack
+      - name: Publish the model pack (npu-packs-<run>)
+        if: ${{ needs.build.outputs.model-pack == 'yes' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="npu-packs-$GITHUB_RUN_NUMBER"
+          ZIP=$(find "$RUNNER_TEMP/model-pack" -name 'aib-npu-models-*.zip' | head -n 1)
+          test -n "$ZIP"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$ZIP" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "NPU model pack (run $GITHUB_RUN_NUMBER)" --notes "Model ladder students for the APK of run $GITHUB_RUN_NUMBER (tools/packs/students.txt). The app downloads this file itself."
+          fi
+          # the address the app downloads: it must answer before the APK that points at it becomes the download
+          curl -fsSLI -o /dev/null "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$(basename "$ZIP")"
       # The source repo can be private: with the RELEASE_TOKEN secret (fine-grained token, Contents: read and write on that repo
       # only) the APK goes to the public download-only repo DOWNLOAD_REPO (repository variable, default below); without the
       # secret it goes to this repo's own release, as before.
@@ -338,6 +483,9 @@ jobs:
           PREV=$(gh api "repos/$REPO/releases/tags/$TAG" --jq .body 2>/dev/null | grep -oE 'commit [0-9a-f]{40}' | head -n 1 | cut -d' ' -f2 || true)
           CHANGES=$(GH_TOKEN="$SOURCE_TOKEN" bash tools/release_notes.sh "$GITHUB_REPOSITORY" "$PREV" "$GITHUB_SHA" || echo "Changes since the previous build: could not be read.")
           NOTES="Debug build for Android. Install and allow unknown sources. Channel $TAG, branch $GITHUB_REF_NAME, run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA."
+          # its size and SHA-256, so a download can be checked against the release page (plans 6.4 and 6.5)
+          B=$(stat -c %s "$APK")
+          NOTES+=$'\n'"ai-browser-debug.apk: $(awk -v b="$B" 'BEGIN { printf "%.1f", b / 1048576 }') MB, SHA-256 $(sha256sum "$APK" | cut -d' ' -f1)"
           NOTES+=$'\n\n'"$CHANGES"
           if ! gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
             gh release create "$TAG" "$APK" --repo "$REPO" "${TARGET[@]}" --title "$TITLE" --notes "$NOTES" --prerelease

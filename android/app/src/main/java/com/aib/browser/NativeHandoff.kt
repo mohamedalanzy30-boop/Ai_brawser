@@ -20,7 +20,10 @@ internal fun isLocalHost(host: String?): Boolean {
     return p[0] == 10 || p[0] == 127 || p[0] == 0 || (p[0] == 169 && p[1] == 254) || (p[0] == 172 && p[1] in 16..31) || (p[0] == 192 && p[1] == 168) || (p[0] == 100 && p[1] in 64..127)
 }
 
-internal data class Media(val url: String, val referer: String?, val hls: Boolean)
+/** A stream or file the page loaded: [hls] an HLS playlist, [dash] a DASH manifest (.mpd), neither = a whole file. */
+internal data class Media(val url: String, val referer: String?, val hls: Boolean, val dash: Boolean = false)
+/** an address's path ends in .mpd (a DASH manifest; its query may carry anything) */
+internal fun isDashUrl(url: String): Boolean = Uri.parse(url).path?.endsWith(".mpd", true) == true
 private val mediaExt = Regex("\\.(mp4|m4v|webm|mkv|mov)$", RegexOption.IGNORE_CASE)
 private val subExt = Regex("\\.(vtt|webvtt|srt)$", RegexOption.IGNORE_CASE)
 private val subSegment = Regex("(?i)(seg|segment|chunk|frag)[^/]*$|[_-]\\d{1,5}\\.(vtt|webvtt)$") // pieces of an HLS subtitle stream, not whole files
@@ -34,10 +37,11 @@ internal fun MainActivity.noteMedia(view: WebView, req: WebResourceRequest) {
         return
     }
     val hls = path.endsWith(".m3u8", true) || path.endsWith(".m3u", true)
-    if (!hls && !mediaExt.containsMatchIn(path)) return
+    val dash = path.endsWith(".mpd", true)
+    if (!hls && !dash && !mediaExt.containsMatchIn(path)) return
     mediaAt[view] = android.os.SystemClock.uptimeMillis() // (the click-hijack guard asks whether the page it is on has loaded a film: TapGate.kt)
     val s = u.toString()
-    if (media.none { it.url == s }) { media.add(Media(s, req.requestHeaders["Referer"], hls)); while (media.size > 30) media.removeAt(0) }
+    if (media.none { it.url == s }) { media.add(Media(s, req.requestHeaders["Referer"], hls, dash)); while (media.size > 30) media.removeAt(0) }
 }
 
 /** The page's bridge may open the native player only while the browser is in front (Android may drop a start from the
@@ -54,9 +58,12 @@ internal fun MainActivity.nativeAllowed(): Boolean {
  */
 internal fun MainActivity.openNative(src: String, posSec: Double, durSec: Double = 0.0) {
     if (picking) return
-    val direct = if (src.startsWith("http")) Media(src, originOf(web.url), src.contains(".m3u8", true)) else null
+    useCookiesOf(web) // the playlist probes below ask java.net too
+    val direct = if (src.startsWith("http")) Media(src, originOf(web.url), src.contains(".m3u8", true), isDashUrl(src)) else null
     val hls = media.filter { it.hls }
-    if (direct != null || hls.size <= 1) { launchNative(direct ?: hls.firstOrNull() ?: media.lastOrNull(), src, posSec); return }
+    // a DASH page (dash.js, Shaka: a blob: source) loads its manifest and then pieces of the film (.m4s, or .mp4 that are not whole
+    // files): the manifest is the film, not the last piece
+    if (direct != null || hls.size <= 1) { launchNative(direct ?: hls.firstOrNull() ?: media.lastOrNull { it.dash } ?: media.lastOrNull(), src, posSec); return }
     picking = true
     val ua = web.settings.userAgentString; val page = originOf(web.url) ?: ""
     val cands = hls.takeLast(8)
@@ -108,16 +115,23 @@ internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
     }
     val page = pageUrl ?: web.url ?: "" // the address the page player saves «أكمل المشاهدة» under (Bridge.position)
     if (isLocalHost(Uri.parse(m.url).host) && !isLocalHost(Uri.parse(page).host)) { // a page of the internet cannot reach into the phone's own network
-        addLog("[AIB] native player: refused a local address from ${pageHost ?: "?"}"); snack("هذا الفيديو على شبكة محلية، لن يُفتح من صفحة على الإنترنت"); return
+        addLog("[AIB] native player: refused a local address from ${logUrl(web, pageHost ?: "?")}"); snack("هذا الفيديو على شبكة محلية، لن يُفتح من صفحة على الإنترنت"); return
     }
     val saved = Resume.position(this, page)
     val pos = if (posSec < 5 && saved > 0) saved else (posSec * 1000).toLong()
-    addLog("[AIB] native player: ${if (m.hls) "HLS" else "file"} ${m.url.take(120)} from ${pos / 1000}s")
+    addLog("[AIB] native player: ${if (m.hls) "HLS" else if (m.dash) "DASH" else "file"} ${logUrl(web, m.url.take(120))} from ${pos / 1000}s")
     nativeHost = pageHost; nativeOpen = true
+    useCookiesOf(web)
     startActivityForResult(Intent(this, PlayerActivity::class.java)
         .putStringArrayListExtra("subs", ArrayList(subs))
-        .putExtra("url", m.url).putExtra("hls", m.hls).putExtra("referer", m.referer ?: originOf(page) ?: "")
+        .putExtra("url", m.url).putExtra("hls", m.hls).putExtra("dash", m.dash).putExtra("referer", m.referer ?: originOf(page) ?: "")
         .putExtra("ua", web.settings.userAgentString)
         .putExtra("pos", pos).putExtra("title", web.title ?: "").putExtra("page", page)
+        .putExtra(PlayerActivity.EXTRA_PRIVATE, isPrivate(web))
         .putExtra(PlayerActivity.EXTRA_DATA_SAVER, on("dataSaver") && MediaGlue.realtime360(this)), PLAYER_REQ)
+}
+
+/** java.net (the native player, its subtitles and playlist probes) sends the cookies of [w]'s profile: a private tab's own, or the browser's. */
+internal fun MainActivity.useCookiesOf(w: WebView) {
+    WebViewCookies.private = if (isPrivate(w)) WebViewCookies.Private(privateTabs.cookies()) else null
 }

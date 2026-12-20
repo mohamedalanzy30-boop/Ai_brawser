@@ -18,7 +18,8 @@ import androidx.webkit.WebViewFeature
 
 /**
  * Once the first page is on its way: the welcome sheet on the very first start, otherwise a short note when the last run
- * ended badly (crash, freeze, crash loop, page engine died), with «التفاصيل» opening the problems log.
+ * ended badly (crash, freeze, crash loop, page engine died), with «التفاصيل» opening the problems log; else, once for each
+ * WebView version, what does not work with an old WebView (OldWebView.kt).
  */
 internal fun MainActivity.startNotices(safe: Boolean, pageRestarted: Boolean) {
     val seen = prefs.getLong("crashSeen", 0L)
@@ -31,6 +32,7 @@ internal fun MainActivity.startNotices(safe: Boolean, pageRestarted: Boolean) {
         seen > 0 && severe.isNotEmpty() -> snack(
             if (severe.last().kind == ActionLog.Kind.FREEZE) "علِق المتصفح في المرة السابقة، وسُجّل السبب" else "أُغلق المتصفح بشكل غير متوقع في المرة السابقة، وسُجّل السبب",
             "التفاصيل") { showProblems() }
+        oldWebViewDue() -> oldWebViewNotice()
     }
 }
 
@@ -64,6 +66,12 @@ internal fun MainActivity.showWelcome() {
             setOnClickListener { dlg.dismiss() }
             Ui.liquidPress(this)
         }, LinearLayout.LayoutParams(-1, dp(52)))
+        // asked once, here, and only on a tap (Settings > عام has it too)
+        if (!isDefaultBrowser()) col.addView(Ui.text(this, "اجعله المتصفح الافتراضي", 15f, Ui.LINK).apply {
+            gravity = Gravity.CENTER; isClickable = true; contentDescription = "اجعل AI Browser المتصفح الافتراضي"
+            background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE), null, Ui.round(this@showWelcome, android.graphics.Color.WHITE, 22))
+            setOnClickListener { dlg.dismiss(); ActionLog.run("المتصفح الافتراضي") { askDefaultBrowser() } }
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
     }.show()
 }
 
@@ -95,14 +103,16 @@ internal fun MainActivity.showMenu() {
             Ui.Action(R.drawable.ic_download, "التحميلات", onClick = then { showDownloads() }),
             Ui.Action(R.drawable.ic_history, "السجل", onClick = then { showHistory() }),
         ) else listOf(
-            Ui.Action(R.drawable.ic_tab_new, "علامة جديدة", onClick = then { newTab(null) }),
+            Ui.Action(R.drawable.ic_tab_new, "علامة جديدة", onClick = then { newTab(null, true, false) }),
             Ui.Action(R.drawable.ic_bookmarks, "الإشارات", onClick = then { showBookmarks() }),
             Ui.Action(R.drawable.ic_download, "التحميلات", onClick = then { showDownloads() }),
             Ui.Action(R.drawable.ic_history, "السجل", onClick = then { showHistory() }),
         ))
         Ui.Group(this, col, null).apply {
+            if (page) link("وضع القراءة") { dlg.dismiss(); openReader() }
             if (page) link("إعدادات هذا الموقع") { dlg.dismiss(); showSiteSettings() }
             if (page) link("الإشارات المرجعية", Bookmarks.load(this@showMenu).items.size.let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showBookmarks() }
+            link("علامة خاصة جديدة") { dlg.dismiss(); newPrivateTab() }
             Resume.list(this@showMenu).size.let { n -> if (n > 0) link("أكمل المشاهدة", "$n") { dlg.dismiss(); showContinue() } }
             (savedDir.listFiles()?.size ?: 0).let { n -> if (n > 0) link("الصفحات المحفوظة", "$n") { dlg.dismiss(); showSaved() } }
             ActionLog.count().let { n -> if (n > 0) link("سجل المشاكل", "$n", Ui.RED) { dlg.dismiss(); showProblems() } }
@@ -160,7 +170,7 @@ internal fun MainActivity.showSettings() {
         Ui.Group(this, col, "بياناتك", "التطبيق نفسه لا يرسل عنك أي شيء: لا إحصاءات ولا تقارير أعطال ولا معرّف للتطبيق. الحظر يعمل على جهازك بقوائم مدمجة.").apply {
             toggle("طلب «لا تبيعوا بياناتي» من المواقع (GPC)", on("gpc")) { set("gpc", it); registerScript() }
             toggle("إخفاء بصمة الجهاز عن المواقع", on("antiFp")) { set("antiFp", it); registerScript() }
-            toggle("مسح الكوكيز وبيانات المواقع عند الخروج", on("clearOnExit")) { set("clearOnExit", it) }
+            link("مسح عند الخروج", exitClearSummary()) { dlg.dismiss(); showExitClear() }
             val at = prefs.getLong("listsAt", 0)
             link("تحديث قوائم الحظر الآن", if (at > 0) java.text.SimpleDateFormat("d/M", java.util.Locale.US).format(java.util.Date(at)) else "${adHosts.size}") { updateLists(true) }
             action("مسح الكوكيز وبيانات المواقع الآن", Ui.RED) {
@@ -170,6 +180,9 @@ internal fun MainActivity.showSettings() {
                     .setPositiveButton("مسح") { _, _ -> clearSiteData { Toast.makeText(this@showSettings, "تم مسح بيانات المواقع", Toast.LENGTH_SHORT).show() } }
                     .show()
             }
+            link("تصدير بياناتك إلى ملف") { dlg.dismiss(); exportData() }
+            link("استيراد بياناتك من ملف") { dlg.dismiss(); importData() }
+            link("استيراد إشارات من متصفح آخر") { dlg.dismiss(); importBookmarks() }
         }
         Ui.Group(this, col, "محرك البحث", "محرّكا DuckDuckGo و Startpage لا يبنيان ملفاً عن عمليات بحثك.").segmented(engineLabels, engine()) { i -> prefs.edit().putInt("engine", i).apply() }
         Ui.Group(this, col, "بدون إنترنت").apply {
@@ -182,6 +195,7 @@ internal fun MainActivity.showSettings() {
             prefs.edit().putInt("textZoom", zooms[i]).apply(); for (w in liveViews()) w.settings.textZoom = textZoomNow()
         }
         Ui.Group(this, col, "عام").apply {
+            link("المتصفح الافتراضي", if (isDefaultBrowser()) "AI Browser" else "متصفح آخر") { dlg.dismiss(); askDefaultBrowser() }
             toggle("الوضع الداكن لكل المواقع", on("dark")) { set("dark", it); applyDark(); web.reload() }
             toggle("إخفاء نوافذ الكوكيز", on("cookies")) { set("cookies", it); registerScript(); web.reload() }
             toggle("لا تشغّل الفيديو تلقائياً (توفير البيانات)", on("noAutoplay")) { set("noAutoplay", it); for (w in liveViews()) w.settings.mediaPlaybackRequiresUserGesture = it }
@@ -193,6 +207,7 @@ internal fun MainActivity.showSettings() {
             link("سجل المشاكل", ActionLog.count().let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showProblems() }
             link("سجل الأخطاء (للنسخ)") { dlg.dismiss(); showLog() }
             link("اختبار الذكاء الاصطناعي") { dlg.dismiss(); openSelfTest() }
+            link("فحص تسريب WebRTC") { dlg.dismiss(); newTab(RTCLEAK_URL, true, false) }
             link("قياس جسر الإطارات (تجريبي)") { dlg.dismiss(); startFrameBridge(null) }
         }
         Ui.Group(this, col, "حول").apply {
@@ -204,6 +219,7 @@ internal fun MainActivity.showSettings() {
                     .setPrimaryClip(android.content.ClipData.newPlainText("AI Browser build", "AI Browser $version (${buildTag()})"))
                 snack("نُسخ رقم البناء", over = dlg)
             }
+            link("تراخيص المصادر المفتوحة") { dlg.dismiss(); newTab(Licenses.URL, true, false) }
         }
     }.show()
 }

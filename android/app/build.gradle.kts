@@ -12,14 +12,17 @@ dependencies {
     // native player: hardware decoding + HLS
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.11.1")
 }
 
 // -Ppacks=true -PpacksList=<packs.txt>: lean APK without the Qualcomm HTP libraries and the NPU video models; they come as
 // one downloadable pack per HTP version (tools/packs/build_packs.py writes the zips and packs.txt). NOT the default:
 // the normal build (no -Ppacks) carries libraries and models inside the APK exactly as before.
 val packs = (project.findProperty("packs") as String?) == "true"
-val packsList: String = if (!packs) "" else (project.findProperty("packsList") as String?)?.let { file(it).readText().trim() }
-    ?: throw GradleException("-Ppacks=true needs -PpacksList=<packs.txt from tools/packs/build_packs.py>")
+// -PpacksList alone (no -Ppacks): the NORMAL APK with the model pack of the ladder's students (build_packs.py --models-only, plan 3.6):
+// libraries and x4v3 640x360 stay inside, the students are an optional download
+val packsList: String = (project.findProperty("packsList") as String?)?.let { file(it).readText().trim() }
+    ?: if (packs) throw GradleException("-Ppacks=true needs -PpacksList=<packs.txt from tools/packs/build_packs.py>") else ""
 // GitHub release folder the packs are downloaded from; the tag carries the build number so a pack always matches its app
 val packsUrl: String = (project.findProperty("packsUrl") as String?)
     ?: "https://github.com/mohamedalanzy30-boop/Ai_brawser/releases/download/npu-packs-${(project.findProperty("vc") as String?) ?: "1"}/"

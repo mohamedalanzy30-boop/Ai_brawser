@@ -1,0 +1,6 @@
+# The model ladder's students that go to the phones (plan 3.6), in `sha256sum` format: "<sha256>  <file>", one per line.
+# <file> is a model in time/ of ladder-pack.zip on this repository's release named sr-ladder (tools/srq/ladder/README.md), and
+# <sha256> is that file's own SHA-256 there: CI checks it with `sha256sum -c` and stops if the release now holds another file.
+# Add a student only after SR Bench passed it on the phone (plan 3.4): at most 41.7 ms per frame, squares at most 1.0, PSNR at
+# least 37 dB. The player tries a student before x4v3 at its size (SrPolicy.modelFiles), so only the one meant for each size goes here.
+# With no student here (as now) CI builds no model pack and the APK has no pack list: nothing changes.

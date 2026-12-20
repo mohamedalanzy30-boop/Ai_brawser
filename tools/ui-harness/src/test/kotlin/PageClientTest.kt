@@ -1,10 +1,14 @@
 import android.webkit.WebResourceError
 import android.webkit.WebViewClient
 import com.aib.browser.StartPage
+import com.aib.browser.assetMime
+import com.aib.browser.assetResponse
 import com.aib.browser.docKey
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,6 +47,36 @@ class PageClientTest {
         assertEquals(404, get("thumb/${f.name}", "https://evil.example/").statusCode)
         assertEquals(404, get("thumb/../secret.txt", StartPage.URL).statusCode)
         assertEquals(404, get("thumb/%2e%2e/secret.txt", StartPage.URL).statusCode)
+    }
+
+    /** plan 5.5: a page gets only the listed app files; the page scripts, the ad stand-ins, the self-test film and the NPU models are 404 */
+    @Test fun onlyTheListedAppFilesGoToPages() {
+        // the answer with the app's real files behind it (Robolectric serves no app files: through the page client everything would be 404)
+        val dir = java.io.File(System.getProperty("repo"), "android/app/src/main/assets"); val opened = ArrayList<String>()
+        fun get(p: String) = assetResponse(p) { opened += it; java.io.File(dir, it).inputStream() }
+        val logo = get("brand/logo.webp")
+        assertEquals(200, logo.statusCode); assertEquals("image/webp", logo.mimeType); assertEquals("*", logo.responseHeaders["Access-Control-Allow-Origin"])
+        assertArrayEquals(java.io.File(dir, "brand/logo.webp").readBytes(), logo.data.readBytes())
+        val refused = listOf("engine.js", "tapguard.js", "webrtc_guard.js", "cookies.js", "framebridge.js", "surrogates/gpt.js", "selftest/clip360.mp4",
+            "ort/ort.webgpu.min.js", "model/realesr-x4v3-640x360-w8a8qat.onnx", "webtest.html", "brand/../engine.js", "brand/logo.webp/../../engine.js",
+            "BRAND/LOGO.WEBP", "ort/ort-wasm-../../engine.js", "ort/ort-wasm-/../../tapguard.js", "ort/ort-wasm-/../../x.wasm", "ort/ort-wasm-a/b.mjs")
+        for (p in refused) assertEquals(p, 404, get(p).statusCode)
+        assertEquals("only the logo was ever opened", listOf("brand/logo.webp"), opened)
+        assertTrue("(the refused files are there to be served)", java.io.File(dir, "engine.js").isFile && java.io.File(dir, "brand/../tapguard.js").isFile)
+        // the engine's own files: the build fetches them (not in the repository); a listed file that is missing is 404, not a crash
+        assertEquals("text/javascript", assetMime("ort/ort-wasm-simd-threaded.asyncify.mjs"))
+        assertEquals("application/wasm", assetMime("ort/ort-wasm-simd-threaded.asyncify.wasm"))
+        assertEquals("application/octet-stream", assetMime("model/realesr-general-x4v3.onnx"))
+        assertEquals(404, assetResponse("model/realesr-general-x4v3.onnx") { throw java.io.FileNotFoundException(it) }.statusCode)
+        for (p in listOf("ort/ort.webgpu.min.js", "ort/sub/ort-wasm-x.wasm", "ort/ort-wasm-a/b.wasm", "ort/ort-wasm-x.js", "model/realesr-x4v3-640x360-w8a8qat.onnx", "engine.js", ""))
+            assertNull(p, assetMime(p))
+        // the page client hands every other path of the app's host to that answer, in frames and as pages (with %2F decoded first)
+        val a = App.start().get(); val w = App.web(a); val client = shadowOf(w).webViewClient
+        for (p in listOf("engine.js", "ort/ort-wasm-%2F..%2F..%2Fengine.js")) for (main in listOf(false, true))
+            assertEquals("$p main=$main", 404, client.shouldInterceptRequest(w, App.req("https://appassets.min.local/$p", main = main))!!.statusCode)
+        val src = java.io.File(System.getProperty("repo"), "android/app/src/main/java/com/aib/browser/PageClient.kt").readText()
+        assertEquals("one place opens app files by a page's path", listOf("assetResponse(path) { a.assets.open(it) }"),
+            Regex("""[^\n]*assets\.open\((?!")[^\n]*""").findAll(src).map { it.value.trim().removePrefix("return ") }.toList())
     }
 
     @Test fun theStartPageIsBuiltForTheMainFrameOnly() {

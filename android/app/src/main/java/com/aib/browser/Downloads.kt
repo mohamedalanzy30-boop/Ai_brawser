@@ -10,7 +10,10 @@ import org.json.JSONObject
 /* Downloads (DownloadManager, and files a page makes itself: blob: / data:, see Saver), uploads' answers and the
  * downloads list. */
 
-internal fun MainActivity.download(url: String, ua: String, disposition: String?, mime: String?) {
+internal fun MainActivity.download(url: String, ua: String, disposition: String?, mime: String?) = download(url, ua, disposition, mime, isPrivate(web))
+
+/** [private]: from a private tab: its own cookies go with the request (none if it has none), never the browser's. */
+internal fun MainActivity.download(url: String, ua: String, disposition: String?, mime: String?, private: Boolean) {
     if (url.startsWith("data:")) { saveDataUrl(url, disposition); return }
     if (url.startsWith("blob:")) { saveBlob(url, disposition, mime); return }
     if (!url.startsWith("http")) { ActionLog.problem(ActionLog.Kind.NOOP, "تحميل", "رابط لا يمكن تحميله: ${url.substringBefore(':')}:"); snack("لا يمكن تحميل هذا الملف"); return }
@@ -20,13 +23,13 @@ internal fun MainActivity.download(url: String, ua: String, disposition: String?
     // Android 8-9: DownloadManager writes into the public Downloads folder only with the storage permission (every download
     // failed there); it is asked once and the download goes on when it is granted
     if (android.os.Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-        pendingDownload = { download(url, ua, disposition, mime) }
+        pendingDownload = { download(url, ua, disposition, mime, private) }
         requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), STORAGE_REQ); return
     }
     try {
         val name = android.webkit.URLUtil.guessFileName(url, disposition, mime)
         val r = android.app.DownloadManager.Request(Uri.parse(url))
-            .addRequestHeader("User-Agent", ua).addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url) ?: "")
+            .addRequestHeader("User-Agent", ua).addRequestHeader("Cookie", (if (private) privateTabs.cookies() else CookieManager.getInstance())?.getCookie(url) ?: "")
             .addRequestHeader("Referer", originOf(web.url) ?: "") // the page's origin, not its full address
             .setMimeType(mime).setTitle(name)
             .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

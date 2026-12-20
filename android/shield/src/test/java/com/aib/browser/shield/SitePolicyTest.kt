@@ -58,6 +58,7 @@ class SitePolicyTest {
             .with("a.com", SitePolicy(adblock = false, enhance = true, dark = false, thirdPartyCookies = false, popups = false, antiFp = true, cookieBanner = false))
             .with("b.org", SitePolicy(camera = Perm.ALLOW, mic = Perm.BLOCK, location = Perm.ALLOW))
             .with("c.net", SitePolicy(desktop = true))
+            .with("d.io", SitePolicy(javascript = false))
         val back = SitePolicies.fromJson(r.toJson().toString())
         assertEquals(r.map, back.map)
         assertEquals("{}", SitePolicy().toJson().toString()) // defaults take no space
@@ -66,6 +67,7 @@ class SitePolicyTest {
         assertEquals(Perm.ASK, SitePolicy.fromJson(JSONObject("""{"cam":"WHAT"}""")).camera) // unknown value: ask
         assertEquals(true, back.lookup("m.c.net").desktop) // desktop site follows subdomains
         assertEquals(null, SitePolicy.fromJson(JSONObject("{}")).desktop) // stored before the switch existed: mobile
+        assertEquals(false, back.lookup("news.d.io").javascript); assertEquals(null, SitePolicy.fromJson(JSONObject("{}")).javascript) // (before it existed: on)
     }
 
     @Test fun jsMapHasOnlyPageSwitches() {
@@ -74,5 +76,25 @@ class SitePolicyTest {
         assertEquals(setOf("a.com"), o.keys().asSequence().toSet()) // b.com has nothing the page script needs
         assertEquals(0, o.getJSONObject("a.com").getInt("ab")); assertEquals(1, o.getJSONObject("a.com").getInt("fp"))
         assertFalse(o.getJSONObject("a.com").has("dk"))
+    }
+
+    @Test fun anImportedFileAddsRulesButCannotGrantPermissions() {
+        val phone = SitePolicies(mapOf(
+            "meet.example" to SitePolicy(camera = Perm.ALLOW, mic = Perm.ALLOW, dark = true),
+            "news.example" to SitePolicy(adblock = false)))
+        val file = mapOf(
+            "meet.example" to SitePolicy(camera = Perm.ASK, mic = Perm.BLOCK, dark = null, popups = false), // ask keeps the phone's allow
+            "evil.example" to SitePolicy(camera = Perm.ALLOW, mic = Perm.ALLOW, location = Perm.ALLOW),   // nothing granted: stays default
+            "maps.example" to SitePolicy(location = Perm.BLOCK, desktop = true, javascript = false),
+            "news.example" to SitePolicy(adblock = true))
+        val r = phone.imported(file)
+        assertEquals(SitePolicy(camera = Perm.ALLOW, mic = Perm.BLOCK, dark = true, popups = false), r.map["meet.example"])
+        assertFalse("a file cannot allow the camera", r.map.containsKey("evil.example"))
+        assertEquals(Perm.ASK, r.lookup("evil.example").camera)
+        assertEquals(SitePolicy(location = Perm.BLOCK, desktop = true, javascript = false), r.map["maps.example"])
+        assertEquals(true, r.map["news.example"]!!.adblock)
+        assertEquals("twice is the same as once", r.map, r.imported(file).map)
+        // read back from the JSON a backup file carries
+        assertEquals(r.map, phone.imported(file.mapValues { SitePolicy.fromJson(JSONObject(it.value.toJson().toString())) }).map)
     }
 }

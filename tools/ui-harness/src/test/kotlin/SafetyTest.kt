@@ -41,9 +41,9 @@ class SafetyTest {
     @Test fun volumeAndBrightnessIgnoredWhenGesturesOff() {
         val a = App.start().get(); val b = App.bridge(a); val am = am(a)
         am.setStreamVolume(AudioManager.STREAM_MUSIC, 5, 0)
-        b.playing(true, 1920, 1080); ShadowLooper.idleMainLooper()
+        b.playing(true, 1920, 1080, a.tapNonce); ShadowLooper.idleMainLooper()
         val before = a.window.attributes.screenBrightness
-        b.volume(1f); b.brightness(1f); ShadowLooper.idleMainLooper()
+        b.volume(1f, a.tapNonce); b.brightness(1f, a.tapNonce); ShadowLooper.idleMainLooper()
         assertEquals(5, am.getStreamVolume(AudioManager.STREAM_MUSIC))
         assertEquals(before, a.window.attributes.screenBrightness, 0f)
     }
@@ -52,11 +52,11 @@ class SafetyTest {
         val ctl = App.start(); val a = ctl.get(); val b = App.bridge(a); val am = am(a)
         prefs(a).edit().putBoolean("gestures", true).commit()
         am.setStreamVolume(AudioManager.STREAM_MUSIC, 5, 0)
-        b.volume(1f) // no video playing
+        b.volume(1f, a.tapNonce) // no video playing
         assertEquals(5, am.getStreamVolume(AudioManager.STREAM_MUSIC))
-        b.playing(true, 1920, 1080); ShadowLooper.idleMainLooper()
+        b.playing(true, 1920, 1080, a.tapNonce); ShadowLooper.idleMainLooper()
         ctl.pause()
-        b.volume(1f) // not in front
+        b.volume(1f, a.tapNonce) // not in front
         assertEquals(5, am.getStreamVolume(AudioManager.STREAM_MUSIC))
     }
 
@@ -65,13 +65,13 @@ class SafetyTest {
         prefs(a).edit().putBoolean("gestures", true).commit()
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
-        b.playing(true, 1920, 1080); ShadowLooper.idleMainLooper()
-        b.volume(100f)
+        b.playing(true, 1920, 1080, a.tapNonce); ShadowLooper.idleMainLooper()
+        b.volume(100f, a.tapNonce)
         assertEquals(Math.round(0.2f * max), am.getStreamVolume(AudioManager.STREAM_MUSIC))
-        b.volume(Float.NaN)
+        b.volume(Float.NaN, a.tapNonce)
         assertEquals(Math.round(0.2f * max), am.getStreamVolume(AudioManager.STREAM_MUSIC))
-        val cur = b.brightness(-1f); ShadowLooper.idleMainLooper() // one step down from the phone's brightness
-        val next = b.brightness(5f); ShadowLooper.idleMainLooper()
+        val cur = b.brightness(-1f, a.tapNonce); ShadowLooper.idleMainLooper() // one step down from the phone's brightness
+        val next = b.brightness(5f, a.tapNonce); ShadowLooper.idleMainLooper()
         assertEquals(minOf(1f, cur + 0.2f), next, 1e-4f)
         assertEquals(next, a.window.attributes.screenBrightness, 1e-4f)
     }
@@ -85,38 +85,38 @@ class SafetyTest {
     @Test fun openNativeOnlyInFrontOnceAndNotTooOften() {
         val ctl = App.start(); val a = ctl.get(); val b = App.bridge(a)
         ctl.pause(); tap(a)
-        b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
-        assertFalse(b.autoNative("https://example.com/film.mp4", 0.0, 0.0))
+        b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
+        assertFalse(b.autoNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce))
         assertNull("not from the background", shadowOf(a).nextStartedActivityForResult)
         ctl.resume(); tap(a)
-        b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
+        b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
         assertNotNull(shadowOf(a).nextStartedActivityForResult)
         ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS); tap(a)
-        b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
-        assertFalse(b.autoNative("https://example.com/film.mp4", 0.0, 0.0))
+        b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
+        assertFalse(b.autoNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce))
         assertNull("not on top of itself", shadowOf(a).nextStartedActivityForResult)
         App.call(a, "onActivityResult", 42, Activity.RESULT_OK, null) // the player closed
         tap(a)
-        b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
+        b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
         assertNotNull(shadowOf(a).nextStartedActivityForResult)
         App.call(a, "onActivityResult", 42, Activity.RESULT_OK, null)
         tap(a)
-        b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
+        b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
         assertNull("at most once every 2 s", shadowOf(a).nextStartedActivityForResult)
     }
 
     @Test fun nativePlayerNeedsATapAndNeverCrossesIntoThePhonesNetwork() {
         val ctl = App.start(); val a = ctl.get(); val b = App.bridge(a)
         ShadowLooper.idleMainLooper(10, TimeUnit.SECONDS) // no finger yet, or a long time ago
-        b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
-        assertFalse("a frame's script alone cannot open the player", b.autoNative("https://example.com/film.mp4", 0.0, 0.0))
+        b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
+        assertFalse("without a recent tap not even the app's own script opens the player", b.autoNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce))
         assertNull(shadowOf(a).nextStartedActivityForResult)
         ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS); tap(a); ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
-        b.openNative("https://example.com/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper() // 5 s after the tap: too late for the button
+        b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper() // 5 s after the tap: too late for the button
         assertNull(shadowOf(a).nextStartedActivityForResult)
         // a tap, then a page of the internet names an address inside the phone's network: refused (and no cookie goes along)
         tap(a); App.set(a, "pageUrl", "https://example.com/watch")
-        b.openNative("http://192.168.1.1/admin/film.mp4", 0.0, 0.0); ShadowLooper.idleMainLooper()
+        b.openNative("http://192.168.1.1/admin/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
         assertNull("local address from an internet page", shadowOf(a).nextStartedActivityForResult)
     }
 

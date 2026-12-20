@@ -40,10 +40,19 @@ import org.json.JSONObject
 internal const val ASSET_HOST = StartPage.HOST
 /** The WebView test page (debug builds only: assets/webtest.html is in src/debug), opened from adb, see [MainActivity.webTest]. */
 internal const val WEBTEST_URL = "https://$ASSET_HOST/webtest"
+/** Settings > التشخيص > «فحص تسريب WebRTC» (plan 5.1): assets/rtcleak.html, served by [PageClient] with the proxy's state. */
+internal const val RTCLEAK_URL = "https://$ASSET_HOST/rtcleak"
+/** The door for adb's test switches (the activity-alias in AndroidManifest.xml, which needs DUMP): see [MainActivity.onCreate]. */
+internal const val SHELL_START = "com.aib.browser.ShellStart"
 internal const val FILE_REQ = 41
 internal const val PLAYER_REQ = 42
 /** storage permission for downloads on Android 8-9 (43 is PermissionGate.REQ) */
 internal const val STORAGE_REQ = 44
+/** «تصدير بياناتك» / «استيراد من ملف»: the file the person picked (DataBackup.kt) */
+internal const val EXPORT_REQ = 45
+internal const val IMPORT_REQ = 46
+/** a bookmarks file another browser exported (47 is ROLE_REQ) */
+internal const val IMPORT_HTML_REQ = 48
 
 class MainActivity : Activity() {
     /** The WebView of the tab on screen (all tabs: [tabs]; every WebView is set up by [setupWebView]). */
@@ -99,6 +108,7 @@ class MainActivity : Activity() {
      * with both guards left out, which the page must notice. Results go to logcat, tag AIBWebTest.
      */
     internal var webTest = 0
+    private var webTestUrl = WEBTEST_URL
     internal fun addLog(line: String) = synchronized(logLines) {
         val last = logLines.lastOrNull()
         if (last != null && last.substringAfter(' ').replace(Regex(" ×\\d+$"), "") == line) {
@@ -111,11 +121,13 @@ class MainActivity : Activity() {
     }
 
     /* ======================= settings ======================= */
-    private val defaults = mapOf(
+    /** every switch of the settings sheet with its default (a backup file carries the ones changed by hand: DataBackup.kt) */
+    internal val defaults = mapOf(
         "enabled" to true, "neural" to true, "tone" to true, "images" to true,
         "autoNative" to true, "gestures" to false, "brightness" to false,
         "adblock" to true, "popups" to true, "blockNotice" to false, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
-        "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false
+        "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false,
+        "clearHistoryOnExit" to false, "clearTabsOnExit" to false, "clearResumeOnExit" to false // «مسح عند الخروج» (ExitClear.kt; clearOnExit: site data)
     )
     /** search engines: Google keeps the old behaviour; DuckDuckGo and Startpage do not build a profile of your searches */
     internal val engineLabels = arrayOf("Google", "DuckDuckGo", "Startpage")
@@ -141,6 +153,9 @@ class MainActivity : Activity() {
     @Volatile internal var adHosts: Set<String> = emptySet()
     @Volatile internal var adultHosts: Set<String> = emptySet()
     @Volatile internal var blocked = 0
+    /** requests of service workers seen and blocked (Workers; the phone report) */
+    @Volatile internal var workerSeen = 0
+    @Volatile internal var workerBlocked = 0
     /** Ads and trackers blocked since the app was installed (start page): saved when the app goes to the background. */
     internal fun blockedTotal(): Long = prefs.getLong("blockedTotal", 0L) + blocked - blockedSaved
     @Volatile private var blockedSaved = 0
@@ -158,9 +173,22 @@ class MainActivity : Activity() {
     @Volatile internal var adListUntil = 0L // System.nanoTime() after which nobody waits for the ad list any more
     /** Click-hijack rules and what pages reported (TapGuard / TapGate.kt). */
     internal val tapGuard = com.aib.browser.shield.TapGuard { android.os.SystemClock.uptimeMillis() }
-    /** The secret of assets/tapguard.js: put into the script text at registration and sent back with every report (Bridge.tap*), so a page cannot speak for the guard. */
+    /** The secret of the app's own page scripts (engine.js, tapguard.js, PULL_JS, SHARE_JS): put into their text at registration and sent
+     *  back with every bridge call (Bridge, plan 5.4), so a page or a frame of another site cannot speak for them. */
     internal val tapNonce: String = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     internal fun tapNonceOk(n: String) = java.security.MessageDigest.isEqual(n.toByteArray(), tapNonce.toByteArray())
+    /**
+     * The bridge's secret as the app's scripts take it (plan 5.9), in place of 'AIB_NONCE' in engine.js and tapguard.js and in
+     * the pull and share snippets: an expression that gives it only to a document whose window no page reached before the app's
+     * scripts ran there. A frame starts with an empty document of its parent's origin, which the parent reaches at once; when the
+     * frame's first page is of that origin (an address given before the frame was put in the page, srcdoc, a blob:), Chromium
+     * keeps that window for the page with whatever the parent put in it, and the scripts would take the parent's Reflect.apply or
+     * bridge at document start (engine-tests/bridge-kept.js). So the secret goes to the top page (a tab's own: pop-ups get no
+     * bridge) and to a frame whose parent's origin is known and is not its own (an about: page has its parent's); elsewhere ''
+     * (the app ignores those calls: a player shown from the page's own site loses its buttons). It reads only what no page can
+     * replace: window, top and location (every member of Location is unforgeable, the list's items too).
+     */
+    private val NONCE_JS = """(function(w,l){try{var t=w.top===w,p=t||l.ancestorOrigins[0];return t||typeof p==='string'&&p!=='null'&&l.protocol!=='about:'&&p!==l.origin?'$tapNonce':''}catch(e){return''}})(window,location)"""
     /** Per tab (UI thread): when its current document started (uptime ms), and when a script after a tap that was not on a link started the chain it is in (TapGate.kt). */
     internal val docStartAt = java.util.WeakHashMap<WebView, Long>()
     internal val suspectAt = java.util.WeakHashMap<WebView, Long>()
@@ -183,10 +211,13 @@ class MainActivity : Activity() {
     internal fun enhanceFor(host: String?) = policy(host).enhance ?: on("enabled")
     /** third-party cookies stay allowed unless a site is set to block them: embedded movie players and sign-in need them */
     private fun thirdPartyFor(host: String?) = policy(host).thirdPartyCookies ?: true
-    /** Dark mode, third-party cookies and mobile / desktop site for the page about to load in [w] (set on every navigation). */
+    /** «السماح بـJavaScript» of the site; the app's own pages (start page, leak test, licenses) always run theirs */
+    internal fun jsFor(host: String?) = host == StartPage.HOST || policy(host).javascript != false
+    /** Dark mode, third-party cookies, JavaScript and mobile / desktop site for the page about to load in [w] (set on every navigation). */
     internal fun applySite(w: WebView, host: String?) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, darkFor(host))
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, thirdPartyFor(host))
+        jsFor(host).let { if (w.settings.javaScriptEnabled != it) w.settings.javaScriptEnabled = it } // (every frame of the page, the app's scripts too)
         applyDesktop(w, policy(host).desktop == true)
     }
 
@@ -321,7 +352,9 @@ class MainActivity : Activity() {
     @Volatile internal var mainTarget: String? = null
     internal fun online() = try { (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).activeNetwork != null } catch (e: Exception) { true }
     /** A site's page (not the start page, not an error page): what bookmarks, saving, printing and site settings act on. */
-    internal fun isWebPage(url: String?) = url != null && (url.startsWith("https://") || url.startsWith("http://")) && !StartPage.isStart(url) && url != errorPageFor
+    internal fun isWebPage(url: String?) = url != null && (url.startsWith("https://") || url.startsWith("http://")) && !StartPage.isStart(url) && !isAppPage(url) && url != errorPageFor
+    /** One of the app's own pages (start page, reading mode, licenses, leak test): never a site, so no bookmark, site settings, history or page picture. */
+    internal fun isAppPage(url: String?) = url != null && Uri.parse(url).host == ASSET_HOST
     internal fun showErrorPage(w: WebView, url: String, html: String) { errorLoading = true; w.loadDataWithBaseURL(url, html, "text/html", "utf-8", url) }
     /** Reload button / pull to refresh: an error page tries its address again (WebView's reload would only redraw the error). */
     internal fun reloadPage() { val e = errorPageFor; if (e != null && web.url == e) { errorPageFor = null; load(e) } else web.reload() }
@@ -355,8 +388,12 @@ class MainActivity : Activity() {
     private val cookieJs by lazy { asset("cookies.js") }
     /** assets/tapguard.js (click-hijack guard, every frame) with the global pop-up setting in it; its own site switch is __aibOn('pp'). */
     private val tapAsset by lazy { try { asset("tapguard.js") } catch (e: Exception) { addLog("[AIB] tapguard.js missing: $e"); "" } }
-    private fun tapJs() = tapAsset.replace("true /*AIB_POPUPS*/", on("popups").toString()).replace("'AIB_NONCE'", "'$tapNonce'")
+    private fun tapJs() = tapAsset.replace("true /*AIB_POPUPS*/", on("popups").toString()).replace("'AIB_NONCE'", NONCE_JS)
     private val bundle by lazy { asset("ort/ort.webgpu.min.js") + "\n;" + asset("engine.js") }
+    /** assets/reader_extract.js: reading mode's extractor ([openReader] runs it in the page on screen); null when the file is missing */
+    internal val readerJs: String? by lazy { try { asset("reader_extract.js") } catch (e: java.io.IOException) { addLog("[AIB] reader_extract.js missing: $e"); null } }
+    /** the engine as registered at document start, with the bridge's secret (the late fallback injection gets none: Bridge) */
+    private val engineJs by lazy { bundle.replace("'AIB_NONCE'", NONCE_JS) }
     /** Engine + ONNX Runtime injected at document start into EVERY frame (also embedded players in iframes). */
     internal fun registerScript() { for (w in liveViews()) registerScript(w) }
     internal fun registerScript(w: WebView) {
@@ -364,7 +401,7 @@ class MainActivity : Activity() {
         scriptHandlers.remove(w)?.remove()
         val extra = "\n;if(__aibOn('ck',${on("cookies")})){\n" + cookieJs + "\n}\n;" + PULL_JS + "\n;" + privacyJs() + "\n;" + SHARE_JS +
             (if (webTest == 2) "" else "\n;" + tapJs()) + (if (webTest == 1) "\n;window.__aibTapRan=(window.__aibTapRan|0)+1;" else "")
-        scriptHandlers[w] = WebViewCompat.addDocumentStartJavaScript(w, siteJs() + "\nwindow.__minCfg0=${config()};__minCfg0.enabled=__aibOn('en',__minCfg0.enabled);\n$bundle$extra", setOf("*"))
+        scriptHandlers[w] = WebViewCompat.addDocumentStartJavaScript(w, siteJs() + "\nwindow.__minCfg0=${config()};__minCfg0.enabled=__aibOn('en',__minCfg0.enabled);\n$engineJs$extra", setOf("*"))
     }
     /**
      * Defines __aibOn(key, global) for the rest of the script: the switch set for the site of the TOP page (frames such as
@@ -377,18 +414,20 @@ class MainActivity : Activity() {
     /** config() with the enhancement switch of the site of [host] */
     private fun configFor(host: String?): JSONObject = config().put("enabled", enhanceFor(host))
     /** Tells the app on every touch whether the touched content is scrolled to its top (inner scroll areas too), so pull-to-refresh never fires mid-page. */
-    private val PULL_JS = """(function(){if(window.__aibPull)return;window.__aibPull=1;addEventListener('touchstart',function(e){var n=window.AIBNative;if(!n||!n.pullOk)return;var ok=(document.scrollingElement||document.documentElement).scrollTop<=0;for(var el=e.target;ok&&el&&el.nodeType===1;el=el.parentElement){if(el.scrollTop>0)ok=false}try{n.pullOk(ok)}catch(x){}},{passive:true,capture:true});window.__aibResume=function(t,play,fresh){var vs=[].slice.call(document.querySelectorAll('video')).filter(function(v){return v.duration>0});vs.sort(function(a,b){return b.duration-a.duration});var v=vs[0];if(v){if(t>1&&!(fresh&&v.currentTime>2))v.currentTime=t;if(play)v.play().catch(function(){})}for(var i=0;i<frames.length;i++)try{frames[i].postMessage({__aibResume:[t,play,fresh]},'*')}catch(x){}};addEventListener('message',function(e){if(e.data&&e.data.__aibResume&&e.source===parent)window.__aibResume(e.data.__aibResume[0],e.data.__aibResume[1],e.data.__aibResume[2])})})();"""
+    private val PULL_JS = """(function(){if(window.__aibPull)return;window.__aibPull=1;var N=window.AIBNative,F=N&&N.pullOk,A=Reflect.apply,K=${NONCE_JS};addEventListener('touchstart',function(e){if(!e.isTrusted||typeof F!=='function')return;var ok=(document.scrollingElement||document.documentElement).scrollTop<=0;for(var el=e.target;ok&&el&&el.nodeType===1;el=el.parentElement){if(el.scrollTop>0)ok=false}try{A(F,N,[ok,K])}catch(x){}},{passive:true,capture:true});window.__aibResume=function(t,play,fresh){var vs=[].slice.call(document.querySelectorAll('video')).filter(function(v){return v.duration>0});vs.sort(function(a,b){return b.duration-a.duration});var v=vs[0];if(v){if(t>1&&!(fresh&&v.currentTime>2))v.currentTime=t;if(play)v.play().catch(function(){})}for(var i=0;i<frames.length;i++)try{frames[i].postMessage({__aibResume:[t,play,fresh]},'*')}catch(x){}};addEventListener('message',function(e){if(e.data&&e.data.__aibResume&&e.source===parent)window.__aibResume(e.data.__aibResume[0],e.data.__aibResume[1],e.data.__aibResume[2])})})();"""
     @Volatile internal var pullOk = true
     /**
      * navigator.share() (WebView has none, so "share" buttons on sites did nothing): only after a tap in the page, through the
      * phone's share sheet where the person picks or cancels. Files are not shared (canShare says so).
      */
-    private val SHARE_JS = """(function(){try{if(navigator.share||window.top!==window||!window.AIBNative)return;var N=window.AIBNative;navigator.share=function(d){d=d||{};var a=navigator.userActivation;if(a&&!a.isActive)return Promise.reject(new DOMException('Must be handling a user gesture','NotAllowedError'));if(d.files&&d.files.length)return Promise.reject(new DOMException('Files are not supported','NotAllowedError'));var u='';try{u=d.url?new URL(d.url,location.href).href:''}catch(e){return Promise.reject(new TypeError('Invalid URL'))}N.share(String(d.title||''),String(d.text||''),u);return Promise.resolve()};navigator.canShare=function(d){return !!d&&!(d.files&&d.files.length)&&(d.url!==undefined||d.text!==undefined||d.title!==undefined)}}catch(e){}})();"""
+    private val SHARE_JS = """(function(){try{if(navigator.share||window.top!==window||!window.AIBNative)return;var N=window.AIBNative,F=N.share,A=Reflect.apply,K=${NONCE_JS},U=navigator.userActivation,G=U&&Object.getOwnPropertyDescriptor(Object.getPrototypeOf(U),'isActive'),H=G&&G.get;if(typeof F!=='function')return;navigator.share=function(d){d=d||{};if(H&&!A(H,U,[]))return Promise.reject(new DOMException('Must be handling a user gesture','NotAllowedError'));if(d.files&&d.files.length)return Promise.reject(new DOMException('Files are not supported','NotAllowedError'));var u='';try{u=d.url?new URL(d.url,location.href).href:''}catch(e){return Promise.reject(new TypeError('Invalid URL'))}A(F,N,[String(d.title||''),String(d.text||''),u,K]);return Promise.resolve()};navigator.canShare=function(d){return !!d&&!(d.files&&d.files.length)&&(d.url!==undefined||d.text!==undefined||d.title!==undefined)}}catch(e){}})();"""
     internal fun applyConfig() {
         registerScript()
         for (w in liveViews()) w.evaluateJavascript("window.__minEnhanceSet&&window.__minEnhanceSet(${configFor(tabHost(w))})", null)
     }
-    internal fun injectFallback(w: WebView = web) { // main frame only, used if document-start scripts are unsupported
+    // main frame only, used if document-start scripts are unsupported. Without the bridge's secret: it runs after the page's
+    // scripts, which may have replaced the bridge by then (the player buttons do nothing there)
+    internal fun injectFallback(w: WebView = web) {
         w.evaluateJavascript("if(!window.__minEnhance){window.__minCfg0=${configFor(tabHost(w))};$bundle\n}", null)
     }
 
@@ -410,16 +449,29 @@ class MainActivity : Activity() {
         content = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         policies = SitePolicyStore.load(this)
-        // only from adb (the shell) or this app: another app must not start the measurement bridge or the WebView test
-        val fromShell = referrer?.host.let { it == "com.android.shell" || it == packageName }
+        // the test switches below: only from adb (or this app), through the door ShellStart (AndroidManifest.xml), which an installed
+        // app cannot open (it needs DUMP). The referrer is no proof: any app can name the shell in Intent.EXTRA_REFERRER, and it
+        // started the WebView test with no guard at all on a debug build like the one on the phone (plan 5.8)
+        val fromShell = intent?.component?.className == SHELL_START
         // CI / adb, debug builds only (.github/scripts/emulator-selftest.sh), read before the first WebView gets its scripts:
-        // am start -n com.aib.browser/.MainActivity --ez aib_webtest true [--ez aib_webtest_noguard true]
+        // am start -n com.aib.browser/.ShellStart --ez aib_webtest true [--ez aib_webtest_noguard true]
         webTest = if (BuildConfig.DEBUG && fromShell && intent?.getBooleanExtra("aib_webtest", false) == true)
             (if (intent.getBooleanExtra("aib_webtest_noguard", false)) 2 else 1) else 0
+        // ... on the WebRTC leak test page instead of the WebView test page (plan 5.1): --ez aib_rtcleak true
+        webTestUrl = if (webTest != 0 && fromShell && intent.getBooleanExtra("aib_rtcleak", false)) RTCLEAK_URL else WEBTEST_URL
         // a wanted proxy goes into WebView before the first WebView loads anything (the first page below also waits for its confirmation)
         proxy.begin()
+        // service workers fetch apart from the pages: their requests get the same lists and proxy gate (before the first WebView)
+        Workers.start(this)
         // tabs: the one on screen gets its WebView now, the others sleep until picked (first start after the update: the old page is tab 1)
-        tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), ::newWebView, ::disposeWebView, ::addLog)
+        // a private profile left by a browser closed with private tabs open (once more a little later: after a recreate the old
+        // screen's WebViews may still hold it for a moment)
+        if (!privateTabs.sweep()) ui.postDelayed({ privateTabs.sweep() }, 5_000)
+        // «مسح عند الخروج»: the browser was closed without being left the usual way (swiped away, stopped in the background), so
+        // what was chosen goes now, before any page loads: the saved tabs before they are read, the rest below (ExitClear.kt)
+        val exitPending = prefs.getBoolean("clearPending", false) && exitClearOn()
+        if (exitPending && on("clearTabsOnExit")) forgetTabs()
+        tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private) }, ::disposeWebView, ::addLog)
         tabs.limit = liveTabLimit()
         tabs.load(prefs.getString("sessUrl", null))
         web = tabs.open(tabs.list.cur()!!, restore = false).first
@@ -461,7 +513,7 @@ class MainActivity : Activity() {
         val link = intent?.dataString?.takeIf { !fromHistory && (it.startsWith("http://") || it.startsWith("https://")) }
         val start = {
             when {
-                webTest != 0 -> go(WEBTEST_URL)
+                webTest != 0 -> go(webTestUrl)
                 restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks the start page)
                 link != null -> openLinkAtStart(link)
                 safe -> openLinkAtStart(StartPage.URL)
@@ -471,18 +523,25 @@ class MainActivity : Activity() {
         // the first page (and the restored tabs) wait while a wanted proxy is being put into WebView; whatever is loaded earlier by
         // accident is answered by the explanation page (ProxyRuntime.block), never sent out directly
         val first = { proxy.whenSettled { start() } }
-        // "clear on exit": the app was left (Home, swiped from recents, or killed) without a clean exit, so clear now, before any page loads
-        if (prefs.getBoolean("clearPending", false) && on("clearOnExit")) {
+        // "clear on exit": the app was closed without a clean exit (swiped from recents, or killed), so clear now, before any page loads
+        if (exitPending) {
             prefs.edit().putBoolean("clearPending", false).apply()
-            try { clearSiteData { ui.post { first() } } } catch (e: Exception) { first() }
+            try { clearExitData { ui.post { first() } } } catch (e: Exception) { first() }
         } else { prefs.edit().putBoolean("clearPending", false).apply(); first() }
-        // CI / adb: am start -n com.aib.browser/.MainActivity --ez aib_selftest true
-        val selfTest = intent?.getBooleanExtra("aib_selftest", false) == true
+        // CI / adb: am start -n com.aib.browser/.ShellStart --ez aib_selftest true
+        val selfTest = fromShell && intent?.getBooleanExtra("aib_selftest", false) == true
         if (selfTest) openSelfTest()
-        // adb: am start -n com.aib.browser/.MainActivity --es aib_framebridge <url>  (frame bridge measurement, logcat tag AIBFrameBridge)
+        // adb: am start -n com.aib.browser/.ShellStart --es aib_framebridge <url>  (frame bridge measurement, logcat tag AIBFrameBridge)
         // only from adb (the shell) or this app (fromShell, above): another app must not make the browser load its URL with the measurement bridge on
         val bridge = if (fromShell) intent?.getStringExtra(FrameBridgeProbe.EXTRA)?.also { startFrameBridge(it) } else null
-        if (!selfTest && bridge == null && webTest == 0) ui.postDelayed({ if (!isFinishing) startNotices(safe, restore != null) }, 700)
+        // CI / adb, debug builds only (.github/scripts/emulator-selftest.sh): the native player on a stream for a few seconds, its log
+        // in logcat AIBPlayTest: am start -n com.aib.browser/.ShellStart --es aib_playtest <url> [--es aib_playtest_audio <language>]
+        // [--es aib_playtest_sub <subtitle file> --ei aib_playtest_subshift <ms>: subtitle timing, played to the end]
+        val playTest = if (BuildConfig.DEBUG && fromShell) intent?.getStringExtra("aib_playtest") else null
+        if (playTest != null) startActivity(Intent(this, PlayerActivity::class.java).putExtra("url", playTest).putExtra("dash", isDashUrl(playTest))
+            .putExtra(PlayerActivity.EXTRA_PLAYTEST, true).putExtra(PlayerActivity.EXTRA_PLAYTEST_AUDIO, intent.getStringExtra("aib_playtest_audio"))
+            .apply { intent.getStringExtra("aib_playtest_sub")?.let { putStringArrayListExtra("subs", arrayListOf(it)).putExtra(PlayerActivity.EXTRA_PLAYTEST_SUBSHIFT, intent.getIntExtra("aib_playtest_subshift", 0)) } })
+        if (!selfTest && bridge == null && webTest == 0 && playTest == null) ui.postDelayed({ if (!isFinishing) startNotices(safe, restore != null) }, 700)
     }
 
     /** Settings > التشخيص > «قياس جسر الإطارات (تجريبي)»: measurement only (phase 3 step A), see FrameBridgeProbe. */
@@ -495,9 +554,10 @@ class MainActivity : Activity() {
     /* ======================= tabs ======================= */
     internal lateinit var pages: FrameLayout
     internal var tabsSheet: Ui.Sheet? = null
-    private fun newWebView(): WebView = WebView(this).apply { setBackgroundColor(Ui.BG) }.also { setupWebView(it); proxy.registerGuard(it); registerScript(it) }
+    /** [private]: a private tab's page (its own WebView profile, set before anything else is done with the WebView) */
+    private fun newWebView(private: Boolean = false): WebView = WebView(this).also { if (private) privateTabs.attach(it) }.apply { setBackgroundColor(Ui.BG) }.also { setupWebView(it); proxy.registerGuard(it); registerScript(it) }
     private fun disposeWebView(w: WebView) {
-        proxy.dropGuard(w)
+        proxy.dropGuard(w); privateTabs.drop(w)
         scriptHandlers.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
         mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); mediaAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)
         (w.parent as? ViewGroup)?.removeView(w)
@@ -507,11 +567,11 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
         val link = intent.dataString?.takeIf { intent.action == Intent.ACTION_VIEW && (it.startsWith("http://") || it.startsWith("https://")) } ?: return
-        newTab(link) // back on its first page has nothing to step back to: the browser goes to the background and that app shows again
+        newTab(link, true, false) // (never a private tab) back on its first page has nothing to step back to: the browser goes to the background and that app shows again
     }
 
     internal val gate by lazy {
-        PermissionGate(this, { policies }, { p -> policies = p; SitePolicyStore.save(this, p) }) { host, what, decide -> showPermissionPrompt(host, what, decide) }
+        PermissionGate(this, { policies }, { p -> policies = p; SitePolicyStore.save(this, p) }) { host, what, remember, decide -> showPermissionPrompt(host, what, remember, decide) }
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (requestCode == STORAGE_REQ) onStorageResult(grantResults)
@@ -524,12 +584,13 @@ class MainActivity : Activity() {
     /**
      * Back with nothing left to go back to: the browser is left. Its own task (opened from the launcher or, through LinkActivity,
      * by a link) goes to the background with its tabs, like the system default, and Android shows what was there before: the
-     * app a link came from. A copy that another app started inside its own task closes. With "clear on exit" on, cookies and
-     * site data are cleared now (going to the background never runs onDestroy, so nothing was cleared before).
+     * app a link came from. A copy that another app started inside its own task closes. «مسح عند الخروج» clears what was chosen
+     * now (going to the background never runs onDestroy, so nothing was cleared before): ExitClear.kt.
      */
     private fun leaveApp(toBackground: Boolean) {
-        if (on("clearOnExit")) try {
-            clearSiteData(); prefs.edit().putBoolean("clearPending", false).apply() // tabs and the session are kept, only what sites stored goes
+        if (exitClearOn()) try {
+            if (on("clearTabsOnExit")) closeAllTabs() // the browser stays in the background: its tabs go now, a new start page waits (ExitClear.kt)
+            clearExitData(); prefs.edit().putBoolean("clearPending", false).apply()
         } catch (e: Exception) { }
         if (toBackground) moveTaskToBack(false) else finish()
     }
@@ -592,8 +653,8 @@ class MainActivity : Activity() {
         applySite(w, null)
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         w.addJavascriptInterface(Bridge(this, w), "AIBNative")
-        w.setDownloadListener { url, ua, disposition, mime, _ -> download(url, ua, disposition, mime) }
-        w.webChromeClient = PageChrome(this)
+        w.setDownloadListener { url, ua, disposition, mime, _ -> download(url, ua, disposition, mime, isPrivate(w)) }
+        w.webChromeClient = PageChrome(this, w)
         w.webViewClient = PageClient(this)
     }
 
@@ -620,18 +681,25 @@ class MainActivity : Activity() {
     @Deprecated("plain Activity API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == PLAYER_REQ) {
-            nativeOpen = false
+            val priv = WebViewCookies.private != null // the film was a private tab's: the problems log names no site
+            nativeOpen = false; WebViewCookies.private = null // the browser's own cookies again (the film may have been a private tab's)
             val failed = data?.getBooleanExtra("failed", false) == true
             val pos = (data?.getLongExtra("pos", 0L) ?: 0L) / 1000.0
             if (failed) {
                 noNative.add(nativeHost)
-                ActionLog.problem(ActionLog.Kind.FALLBACK, "المشغّل الأصلي", "لم يستطع تشغيل الفيديو، أُكمل في مشغّل الموقع\n$nativeHost\n" + synchronized(PlayerActivity.log) { PlayerActivity.log.takeLast(3).joinToString("\n") })
+                ActionLog.problem(ActionLog.Kind.FALLBACK, "المشغّل الأصلي", "لم يستطع تشغيل الفيديو، أُكمل في مشغّل الموقع\n${if (priv) "علامة خاصة" else nativeHost}\n" + synchronized(PlayerActivity.log) { PlayerActivity.log.takeLast(3).joinToString("\n") })
                 snack("المشغّل الأصلي لم يستطع تشغيل هذا الفيديو، أكملته هنا", "السبب") { showProblems() }
             }
             // the page video continues from where the native player stopped (it plays again only if the native player failed)
             web.evaluateJavascript("window.__aibResume&&window.__aibResume($pos,$failed)", null)
             return
         }
+        if (requestCode == ROLE_REQ) { onDefaultBrowserResult(); return }
+        if (requestCode == EXPORT_REQ || requestCode == IMPORT_REQ) {
+            data?.data?.takeIf { resultCode == RESULT_OK }?.let { if (requestCode == EXPORT_REQ) writeBackup(it) else readBackup(it) }
+            return
+        }
+        if (requestCode == IMPORT_HTML_REQ) { data?.data?.takeIf { resultCode == RESULT_OK }?.let { readBookmarksFile(it) }; return }
         if (requestCode == FILE_REQ) { fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data)); fileCallback = null; return }
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
     }
@@ -681,6 +749,11 @@ class MainActivity : Activity() {
 
     /* ======================= browsing history and page thumbnails (on the phone only, see History; HistorySheet.kt) ======================= */
     internal val hist by lazy { History(filesDir, ::addLog) }
+    internal val privateTabs by lazy { PrivateTabs(prefs, ::addLog) }
+    /** a page of a private tab, or a pop-up opened from one: nothing about it is kept (PrivateTabs). Any thread. */
+    internal fun isPrivate(w: WebView?): Boolean = w != null && privateTabs.owns(w)
+    /** an address as the logs may name it: never one of a private tab (the problems log is a file; the tech log goes into the phone report) */
+    internal fun logUrl(w: WebView?, u: Any?): String = if (isPrivate(w)) "(علامة خاصة)" else u.toString()
     internal val captureLater = Runnable { captureThumb() }
     /** Bumped when the history sheet is redrawn or closed: thumbnails still decoding for old cards are dropped. */
     internal var histGen = 0
@@ -692,6 +765,14 @@ class MainActivity : Activity() {
      * same address as the current page or an ad host.
      */
     private var lastBack = 0L
+    /** Back / forward [steps] entries in [w]. The rules of the page that comes back are set first (JavaScript, desktop site):
+     *  such a load asks no shouldOverrideUrlLoading, and set at onPageStarted they come too late for the first scripts. */
+    internal fun historyGo(steps: Int, w: WebView = web) {
+        val list = w.copyBackForwardList(); val i = list.currentIndex + steps
+        if (steps == 0 || i < 0 || i >= list.size) return
+        applySite(w, Uri.parse(list.getItemAtIndex(i).url).host)
+        w.goBackOrForward(steps)
+    }
     internal fun goBackOnce(): Boolean {
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastBack < 450) return true
@@ -711,7 +792,7 @@ class MainActivity : Activity() {
         // only copies of this page (redirects) or ads behind it: nothing to go back to, so this press leaves the browser
         // (stepping to entry 0 anyway looked like a press that did nothing)
         if (i < 0) return false
-        web.goBackOrForward(i - cur)
+        historyGo(i - cur)
         return true
     }
     /** One back press: one step back, or the browser is left (see [leaveApp]). */
@@ -733,6 +814,7 @@ class MainActivity : Activity() {
     internal val sessFile by lazy { java.io.File(filesDir, "session.bin") }
     private fun saveSession() {
         try { tabs.saveBackground(); tabs.persist() } catch (x: Exception) { addLog("[AIB] tabs save failed: $x") } // the other tabs; the one on screen below, as before
+        if (isPrivate(web)) return // a private tab on screen: the saved session stays the last ordinary page
         try {
             val b = Bundle(); if (web.saveState(b) == null) return
             val p = android.os.Parcel.obtain(); try { b.writeToParcel(p, 0); sessFile.writeBytes(p.marshall()) } finally { p.recycle() }
@@ -750,7 +832,10 @@ class MainActivity : Activity() {
                 try {
                     p.unmarshall(bytes, 0, bytes.size); p.setDataPosition(0)
                     val b = Bundle.CREATOR.createFromParcel(p)
-                    if (web.restoreState(b) != null && web.copyBackForwardList().size > 0) { addLog("[AIB] session restored: ${web.url}"); return true }
+                    if (web.restoreState(b) != null && web.copyBackForwardList().size > 0) {
+                        applySite(web, Uri.parse(web.url ?: "").host) // a restored page asks no shouldOverrideUrlLoading: its site's rules (JavaScript) before it commits
+                        addLog("[AIB] session restored: ${web.url}"); return true
+                    }
                 } finally { p.recycle() }
             }
         } catch (x: Exception) { addLog("[AIB] session restore failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "استعادة الجلسة", ActionLog.describe(x)) }
@@ -784,10 +869,10 @@ class MainActivity : Activity() {
         val line = "trim level $level: free ${mi.availMem shr 20} of ${mi.totalMem shr 20} MB (low=${mi.lowMemory}), live pages $before -> ${tabs.liveViews().size}, ${if (resumed) "on screen" else "in background"}"
         addLog("[AIB] $line"); ExitReport.noteMemory(line)
     }
-    override fun onResume() { super.onResume(); resumed = true }
+    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this } // (two browser screens: the one in front)
     override fun onPause() { resumed = false; ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
-         if (on("clearOnExit") && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
+         if (exitClearOn() && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
     override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers(); pollBadge() }
     private companion object {
         /** Safe start is done once per process (recreate() after a page crash must not open another new tab). */
@@ -796,5 +881,5 @@ class MainActivity : Activity() {
     /** This copy finished in onCreate (launcher icon over a task a link started): nothing was set up, so nothing to clear or close. */
     private var steppedAside = false
 
-    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && on("clearOnExit")) try { clearSiteData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
+    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
 }

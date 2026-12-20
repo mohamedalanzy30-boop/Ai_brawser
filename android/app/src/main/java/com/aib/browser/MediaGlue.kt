@@ -31,6 +31,8 @@ object MediaGlue {
     const val PREF_OUT10_TRY = "out10Try"
     /** The 10-bit output was switched off after such an attempt; the setting's switch turns it on again. */
     const val PREF_OUT10_OFF = "out10Off"
+    /** A model's 8-bit output turned into pixels by the GPU (plan 2.1; on by default, checked at every film start), false = by the CPU as before. */
+    const val PREF_OUT_GPU = "outGpu"
     private val modeLabels = arrayOf("أفضل جودة", "متوازن", "توفير")
     @Volatile private var started = false
     private val ui = Handler(Looper.getMainLooper())
@@ -64,11 +66,14 @@ object MediaGlue {
         Ui.Group(a, col, "ألوان المشغّل",
             "تجريبي، مطفأ افتراضياً: يُخرج الفيديو بدقة 10bit ويُنعّم التدرّجات اللونية (سماء مظلمة، تلاشي) بدل الأشرطة، في مسار GPU ومسار المعالج العصبي. لا يضيف تفاصيل ولا حدّة. يعود تلقائياً إلى 8bit إن لم يدعمه الجوال، ويطفئ نفسه إن أغلق التطبيق أثناء تشغيله. يسري من الفيلم القادم.")
             .toggle("ألوان 10bit بلا أشرطة", prefs.getBoolean(PREF_OUT10, OUT10_DEFAULT) && !prefs.getBoolean(PREF_OUT10_OFF, false)) { prefs.edit().putBoolean(PREF_OUT10, it).putBoolean(PREF_OUT10_OFF, false).putBoolean(PREF_OUT10_TRY, false).apply() }
+        Ui.Group(a, col, "تحويل ناتج المعالج العصبي",
+            "كرت الشاشة يحوّل ناتج النموذج إلى صورة بدل المعالج، فلا يحوّل المعالج 11 مليون رقم في كل إطار. الصورة نفسها: يُفحص التحويل عند فتح كل فيلم، ويعود للمعالج وحده إن لم يطابق. أطفئه للمقارنة فقط. يسري من الفيلم القادم.")
+            .toggle("التحويل على كرت الشاشة", prefs.getBoolean(PREF_OUT_GPU, true)) { prefs.edit().putBoolean(PREF_OUT_GPU, it).apply() }
         val prof = DeviceProfiles.current(a)
         Ui.Group(a, col, "المعالج العصبي").apply {
             link("قدرات الجهاز", if (prof.npu) "NPU V${prof.htp}" else "بدون NPU") { showProfile(a) }
             // only phones with a known NPU are ever offered a pack; everything works without it (GPU path)
-            if (Packs.enabled && prof.npu) Packs.forHtp(prof.htp)?.let { p -> link("حزمة المعالج العصبي", packStatus(a, p)) { showPack(a, p) } }
+            if (Packs.enabled && prof.npu) Packs.forHtp(prof.htp)?.let { p -> link(packName(p), packStatus(a, p)) { showPack(a, p) } }
         }
     }
 
@@ -92,13 +97,18 @@ object MediaGlue {
         else -> mb(p.size)
     }
 
+    /** The lean build's pack (libraries + models) or the normal build's model pack (the ladder's students, plan 3.6). */
+    private fun packName(p: PackCatalog.Pack) = if (p.modelsOnly) "نماذج إضافية للمعالج العصبي" else "حزمة المعالج العصبي"
+
     private fun metered(a: Context) = try { (a.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered } catch (e: Exception) { true }
 
     private fun showPack(a: Activity, p: PackCatalog.Pack) {
-        val b = AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("حزمة المعالج العصبي V${p.htp}")
+        val b = AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(if (p.modelsOnly) packName(p) else "حزمة المعالج العصبي V${p.htp}")
         when {
-            Packs.installed(a, p.htp) != null -> b.setMessage("مثبتة (${mb(p.size)}). المشغّل يرفع الدقة بها على المعالج العصبي.")
-                .setNegativeButton("حذف") { _, _ -> Packs.remove(a, p.htp); Toast.makeText(a, "حُذفت الحزمة، المشغّل يستخدم تحسين GPU", Toast.LENGTH_SHORT).show() }
+            Packs.installed(a, p.htp) != null -> b.setMessage("مثبتة (${mb(p.size)}). " +
+                    if (p.modelsOnly) "المشغّل يرفع بها دقة الفيديو الأكبر من 360p على المعالج العصبي." else "المشغّل يرفع الدقة بها على المعالج العصبي.")
+                .setNegativeButton("حذف") { _, _ -> Packs.remove(a, p.htp)
+                    Toast.makeText(a, if (p.modelsOnly) "حُذفت النماذج الإضافية: 360p يبقى على المعالج العصبي وما فوقه بتحسين GPU" else "حُذفت الحزمة، المشغّل يستخدم تحسين GPU", Toast.LENGTH_SHORT).show() }
                 .setPositiveButton("تم", null).show()
             job != null -> {
                 val d = b.setMessage("جارٍ التحميل…").setNegativeButton("إيقاف") { _, _ -> cancel = true }.setPositiveButton("إخفاء", null).show()
@@ -109,8 +119,11 @@ object MediaGlue {
                 val box = CheckBox(a).apply { text = "السماح ببيانات الجوال"; isChecked = false }
                 val wrap = LinearLayout(a).apply { setPadding(Ui.dp(a, 20), 0, Ui.dp(a, 20), 0); addView(box) }
                 val part = Packs.partFile(a, p).length()
-                b.setMessage("ملف واحد ${mb(p.size)} من صفحة إصدارات المشروع على GitHub: مكتبات المعالج العصبي لمعالج جوالك ونماذج رفع الدقة. " +
-                    "يُتحقق من بصمته (SHA-256) قبل الاستخدام. بدونه يعمل المشغّل بتحسين GPU." + (if (part > 0) "\nيكمل من ${mb(part)}." else "") +
+                b.setMessage("ملف واحد ${mb(p.size)} من صفحة إصدارات المشروع على GitHub: " +
+                    (if (p.modelsOnly) "نماذج رفع دقة للفيديو الأكبر من 360p (حتى 720p) على المعالج العصبي. " else "مكتبات المعالج العصبي لمعالج جوالك ونماذج رفع الدقة. ") +
+                    "يُتحقق من بصمته (SHA-256) قبل الاستخدام. " +
+                    (if (p.modelsOnly) "بدونه يبقى 360p على المعالج العصبي وما فوقه بتحسين GPU." else "بدونه يعمل المشغّل بتحسين GPU.") +
+                    (if (part > 0) "\nيكمل من ${mb(part)}." else "") +
                     (lastError?.let { "\nآخر محاولة: $it" } ?: ""))
                     .setView(wrap)
                     .setNegativeButton("لاحقاً", null)
@@ -127,7 +140,7 @@ object MediaGlue {
     private fun start(app: Context, p: PackCatalog.Pack, allowMobile: Boolean) {
         if (job != null) return
         cancel = false; lastError = null; done = Packs.partFile(app, p).length()
-        Toast.makeText(app, "بدأ تحميل حزمة المعالج العصبي", Toast.LENGTH_SHORT).show()
+        Toast.makeText(app, if (p.modelsOnly) "بدأ تحميل النماذج الإضافية" else "بدأ تحميل حزمة المعالج العصبي", Toast.LENGTH_SHORT).show()
         job = Thread {
             val msg = try {
                 val part = Packs.partFile(app, p).also { it.parentFile?.mkdirs() }
@@ -138,7 +151,7 @@ object MediaGlue {
                 else {
                     PackInstaller.extract(part, p.sha256, Packs.dir(app, p.htp))
                     part.delete()
-                    "ثُبّتت حزمة المعالج العصبي، تعمل من الفيلم القادم"
+                    if (p.modelsOnly) "ثُبّتت النماذج الإضافية، تعمل من الفيلم القادم" else "ثُبّتت حزمة المعالج العصبي، تعمل من الفيلم القادم"
                 }
             } catch (e: Exception) { lastError = e.message?.take(120); "تعذّر تحميل الحزمة: ${e.message?.take(80)}" }
             job = null
