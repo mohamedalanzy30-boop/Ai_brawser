@@ -168,6 +168,53 @@ grep -qE "^result proxy=off strict=false protected=[0-5]/5 leaks=[0-5]\$" "$RN" 
 echo "::notice::WebRTC leak test page without the guards (the runner's network, information): $(grep -E '^(page|result) ' "$RN" | tr '\n' ' ')"
 [ "$status" = "$before" ] && echo "WebRTC leak test page passed"
 
+# ---------------- sites without https, one after another ----------------
+# An http address is tried as https first; a site that has none opens over http (PageClient.onReceivedError). WebView brings its own
+# «Webpage not available» in a moment after it reports the failure, and an http load started in between was sometimes lost to it:
+# the English page stayed (the app tour, 2026-12-19 and 20; 6 of the first 29 sites here). Each page here goes on to the next site by itself, every site is new
+# (the app remembers which have no https), and the server's log says which pages opened.
+HOPS=60; HPORT=8766; HDIR=$(mktemp -d); HLOG="$OUT/fallback-server.txt"; lost=""
+cat > "$HDIR/hop.html" <<'HTML'
+<!doctype html><meta name="viewport" content="width=device-width"><title>hop</title><h1 id="h"></h1><script>
+const q = new URLSearchParams(location.search), n = +q.get('n'), last = +q.get('last');
+document.getElementById('h').textContent = 'site ' + n;
+addEventListener('load', () => {
+  new Image().src = '/shown?n=' + n + '&history=' + history.length + '&t=' + Date.now();
+  if (n < last) setTimeout(() => { location.href = 'http://f' + (n + 1) + '.localhost:' + location.port + '/hop.html?n=' + (n + 1) + '&last=' + last; }, 250);
+});
+</script>
+HTML
+python3 -m http.server "$HPORT" --bind 127.0.0.1 --directory "$HDIR" > "$HLOG" 2>&1 &
+HSERVER=$!
+adb reverse tcp:$HPORT tcp:$HPORT || echo "::warning::adb reverse failed"
+adb shell am force-stop "$PKG"; adb logcat -c || true
+hop() { adb shell "am start -W -n $PKG/.LinkActivity -a android.intent.action.VIEW -d 'http://f$1.localhost:$HPORT/hop.html?n=$1&last=$HOPS'" > /dev/null; }
+hop 1; at=0; still=0
+while [ "$at" -lt "$HOPS" ]; do
+  sleep 1
+  now=$(sed -nE 's/.*GET \/shown\?n=([0-9]+)&.*/\1/p' "$HLOG" | tail -n 1)
+  if [ "${now:-0}" -gt "$at" ]; then at=$now; still=0; continue; fi
+  still=$((still + 1)); [ "$still" -lt 15 ] && continue
+  at=$((at + 1)); still=0; lost="$lost $at"
+  adb exec-out screencap -p > "$OUT/fallback-lost-$at.png" || true
+  [ "$(echo "$lost" | wc -w)" -ge 6 ] && break
+  [ "$at" -lt "$HOPS" ] && hop $((at + 1))
+done
+# Back goes to the site before, not to the https try that failed in between (its page is loaded again, and says so again)
+back="not tried"
+if [ -z "$lost" ]; then
+  size=$(adb shell wm size | tr -d '\r' | sed -n 's/.*: *\([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -n 1)
+  adb shell input tap $((${size% *} * 85 / 100)) $((${size#* } * 21 / 100)); sleep 3 # «تم» of the first start's welcome sheet
+  adb exec-out screencap -p > "$OUT/fallback-before-back.png" || true
+  adb shell input keyevent 4; back=no
+  for ((t = 0; t < 15; t++)); do [ "$(grep -c "GET /shown?n=$((HOPS - 1))&" "$HLOG")" -ge 2 ] && { back=yes; break; }; sleep 1; done
+  [ "$back" = yes ] || { adb exec-out screencap -p > "$OUT/fallback-after-back.png"; echo "::error::Back from a site without https did not go to the site before it"; status=1; }
+fi
+adb logcat -d -v time > "$OUT/fallback-logcat.txt" || true
+kill "$HSERVER" 2> /dev/null || true
+echo "sites without https: $at tried, not opened:${lost:- none}; Back to the site before: $back; history length per page: $(sed -nE 's/.*GET \/shown\?n=[0-9]+&history=([0-9]+).*/\1/p' "$HLOG" | tr '\n' ' ')"
+if [ -n "$lost" ]; then echo "::error::sites without https that did not open over http:$lost (of $at)"; status=1; fi
+
 # ---------------- player test (plan 4) ----------------
 # The film (made by the workflow from the self-test clip: two audio languages, ara and eng) is served from this machine; the
 # emulator reaches it at its own 127.0.0.1 through adb reverse. The player plays it a few seconds and switches to the Arabic

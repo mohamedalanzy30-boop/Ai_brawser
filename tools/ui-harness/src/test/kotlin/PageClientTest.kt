@@ -8,6 +8,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -89,19 +90,68 @@ class PageClientTest {
 
     /** the tab on screen: the app's page with the reason instead of WebView's grey error; Safe Browsing keeps its own warning */
     @Test fun aPageThatCannotOpenShowsTheReason() {
-        val a = App.start().get(); val w = App.web(a); val client = shadowOf(w).webViewClient
+        val a = App.start(scripts = true).get(); val w = App.web(a); val client = shadowOf(w).webViewClient
         client.onReceivedError(w, App.req("https://down.example/"), error(WebViewClient.ERROR_HOST_LOOKUP, "net::ERR_NAME_NOT_RESOLVED"))
-        ShadowLooper.idleMainLooper()
+        client.onPageFinished(w, "https://down.example/"); ShadowLooper.idleMainLooper()
+        assertNull("not before WebView's own error page is in: it would cover this one", shadowOf(w).lastLoadDataWithBaseURL)
+        client.doUpdateVisitedHistory(w, "https://down.example/", false)
         val shown = shadowOf(w).lastLoadDataWithBaseURL!!
         assertEquals("https://down.example/", shown.baseUrl)
         val (title, _) = com.aib.browser.ErrorPage.reason(WebViewClient.ERROR_HOST_LOOKUP, App.call(a, "online") as Boolean)
         assertTrue(shown.data.contains(title) && shown.data.contains("ERR_NAME_NOT_RESOLVED"))
 
         val b = App.start().get(); val wb = App.web(b)
-        shadowOf(wb).webViewClient.onReceivedError(wb, App.req("https://phish.example/"), error(WebViewClient.ERROR_UNSAFE_RESOURCE, "unsafe"))
+        val cb = shadowOf(wb).webViewClient
+        cb.onReceivedError(wb, App.req("https://phish.example/"), error(WebViewClient.ERROR_UNSAFE_RESOURCE, "unsafe"))
+        cb.doUpdateVisitedHistory(wb, "https://phish.example/", false)
         assertEquals(null, shadowOf(wb).lastLoadDataWithBaseURL)
         // a picture that failed is not the page: nothing replaces the page
-        shadowOf(wb).webViewClient.onReceivedError(wb, App.req("https://cdn.example/a.png", main = false), error(WebViewClient.ERROR_HOST_LOOKUP, "x"))
+        cb.onReceivedError(wb, App.req("https://cdn.example/a.png", main = false), error(WebViewClient.ERROR_HOST_LOOKUP, "x"))
+        cb.doUpdateVisitedHistory(wb, "https://cdn.example/a.png", false)
         assertFalse(shadowOf(wb).lastLoadDataWithBaseURL != null)
+    }
+
+    private fun httpsFails(c: WebViewClient, w: android.webkit.WebView, url: String) {
+        c.onPageStarted(w, url, null)
+        c.onReceivedError(w, App.req(url), error(WebViewClient.ERROR_FAILED_SSL_HANDSHAKE, "net::ERR_SSL_PROTOCOL_ERROR"))
+        c.onPageFinished(w, url); ShadowLooper.idleMainLooper()
+    }
+
+    /** a site without https: its http page opens once WebView's own error page is in, not before (started earlier it was lost to that page, 6 of 29 on the emulator) */
+    @Test fun theHttpPageWaitsForWebViewsErrorPage() {
+        val a = App.start(scripts = true).get(); val w = App.web(a); val c = shadowOf(w).webViewClient
+        App.call(a, "go", "http://old.example/p?x=1")
+        assertEquals("https://old.example/p?x=1", shadowOf(w).lastLoadedUrl)
+        httpsFails(c, w, "https://old.example/p?x=1")
+        assertEquals("WebView's error page is still on its way", "https://old.example/p?x=1", shadowOf(w).lastLoadedUrl)
+        c.doUpdateVisitedHistory(w, "https://before.example/#step", false) // the page still on screen changes its own address
+        assertEquals("https://old.example/p?x=1", shadowOf(w).lastLoadedUrl)
+        c.doUpdateVisitedHistory(w, "https://old.example/p?x=1", false)
+        assertEquals("http://old.example/p?x=1", shadowOf(w).lastLoadedUrl)
+        assertNull("no error page for it", shadowOf(w).lastLoadDataWithBaseURL)
+    }
+
+    /** something else was opened while the error page was on its way: it stays */
+    @Test fun whatWasOpenedSinceTheFailureStays() {
+        val a = App.start(scripts = true).get(); val w = App.web(a); val c = shadowOf(w).webViewClient
+        App.call(a, "go", "http://old.example/"); httpsFails(c, w, "https://old.example/")
+        App.call(a, "go", "https://other.example/")
+        c.doUpdateVisitedHistory(w, "https://old.example/", false)
+        assertEquals("an address typed since", "https://other.example/", shadowOf(w).lastLoadedUrl)
+        App.call(a, "go", "http://older.example/"); httpsFails(c, w, "https://older.example/")
+        c.onPageStarted(w, "https://third.example/", null) // a link tapped since
+        c.doUpdateVisitedHistory(w, "https://older.example/", false)
+        assertEquals("https://older.example/", shadowOf(w).lastLoadedUrl)
+    }
+
+    /** a tab in the background that fails leaves the tab on screen alone */
+    @Test fun aBackgroundTabsErrorPageIsNotShownOverThePage() {
+        val ctl = App.start(scripts = true); val a = ctl.get(); val first = App.web(a); val c = shadowOf(first).webViewClient
+        App.call(a, "go", "https://down.example/"); httpsFails(c, first, "https://down.example/")
+        ctl.newIntent(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://front.example/"))); ShadowLooper.idleMainLooper()
+        assertNotSame(first, App.web(a))
+        c.doUpdateVisitedHistory(first, "https://down.example/", false)
+        assertNull(shadowOf(first).lastLoadDataWithBaseURL)
+        assertEquals(false, App.get<Boolean>(a, "errorLoading"))
     }
 }

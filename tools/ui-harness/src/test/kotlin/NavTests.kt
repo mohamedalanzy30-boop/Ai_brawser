@@ -77,6 +77,16 @@ class NavTests {
         assertEquals(false, App.call(b, "goBackOnce"))
     }
 
+    /** a site without https leaves its failed https try behind it in the history: Back goes over it to the page before */
+    @Test fun backSkipsTheHttpsTryOfASiteThatHasNone() {
+        val a = App.start().get(); val w = App.web(a)
+        App.get<HashSet<String>>(a, "noHttps").add("old.example")
+        for (u in listOf("https://a.example/", "https://old.example/p", "http://old.example/p")) shadowOf(w).pushEntryToHistory(u)
+        later()
+        assertEquals(true, App.call(a, "goBackOnce"))
+        assertEquals("https://a.example/", w.copyBackForwardList().currentItem!!.url)
+    }
+
     @Test fun launcherIconOnTopOfALinkTaskStepsAside() {
         val ctl = Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER))
         shadowOf(ctl.get()).setIsTaskRoot(false)

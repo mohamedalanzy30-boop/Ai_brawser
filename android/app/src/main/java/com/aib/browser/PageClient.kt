@@ -105,6 +105,10 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         }
         return assetResponse(path) { a.assets.open(it) }
     }
+    /**
+     * WebView reports the failure first and brings its own «Webpage not available» in a moment later. A load started in between was lost to that
+     * page about once in five times on a slow device, so what opens instead waits for it ([MainActivity.afterError], [doUpdateVisitedHistory]).
+     */
     override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
         if (req.isForMainFrame || req.url.host == ASSET_HOST) a.addLog("[LOAD ERROR] ${a.logUrl(view, req.url)} -> ${err.description}")
         // a page that a button opened and that failed is logged under the site, with the button in the detail (pages failing on their own are not logged)
@@ -116,13 +120,15 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         if (req.isForMainFrame && req.url.scheme == "https" && host != null && host in a.upgraded && httpsMissing && a.upgradedUrl[view]?.let { docKey(it) == docKey(req.url.toString()) } == true) { // only the page WE turned into https
             a.upgraded.remove(host); a.noHttps.add(host)
             a.addLog("[AIB] ${a.logUrl(view, host)} has no https, using http")
-            a.load(req.url.buildUpon().scheme("http").build().toString(), view)
+            val http = req.url.buildUpon().scheme("http").build().toString()
+            a.afterError[view] = req.url.toString() to { a.load(http, view) }
             return
         }
         // the tab on screen: a clear page with "try again" instead of WebView's grey error (Safe Browsing keeps its own warning)
-        if (req.isForMainFrame && view === a.web && err.errorCode != WebViewClient.ERROR_UNSAFE_RESOURCE) {
+        if (req.isForMainFrame && err.errorCode != WebViewClient.ERROR_UNSAFE_RESOURCE) {
             val (title, detail) = ErrorPage.reason(err.errorCode, a.online())
-            a.showErrorPage(view, req.url.toString(), ErrorPage.html(req.url.toString(), title, detail, "${err.description} (${err.errorCode})"))
+            val page = ErrorPage.html(req.url.toString(), title, detail, "${err.description} (${err.errorCode})")
+            a.afterError[view] = req.url.toString() to { if (view === a.web) a.showErrorPage(view, req.url.toString(), page) }
         }
     }
     /**
@@ -198,6 +204,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         val host = Uri.parse(url).host ?: if (url.startsWith("blob:")) TapGuard.hostOf(url) else null // (a blob: page belongs to the site that made it: it must not look like a new site, which forgets the film and the page)
         a.docStartAt[view] = android.os.SystemClock.uptimeMillis() // a new document: its own film, its own taps (TapGate.kt)
+        a.afterError.remove(view) // (the failed page's own start came before its error)
         if (view === a.web) { a.htmlAsFiles = 0; a.errorPageFor = if (a.errorLoading) url else null; a.errorLoading = false; a.hideFind() }
         a.applySite(view, host)
         if (view !== a.web) { // a background tab: its own videos, nothing on screen changes
@@ -238,5 +245,6 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
         a.tabs.note(view, url, null)
         if (view === a.web) { a.pageUrl = url; if (!a.urlEdit.hasFocus()) a.showAddress(url) }
+        a.afterError[view]?.let { (failed, open) -> if (docKey(url) == docKey(failed)) { a.afterError.remove(view); open() } } // WebView's error page is in (told here only)
     }
 }
