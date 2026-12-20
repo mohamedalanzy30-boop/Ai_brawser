@@ -8,10 +8,14 @@ INFO (a fact worth seeing that is not a verdict, such as what the emulator lacks
 stopped answering before it) with its reason, and leaves screenshots. The emulator has no NPU and no sound; the rest is the
 app as a phone runs it.
 
-The checks that play a film (they push the software GPU of a CI emulator hardest) run last, so a hung or killed emulator
-costs only them. When the emulator stops answering, the checks still to come are marked SKIP and the log says whether its
-process is still there (hung) or gone (killed), with the runner's memory. The Play services are switched off first: their
-restart kills any app that holds one of their providers (the self-test run showed it).
+The checks that play a film (they push the software GPU of a CI emulator hardest) run last, on an emulator started anew for
+them. The CI emulator can freeze, and its hang detector then ends its process about a minute later (4 of the first 11 tours;
+mostly as a film began, see EMU_OPTIONS in android.yml). That says nothing about the app, so ONCE in a tour the emulator is
+started again with the same data and the check it died in runs again from its beginning. A check that fails on a living emulator
+is never repeated, and neither is an emulator that stays up but hangs: those fail the tour. After a second death the checks
+still to come are marked SKIP and the tour fails, and the log says whether the process is still there (hung) or gone (killed),
+with the runner's memory. Every restart is a line of the result table. The Play services are switched off first: their restart
+kills any app that holds one of their providers (the self-test run showed it).
 
 Screenshots go to the output dir (PNG) and into the job log as base64 JPEG between "AIB-SHOT-BEGIN <name>" and "AIB-SHOT-END"
 lines, because the job log can be read where the artifact cannot.
@@ -22,15 +26,18 @@ request and every report a page sends (/r/<key>/<value>). A small HTTP proxy (po
 what it carried; it can be stopped to check that pages fail closed.
 
 Usage: app-tour.py <apk> <output dir> <media dir: long.mp4, clip360.mp4, tour.vtt>
+       (EMU_OPTIONS = the options the running emulator was started with; AVD_NAME = its AVD, default «test»)
        app-tour.py --serve <media dir>      (the two servers alone, to try them without an emulator)
 """
 import base64
 import contextlib
+import glob
 import hashlib
 import http.server
 import os
 import re
 import shlex
+import signal
 import socket
 import socketserver
 import subprocess
@@ -485,14 +492,17 @@ STOP_TITLE = re.compile(r"isn.t responding|keeps stopping|has stopped", re.I)
 
 
 def system_dialog(nodes):
-    """(title, button) of Android's «X isn't responding» (button «Wait») or «X keeps stopping» (button «Close app») window of an
-    app other than ours, or None. The system draws it over whatever is on screen: it takes every tap, and uiautomator reads that
+    """(title, button) of Android's «X isn't responding» (button «Wait», or «Close app» once that window has come back) or «X keeps
+    stopping» (button «Close app») window of an app other than ours, or None. The system draws it over whatever is on screen: it takes every tap, and uiautomator reads that
     window alone, so the app's own screen is «not on screen» for as long as it stays. The Pixel Launcher's one stood over the
     first screenshot of the tour of e6ba7e7 and failed all 34 checks that way, with the app itself healthy behind it."""
     title = next((norm(n.text) for n in nodes if n.pkg != PKG and STOP_TITLE.search(n.text or "")), None)
     if title is None:
         return None
-    for want, rid in (("Wait", "aerr_wait"), ("Close app", "aerr_close")):
+    buttons = [("Wait", "aerr_wait"), ("Close app", "aerr_close")]
+    if title in SYSTEM_DIALOGS:  # waiting did not help: the launcher's window came back 186 times in the tour of 1121e63
+        buttons.reverse()
+    for want, rid in buttons:
         hit = [n for n in nodes if n.pkg != PKG and n.w > 0 and n.h > 0 and (n.rid.endswith(":id/" + rid) or norm(n.text) == want)]
         if hit:
             return title, hit[0]
@@ -590,7 +600,10 @@ def back():
 
 
 def type_text(t):
-    adb("shell", "input text " + shlex.quote(t))
+    """in pieces of 6: one `input text` gives all its key presses the time it began, and Android drops a press older than 10 s
+    («Dropped event because it is stale»). At half a second a letter the end of an address was lost every time (run 137)"""
+    for i in range(0, len(t), 6):
+        adb("shell", "input text " + shlex.quote(t[i:i + 6]))
 
 
 def typed_now():
@@ -1424,6 +1437,29 @@ def player_buttons(nodes):
     return pos
 
 
+def film_seconds(nodes):
+    """where the paused film stands, from the player's own «0:13 / 10:40» (None when it is not on screen)"""
+    for s in labels(nodes):
+        m = re.match(r"(?:(\d+):)?(\d+):(\d\d) / \d", s)
+        if m:
+            return int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+    return None
+
+
+def watch_until(second, at):
+    """let the playing film run from [at] to [second] of the film and pause it there; returns where it stands. The film's own clock
+    counts, not ours: on a slow runner 45 s of watching were 25 s of film (run 139)"""
+    for _ in range(4):
+        time.sleep(5 + second - at)  # a little more each time: a slow film would creep up on the mark
+        key(127)
+        time.sleep(2)
+        at = film_seconds(dump()) or at
+        if at >= second:
+            break
+        key(126)
+    return at
+
+
 def film_native_run():
     t0 = open_url(f"{BASE}/p/film", "/p/film")
     time.sleep(4)  # the page reads the film's length first: only a film of 10 minutes or more opens the player by itself
@@ -1432,7 +1468,6 @@ def film_native_run():
     if not player_up(25):
         shot("film page, no player")
         raise Fail(f"the native player did not open (page video: {got('film', t0)}); on top: {resumed()}")
-    played, since = 0.0, time.time()  # seconds of the film shown so far: «Continue watching» keeps a film only after 30 s of it
     time.sleep(5)
     shot("native player, film loading")
     # the film has a clock and a frame counter drawn into every picture, and subtitles that change every 5 s: the same screen
@@ -1447,7 +1482,6 @@ def film_native_run():
     # A playing player's screen cannot be read: its clock and status line change all the time, so Android never calls it idle.
     # The pause key stops it and keeps its buttons up (media keys, PlayerActivity.onKeyDown), the screen rests and is read at once.
     key(127)
-    played += time.time() - since
     time.sleep(2)
     ha = screen_hash()
     nodes = dump()
@@ -1469,15 +1503,13 @@ def film_native_run():
             elif wait_for("الترجمة", 1, exact=True):
                 back()
     key(126)  # play
-    since = time.time()
     time.sleep(3)
     h3 = screen_hash()
     time.sleep(3)
     resumed_ok = h3 is None or h3 != screen_hash()
     shot("native player resumed")
-    played += time.time() - since
-    if played < 45:  # Resume.save forgets a film left before 30 s (and one under 5 minutes); the margin covers the loading time
-        time.sleep(45 - played)
+    # Resume.save forgets a film left before its 30th second (and one under 5 minutes): «Continue watching» needs it further on
+    log(f"  the film was left at second {watch_until(35, film_seconds(nodes) or 0)}")
     leave_player()
     worked = {"the film opened the native player by itself": True, "the picture moved": moved, "the pause key stopped it": paused,
               "the CC button was read": "CC" in pos, "the subtitles menu opened": menu_ok, "the play key resumed it": resumed_ok}
@@ -1631,7 +1663,7 @@ def settings_screens():
 @check("Open-source licenses page")
 def licenses():
     settings("تراخيص المصادر المفتوحة", exact=True)
-    time.sleep(4)
+    wait_for("ONNX Runtime", 40)  # like the leak page: the texts reach uiautomator later than the screen
     nodes = home()
     shot("licenses page")
     a = address_text(nodes)
@@ -1654,7 +1686,8 @@ def rtc_leak():
     settings("فحص تسريب WebRTC", exact=True)
     time.sleep(4)
     shot("webrtc leak page")
-    if not wait_for("ابدأ الفحص", 10):
+    # WebView gives uiautomator a page's texts some time after it draws them: 13 s were not enough once (the button was in the picture)
+    if not wait_for("ابدأ الفحص", 40):
         raise Fail("the leak test page did not show its button")
     texts = leak_test("no proxy")
     log("  leak page: " + " | ".join(texts[:40]))
@@ -1926,30 +1959,144 @@ def logs():
     return "INFO", f"tech log {len(text)} chars, problems log on screen: {len(probs)} lines"
 
 
+# ------------------------------------------------------------------------------------------------- the emulator and its log
+
+
+EMULATOR = None  # the process of an emulator this script started (the first one belongs to the workflow's action)
+LOGS = []        # the phone's log, one entry per emulator: {"path", "proc", "died_at": bytes of it before the check the emulator died in}
+DEATHS = []      # (check, why) for every time the emulator's process ended by itself
+MAX_DEATHS = 1   # how many of them the tour gets over
+
+
+def emulator_running():
+    if EMULATOR is not None:
+        EMULATOR.poll()  # an ended child stays in the process list until it is asked for
+    return bool(run(["pgrep", "-f", "qemu-system"], timeout=10)[1].strip())
+
+
+def emulator_died(wait=100):
+    """True when the emulator's process is gone. adb loses a frozen emulator up to a minute before its process ends"""
+    end = time.time() + wait
+    while emulator_running():
+        if time.time() > end:
+            return False
+        time.sleep(2)
+    return True
+
+
 def emulator_state():
     """after adb lost the emulator: did its process die (killed or crashed), or is it still there and hung?"""
-    rc, out, _ = run(["pgrep", "-fa", "qemu-system"], timeout=10)
-    state = "the emulator process is " + ("still running: it is hung" if out.strip() else "gone: it was killed or crashed")
+    state = "the emulator process is " + ("still running: it is hung" if emulator_running() else "gone: it was killed or crashed")
     rc, out, _ = run(["bash", "-c", "sudo -n dmesg 2>/dev/null | grep -i -E 'out of memory|killed process|oom-kill' | tail -n 5"], timeout=15)
     return state + ("; the kernel log says: " + out.decode("utf-8", "replace").strip() if out.strip() else "; nothing about memory in the kernel log")
 
 
-def crash_scan():
-    """(the app's crashes, its ANRs) from logcat, or None when no log comes back (the emulator is gone)"""
+def stop_emulator():
+    sh("sync", timeout=30)
+    adb("emu", "kill", timeout=30)
+    if not emulator_died(60):
+        run(["pkill", f"-{int(signal.SIGKILL)}", "-f", "qemu-system"], timeout=10)
+        emulator_died(15)
+
+
+def start_emulator():
+    """the same AVD again, with what is stored on it (the app, its data, the settings); True once Android has started"""
+    global EMULATOR
+    avd = os.environ.get("AVD_NAME", "test")
+    for lock in glob.glob(os.path.expanduser(f"~/.android/avd/{avd}.avd/*.lock")):  # left by a killed emulator
+        run(["rm", "-rf", lock])
+    emu = os.path.join(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT", ""), "emulator", "emulator")
+    path = os.path.join(OUT, f"emulator-{len(LOGS) + 1}.txt")
+    with open(path, "wb") as f:
+        EMULATOR = subprocess.Popen([emu, "-port", "5554", "-avd", avd, *shlex.split(os.environ.get("EMU_OPTIONS", ""))],
+                                    stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+    if wait_boot():
+        return True
+    with open(path, errors="replace") as f:
+        log("  the new emulator did not start; its last lines:\n" + f.read()[-3000:])
+    return False
+
+
+def wait_boot(limit=300):
+    end = time.time() + limit
+    while time.time() < end:
+        if sh("getprop sys.boot_completed", timeout=20).strip() == "1":
+            return True
+        time.sleep(2)
+    return False
+
+
+def follow_log():
+    """the phone's log goes to a file here while it is written: what a dead emulator logged can still be read"""
+    path = os.path.join(OUT, f"logcat-{len(LOGS) + 1}.txt")
+    with open(path, "wb") as f:
+        proc = subprocess.Popen(["adb", "logcat", "-v", "time"], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.DEVNULL, start_new_session=True)
+    LOGS.append({"path": path, "proc": proc, "died_at": None})
+
+
+def end_log():
+    """the log of an emulator that still answers, read once more in full (the follower may have stopped)"""
     rc, out, _ = adb("logcat", "-d", "-v", "time", timeout=60)
-    if rc != 0 or len(out) < 200:
-        return None
-    text = out.decode("utf-8", "replace")
-    with open(os.path.join(OUT, "logcat.txt"), "w") as f:
-        f.write(text)
-    fatal = [m.start() for m in re.finditer(r"FATAL EXCEPTION", text)]
-    mine = []
-    for i in fatal:
-        chunk = text[i:i + 3000]
-        if PKG in chunk:
-            mine.append(chunk[:1500])
-    anr = re.findall(r"ANR in " + re.escape(PKG) + r".*", text)
-    return mine, anr
+    if rc == 0 and len(out) >= 200:
+        with open(LOGS[-1]["path"], "ab") as f:
+            f.write(b"\n" + out)
+        return True
+    return False
+
+
+def log_size():
+    return os.path.getsize(LOGS[-1]["path"]) if LOGS else 0
+
+
+def restart(why, died_at=None):
+    """an emulator started anew on the same data, ready for the next check; True when it is. [died_at]: the one before died, in the
+    check that began at this size of its log (None = it is healthy and is shut down first)"""
+    global EMPTY, FILMS_READY
+    log(f"::group::A new emulator: {why}")
+    try:
+        if died_at is None:
+            end_log()
+            stop_emulator()
+        LOGS[-1]["died_at"] = died_at
+        LOGS[-1]["proc"].kill()
+        EMPTY, FILMS_READY = 0, False
+        t = time.time()
+        if not start_emulator() or not prepare(first=False):
+            return False
+        adb("shell", f"am start -W -n {PKG}/.MainActivity", timeout=60)
+        time.sleep(4)
+        if RESULTS:  # not for the first check: it starts from the welcome sheet itself
+            home()
+        log(f"  ready after {int(time.time() - t)} s")
+        return True
+    except (Gone, OSError) as e:
+        log(f"  the new emulator cannot be used: {e}")
+        return False
+    finally:
+        log("::endgroup::")
+
+
+def crash_scan():
+    """(the app's crashes, its ANRs, the ANRs of the check an emulator died in) from the logs of all emulators, or None when one of
+    them has no log. A freezing emulator stops the app too, so Android may call the app «not responding» just before the death: that
+    ANR is told apart, because the same check runs again on a living emulator, where a real one shows again. A crash always counts."""
+    mine, anr, aside = [], [], []
+    for entry in LOGS:
+        with open(entry["path"], "rb") as f:
+            raw = f.read()
+        if len(raw) < 200:
+            return None
+        cut = len(raw) if entry["died_at"] is None else entry["died_at"]
+        before, after = (x.decode("utf-8", "replace") for x in (raw[:cut], raw[cut:]))
+        text = raw.decode("utf-8", "replace")
+        for m in re.finditer(r"FATAL EXCEPTION", text):
+            chunk = text[m.start():m.start() + 3000]
+            if PKG in chunk:
+                mine.append(chunk[:1500])
+        pat = r".*ANR in " + re.escape(PKG) + r".*"  # with its time: the log's second reading (end_log) repeats the line
+        anr += re.findall(pat, before)
+        aside += re.findall(pat, after)
+    return tuple(list(dict.fromkeys(x)) for x in (mine, anr, aside))
 
 # ----------------------------------------------------------------------------------------------------------------- main
 
@@ -1969,15 +2116,28 @@ def main():
     os.makedirs(os.path.join(OUT, "jpg"), exist_ok=True)
     start_servers()
     adb("wait-for-device", timeout=300)
-    for _ in range(60):
-        if sh("getprop sys.boot_completed").strip() == "1":
-            break
-        time.sleep(2)
+    wait_boot(120)
+    if not prepare(first=True):
+        return 1
+    threading.Thread(target=sampler, daemon=True).start()
+    # the checks that play a film come last: the emulator can freeze or die under them, and then everything before them still counts
+    gone = run_checks([c for c in CHECKS if not c[2]] + [c for c in CHECKS if c[2]])
+    if not gone:
+        end_log()
+    LOGS[-1]["proc"].kill()
+    return report(gone)
+
+
+def prepare(first):
+    """a started emulator made ready for the tour; False when the app cannot be installed"""
     sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0")
     sh("settings put system screen_off_timeout 1800000; svc power stayon true; input keyevent 82")
     # Android's «Viewing full screen / Got it» card covers the native player the first time it hides the system bars, and takes
     # its buttons from uiautomator (it did in the first tour run)
     sh("settings put secure immersive_mode_confirmations confirmed")
+    # An app that stops answering is ended by Android at once instead of behind a window that takes the screen from every check (the
+    # Pixel Launcher's did, in 2 of the first 11 tours). Our own app's crash or ANR is read from the log (crash_scan) either way.
+    sh("settings put global hide_error_dialogs 1")
     # Google Play services restarts its own modules in the first minutes after the boot («Module config changed, forcing restart»)
     # and Android then kills every app holding one of its providers (WebView's font lookup holds its FontsProvider): the app died
     # that way in the self-test job. Nothing in this tour uses Play services.
@@ -1991,61 +2151,100 @@ def main():
     # the shade, where nothing taps.
     sh("settings put global heads_up_notifications_enabled 0")
     log("  heads-up notifications: " + sh("settings get global heads_up_notifications_enabled").strip())
+    if not first and not RESULTS:
+        sh(f"pm clear {PKG}")  # the first check runs again: it needs the welcome sheet of a new install
     rc, out, err = adb("install", "-r", "-g", APK, timeout=300)
     if rc != 0:
         log(f"::error::install failed: {out!r} {err!r}")
-        return 1
+        return False
     for p in (PORT, PROXY_PORT):
         adb("reverse", f"tcp:{p}", f"tcp:{p}")
-    adb("logcat", "-c")
+    if first:
+        adb("logcat", "-c")
+    follow_log()
     log(f"WebView: {sh('dumpsys webviewupdate | grep -m 2 -E \"Current WebView package|versionName\"').strip()}")
     log(f"screen: {sh('wm size').strip()} {sh('wm density').strip()}")
+    log("renderer: " + sh("dumpsys SurfaceFlinger | grep -m 1 GLES:").strip()[:200])
+    return True
 
-    threading.Thread(target=sampler, daemon=True).start()
-    gone = ""  # why the emulator cannot be used any more, once it cannot
-    # the checks that play a film come last: the emulator can freeze or die under them, and then everything before them still counts
-    for name, fn, _late in [c for c in CHECKS if not c[2]] + [c for c in CHECKS if c[2]]:
+
+def run_check(name, fn):
+    """one check, once: (status, detail, why the emulator cannot be used any more or "", whether it was lost before the check could
+    give its own verdict)"""
+    gone = ""
+    try:
+        r = fn()
+        status, detail = r if isinstance(r, tuple) else ("PASS", str(r or ""))
+    except Gone as e:
+        gone = str(e)
+        status, detail = "FAIL", f"the emulator stopped answering during this check: {gone}"
+    except Fail as e:
+        status, detail = "FAIL", str(e)
+    except Exception as e:
+        status, detail = "FAIL", f"tour error {type(e).__name__}: {e}"
+        traceback.print_exc()
+    if not gone and not alive():
+        if device_up():
+            status, detail = "FAIL", detail + " (the app is not running any more)"
+        else:
+            gone = "adb lost the emulator"
+            status, detail = "FAIL", detail + " (adb lost the emulator)"
+    lost = bool(gone)
+    if gone:
+        log("  " + emulator_state())
+        log("  host: " + host_line())
+    elif status == "FAIL":
+        try:
+            nodes = dump()
+            shot(f"FAIL {name}", detail[:100])
+            log("  on screen: " + " | ".join(labels(nodes)[:40]) + f"; on top: {resumed()}")
+            home()
+        except Gone as e:
+            gone = str(e)
+            log("  " + emulator_state())
+        except Exception:
+            adb("shell", f"am start -n {PKG}/.MainActivity")
+    return status, detail, gone, lost
+
+
+def run_checks(checks):
+    """all checks in order, into RESULTS; why the emulator could not be used any more at the end, or "" """
+    gone, films = "", False
+    for name, fn, late in checks:
+        if late and not films and not gone:
+            films = True
+            if not restart("for the checks that play a film"):
+                gone = "the emulator for the film checks did not start"
         if gone:
             RESULTS.append((name, "SKIP", f"not run: {gone}", 0))
             log(f"[tour] SKIP: {name}: not run: {gone}")
             continue
         t = time.time()
-        log(f"::group::{name}")
-        try:
-            r = fn()
-            status, detail = r if isinstance(r, tuple) else ("PASS", str(r or ""))
-        except Gone as e:
-            gone = str(e)
-            status, detail = "FAIL", f"the emulator stopped answering during this check: {gone}"
-        except Fail as e:
-            status, detail = "FAIL", str(e)
-        except Exception as e:
-            status, detail = "FAIL", f"tour error {type(e).__name__}: {e}"
-            traceback.print_exc()
-        if not gone and not alive():
-            if device_up():
-                status, detail = "FAIL", detail + " (the app is not running any more)"
-            else:
-                gone = "adb lost the emulator"
-                status, detail = "FAIL", detail + " (adb lost the emulator)"
-        if gone:
-            log("  " + emulator_state())
-            log("  host: " + host_line())
-        elif status == "FAIL":
-            try:
-                nodes = dump()
-                shot(f"FAIL {name}", detail[:100])
-                log("  on screen: " + " | ".join(labels(nodes)[:40]) + f"; on top: {resumed()}")
-                home()
-            except Gone as e:
-                gone = str(e)
-                log("  " + emulator_state())
-            except Exception:
-                adb("shell", f"am start -n {PKG}/.MainActivity")
+        while True:
+            began = log_size()
+            log(f"::group::{name}")
+            status, detail, gone, lost = run_check(name, fn)
+            # only a death of the emulator's process gets the check a second run, and not when the check had failed by itself before it
+            again = lost and len(DEATHS) < MAX_DEATHS and emulator_died()
+            log(f"[tour] {'AGAIN' if again else status}: {name}: {detail}")
+            log("::endgroup::")
+            if not again:
+                break
+            DEATHS.append((name, detail))
+            log(f"::warning::App tour: the emulator's process ended during «{name}»; a new one runs that check again")
+            if not restart(f"the last one died during «{name}»", died_at=began):
+                detail += "; a new emulator did not start"
+                break
         RESULTS.append((name, status, detail, time.time() - t))
-        log(f"[tour] {status}: {name}: {detail}")
-        log("::endgroup::")
+        if not gone:
+            sh("sync", timeout=30)  # what the next emulator would start from
+    return gone
 
+
+def report(gone):
+    if DEATHS:
+        RESULTS.append(("The emulator died and was started again", "INFO",
+                        "; ".join(f"during «{n}»" for n, _ in DEATHS) + ": that check ran again from its beginning, its result above is the second run's", 0))
     if SYSTEM_DIALOGS:
         seen = sorted(set(SYSTEM_DIALOGS))
         own = [x for x in seen if x.startswith("AI Browser")]  # the app's own «isn't responding» / «keeps stopping»: that is a defect
@@ -2056,7 +2255,9 @@ def main():
     if scan is None:
         RESULTS.append(("No crash and no freeze in the whole tour", "FAIL", "the log could not be read: " + (gone or "adb gave no log"), 0))
     else:
-        mine, anr = scan
+        mine, anr, aside = scan
+        if aside:
+            RESULTS.append(("The app «not responding» while the emulator was dying", "INFO", aside[0][:300], 0))
         if mine or anr:
             RESULTS.append(("No crash and no freeze in the whole tour", "FAIL", f"{len(mine)} crash(es), {len(anr)} ANR(s): " + (mine[0][:600] if mine else anr[0]), 0))
         else:

@@ -353,7 +353,13 @@ jobs:
   # is a check with its reason in the run summary; screenshots are in the artifact and, as base64, in the job log.
   app-tour:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75 # usually 40, 51 on a slow runner, and some more when the emulator has to be started again
+    env:
+      # for the action's emulator and for the ones the tour starts itself (app-tour.py: one for the films, one if the first dies).
+      # swangle = OpenGL ES through ANGLE on SwiftShader's Vulkan. swiftshader_indirect, used until 2026-12-20, is deprecated since
+      # emulator 36.4.9: with 37.3.10 the whole phone froze as a page's film began, in 5 of 6 tries of runs 134 to 136. The small
+      # screen of selftest-emulator never froze, so that job keeps it (its film lost its decoder in 1 of 2 runs with swangle)
+      EMU_OPTIONS: -no-window -gpu swangle -noaudio -no-boot-anim -no-snapshot -camera-back none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # the tour's page server and proxy and the way it reads the tab button, in seconds (the emulator run takes half an hour)
@@ -399,7 +405,7 @@ jobs:
           profile: pixel_6
           ram-size: 4096M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: ${{ env.EMU_OPTIONS }}
           script: python3 .github/scripts/app-tour.py android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/tour" "$RUNNER_TEMP/tourmedia"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

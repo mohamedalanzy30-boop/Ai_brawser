@@ -7,6 +7,7 @@ after a half-hour emulator run. Usage: python3 .github/scripts/test_app_tour.py
 """
 import importlib.util
 import os
+import shlex
 import socket
 import sys
 import tempfile
@@ -278,12 +279,61 @@ expect(st["typed"] == 2 and "2 times" in msg, "an empty field (nothing arrived) 
 st, msg = typing([None])
 expect(st["typed"] == 1 and not msg and not st["keys"], "a screen that cannot be read is no reason to empty a field that may be right")
 
+
+def typed_on_slow_phone(text, per_key=0.55):
+    """what arrives when every key press takes [per_key] s and a press older than 10 s is dropped; all presses of one command are as
+    old as the command"""
+    arrived, real = [], t.adb
+
+    def slow_adb(*a, timeout=60):
+        word = shlex.split(a[1])
+        assert word[:2] == ["input", "text"] and len(word) == 3, a
+        arrived.extend(c for i, c in enumerate(word[2]) if (i + 1) * per_key <= 10)
+        return 0, b"", b""
+
+    t.adb = slow_adb
+    try:
+        t.type_text(text)
+    finally:
+        t.adb = real
+    return "".join(arrived)
+
+
+expect(typed_on_slow_phone(URL) == URL and typed_on_slow_phone("http://127.0.0.1:8780/p/it's a b&c?x=$1") == "http://127.0.0.1:8780/p/it's a b&c?x=$1",
+       "a long address arrives whole on a phone that takes half a second a letter")
+
 # ------------------------------------------------------------------------------------------------ the player's buttons
 pos = t.player_buttons([node(text="CC", bounds="[1600,70][1640,110]"), node(text="تلقائي 360p"), node(text="⏸", bounds="[1180,520][1220,560]"),
                         node(text="AI ✗", bounds="[2140,70][2180,110]"), node(text="1×")])
 expect(pos == {"CC": (1620, 90), "⏸": (1200, 540), "AI": (2160, 90)}, "the player's CC, play and AI buttons are found by their text, with their centres")
 pos = t.player_buttons([node(text="▶", bounds="[0,0][100,100]"), node(text="CC (2)", bounds="[10,10][30,30]")])
 expect(pos == {"▶": (50, 50), "CC": (20, 20)}, "paused shows ▶ and the CC button may carry a count")
+
+
+def watching(speed, start):
+    """watch_until(35) on a runner that plays [speed] seconds of film in a second; returns where it says the film stands and is"""
+    state = {"at": float(start), "playing": True}
+    real = (t.key, t.dump, t.time)
+
+    class Clock:
+        @staticmethod
+        def sleep(s):
+            state["at"] += s * speed if state["playing"] else 0
+
+    t.time = Clock
+    t.key = lambda k: state.__setitem__("playing", k == 126)
+    t.dump = lambda tries=3: [node(text="CC"), node(text=f"{int(state['at']) // 60}:{int(state['at']) % 60:02d} / 10:40")]
+    try:
+        return t.watch_until(35, start), state
+    finally:
+        t.key, t.dump, t.time = real
+
+
+expect(t.film_seconds([node(text="0:13 / 10:40")]) == 13 and t.film_seconds([node(text="1:02:03 / 2:00:00")]) == 3723
+       and t.film_seconds([node(text="640×360 AI مطفأ")]) is None, "the film's position is read from the player's clock")
+for speed in (1.0, 0.6):
+    got, st = watching(speed, 13)
+    expect(35 <= got < 60 and not st["playing"] and int(st["at"]) == got, f"a film that runs at {speed} of its speed is watched past its 30th second")
 
 # ------------------------------------------------------------------------------------------------ a system window over the app
 def norm_text(n):
@@ -355,8 +405,114 @@ expect([n.text for n in got] == ["ابدأ التصفح"] and len(st["taps"]) ==
 got, st = dumping([anr])
 expect(len(st["taps"]) == t.MAX_DIALOGS_PER_DUMP and st["reads"] == t.MAX_DIALOGS_PER_DUMP + 1 and got is not None,
        "a window that comes back every time is pressed a few times and the screen is handed back as it is (no endless loop)")
+expect(st["taps"] == [(500, 1070)] + [(500, 950)] * (t.MAX_DIALOGS_PER_DUMP - 1), "and from its second time «Close app» is pressed: waiting did not help")
 got, st = dumping([home_screen])
 expect(not st["taps"] and st["reads"] == 1 and not t.SYSTEM_DIALOGS, "a screen without a system window is read once, and nothing is tapped")
+
+# ------------------------------------------------------------------------------------------------ an emulator that dies
+PKG_UP, ADB_UP, DEAD = "app and emulator up", "only the app gone", "emulator gone"
+
+
+def tour(checks, hung=False, restarts=True):
+    """run_checks() over [checks] = {name: [what each run of it does]} on a fake emulator. What a run does: "ok", "bad" (the check
+    fails), "crash" (the app dies), "die" (the emulator dies in a screen read), "die late" (it dies, and the check itself sees only
+    that its screen did not come), "bad then die" (it fails, and the emulator dies after that). Names with «film» play a film."""
+    world = {"state": PKG_UP, "runs": [], "restarts": []}
+    names = ("alive", "device_up", "dump", "shot", "home", "resumed", "sh", "adb", "emulator_state", "host_line", "emulator_died", "restart", "log_size")
+    real = {n: getattr(t, n) for n in names}
+
+    def body(name, plan):
+        def fn():
+            world["runs"].append(name)
+            what = plan.pop(0)
+            if what in ("die", "die late"):
+                world["state"] = DEAD
+            if what == "crash":
+                world["state"] = ADB_UP
+            if what == "die":
+                raise t.Gone("adb lost the emulator")
+            if what in ("bad", "die late", "bad then die"):
+                world["later"] = DEAD if what == "bad then die" else None
+                raise t.Fail("the screen did not come")
+            return "PASS", "fine"
+        return fn
+
+    def fake_dump(tries=3):
+        if world.get("later"):
+            world["state"] = world["later"]
+            raise t.Gone("adb lost the emulator")
+        return []
+
+    def fake_restart(why, died_at=None):
+        world["restarts"].append(died_at)
+        if restarts:
+            world["state"] = PKG_UP
+        return restarts
+
+    fakes = {"alive": lambda: world["state"] == PKG_UP, "device_up": lambda: world["state"] != DEAD, "dump": fake_dump,
+             "shot": lambda *a: None, "home": lambda: [], "resumed": lambda: "", "sh": lambda *a, **k: "", "adb": lambda *a, **k: (0, b"", b""),
+             "emulator_state": lambda: "", "host_line": lambda: "", "emulator_died": lambda: world["state"] == DEAD and not hung,
+             "restart": fake_restart, "log_size": lambda: 77}
+    del t.RESULTS[:], t.DEATHS[:]
+    for n, f in fakes.items():
+        setattr(t, n, f)
+    try:
+        gone = t.run_checks([(n, body(n, list(plan)), "film" in n) for n, plan in checks.items()])
+    finally:
+        for n, f in real.items():
+            setattr(t, n, f)
+    return gone, {r[0]: r[1] for r in t.RESULTS}, world
+
+
+gone, res, w = tour({"a": ["ok"], "b": ["ok"], "film 1": ["ok"], "film 2": ["ok"]})
+expect(not gone and set(res.values()) == {"PASS"} and w["restarts"] == [None] and not t.DEATHS, "a tour without a death: one new emulator, before the first film")
+for how in ("die", "die late"):
+    gone, res, w = tour({"a": ["ok"], "film 1": [how, "ok"], "film 2": ["ok"]})
+    expect(not gone and set(res.values()) == {"PASS"} and w["runs"] == ["a", "film 1", "film 1", "film 2"] and w["restarts"] == [None, 77]
+           and [d[0] for d in t.DEATHS] == ["film 1"], f"the emulator dies in a check ({how}): that check runs again on a new one, and the rest follow")
+gone, res, w = tour({"a": ["die", "bad"], "b": ["ok"], "film": ["ok"]})
+expect(res == {"a": "FAIL", "b": "PASS", "film": "PASS"}, "the second run of the check is its verdict: a failure there stays a failure")
+gone, res, w = tour({"a": ["die", "ok"], "b": ["ok"], "film 1": ["die", "ok"], "film 2": ["ok"]})
+expect(gone and res == {"a": "PASS", "b": "PASS", "film 1": "FAIL", "film 2": "SKIP"} and w["runs"].count("film 1") == 1, "a second death in one tour fails it, as before")
+gone, res, w = tour({"a": ["die", "die"], "b": ["ok"]})
+expect(gone and res == {"a": "FAIL", "b": "SKIP"} and w["runs"] == ["a", "a"], "a check that kills the emulator both times fails")
+gone, res, w = tour({"a": ["bad", "ok"], "b": ["crash", "ok"]})
+expect(not gone and w["runs"] == ["a", "b"] and res == {"a": "FAIL", "b": "FAIL"} and not w["restarts"], "a failing check and a crash of the app are never run again")
+gone, res, w = tour({"a": ["bad then die", "ok"], "b": ["ok"]})
+expect(gone and res == {"a": "FAIL", "b": "SKIP"} and w["runs"] == ["a"], "a check that failed before the emulator died keeps its failure")
+gone, res, w = tour({"a": ["die", "ok"], "b": ["ok"]}, hung=True)
+expect(gone and res == {"a": "FAIL", "b": "SKIP"} and not w["restarts"], "an emulator that hangs but whose process lives fails the tour")
+gone, res, w = tour({"a": ["die", "ok"], "b": ["ok"]}, restarts=False)
+expect(gone and res == {"a": "FAIL", "b": "SKIP"} and w["runs"] == ["a"], "a new emulator that does not start fails the tour")
+gone, res, w = tour({"a": ["ok"], "film": ["ok"]}, restarts=False)
+expect(gone and res == {"a": "PASS", "film": "SKIP"}, "the same for the one before the films")
+
+# ------------------------------------------------------------------------------------------------ the logs of all emulators
+CRASH = f"12-20 04:00:01.000 E/AndroidRuntime(99): FATAL EXCEPTION: main\n12-20 04:00:01.000 E/AndroidRuntime(99): Process: {t.PKG}, PID: 99\n"
+ANR = f"12-20 04:00:02.000 E/ActivityManager(5): ANR in {t.PKG} ({t.PKG}/.MainActivity)\n"
+FILL = "12-20 04:00:00.000 I/x(1): y\n" * 20
+
+
+def scan(*logs):
+    """crash_scan() over (text before the last check, text in it, whether the emulator died) of each emulator"""
+    del t.LOGS[:]
+    for i, (before, after, died) in enumerate(logs):
+        p = os.path.join(media, f"log{i}.txt")
+        with open(p, "w") as f:
+            f.write(before + after)
+        t.LOGS.append({"path": p, "proc": None, "died_at": len(before.encode()) if died else None})
+    return t.crash_scan()
+
+
+expect(scan((FILL, FILL, True), (FILL, "", False)) == ([], [], []), "clean logs of two emulators: no crash, no ANR")
+expect(len(scan((FILL, CRASH, True), (FILL, "", False))[0]) == 1, "a crash in the check the emulator died in still counts")
+expect(len(scan((FILL + CRASH, "", True), (FILL, "", False))[0]) == 1 and len(scan((FILL, "", True), (FILL + CRASH, "", False))[0]) == 1, "so does one before it, and one on the next emulator")
+s3 = scan((FILL + ANR, FILL, True), (FILL, "", False))
+expect(len(s3[1]) == 1 and not s3[2], "an ANR before the check the emulator died in counts")
+s3 = scan((FILL, ANR, True), (FILL, "", False))
+expect(not s3[1] and len(s3[2]) == 1, "an ANR while the emulator was dying is told apart")
+expect(len(scan((FILL + ANR, FILL + ANR, False))[1]) == 1, "the log read twice gives one ANR, not two")
+expect(scan(("", "", True), (FILL, "", False)) is None, "an emulator without a log: «could not be read», not «no crash»")
 
 
 print("ALL OK" if ok else "SOME FAILED")
