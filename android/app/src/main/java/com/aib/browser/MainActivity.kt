@@ -81,6 +81,8 @@ class MainActivity : Activity() {
     /** the exact https address each page was last upgraded to: only a certificate error on that very page (not on a picture or
      *  script of some page) means the site has no working https */
     internal val upgradedUrl = HashMap<WebView, String>()
+    /** per tab, the page that just failed and what opens instead of it once WebView's own error page is in (PageClient.onReceivedError) */
+    internal val afterError = HashMap<WebView, Pair<String, () -> Unit>>()
     internal lateinit var urlEdit: EditText
     internal lateinit var progress: ProgressBar
     internal lateinit var backBtn: ImageView
@@ -330,7 +332,7 @@ class MainActivity : Activity() {
      */
     internal fun load(url: String, w: WebView = web, upgrade: Boolean = true) {
         var u = url
-        upgradedUrl.remove(w)
+        upgradedUrl.remove(w); afterError.remove(w)
         if (on("protect") && (u.startsWith("http://") || u.startsWith("https://"))) {
             val p = Uri.parse(u); var c = UrlCleaner.cleanUrl(p) ?: p
             val host = c.host
@@ -559,7 +561,7 @@ class MainActivity : Activity() {
     private fun disposeWebView(w: WebView) {
         proxy.dropGuard(w); privateTabs.drop(w)
         scriptHandlers.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
-        mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); mediaAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)
+        mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); afterError.remove(w); mediaAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)
         (w.parent as? ViewGroup)?.removeView(w)
         try { w.stopLoading(); w.destroy() } catch (e: Exception) { }
     }
@@ -785,11 +787,12 @@ class MainActivity : Activity() {
         val here = list.currentItem?.url?.substringBefore('#')
         var i = cur - 1
         while (i >= 0) {
-            val u = list.getItemAtIndex(i).url
-            if (u.substringBefore('#') != here && !isAd(Uri.parse(u).host)) break
+            val u = list.getItemAtIndex(i).url; val host = Uri.parse(u).host
+            val failedTry = u.startsWith("https://") && host in noHttps // the https try of a site that has none: it would only fail again
+            if (u.substringBefore('#') != here && !failedTry && !isAd(host)) break
             i--
         }
-        // only copies of this page (redirects) or ads behind it: nothing to go back to, so this press leaves the browser
+        // only copies of this page (redirects), failed https tries or ads behind it: nothing to go back to, so this press leaves the browser
         // (stepping to entry 0 anyway looked like a press that did nothing)
         if (i < 0) return false
         historyGo(i - cur)

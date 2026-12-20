@@ -171,7 +171,7 @@ echo "::notice::WebRTC leak test page without the guards (the runner's network, 
 # ---------------- sites without https, one after another ----------------
 # An http address is tried as https first; a site that has none opens over http (PageClient.onReceivedError). WebView brings its own
 # «Webpage not available» in a moment after it reports the failure, and an http load started in between was sometimes lost to it:
-# the English page stayed (the app tour, 2026-12-19 and 20). Each page here goes on to the next site by itself, every site is new
+# the English page stayed (the app tour, 2026-12-19 and 20; 6 of the first 29 sites here). Each page here goes on to the next site by itself, every site is new
 # (the app remembers which have no https), and the server's log says which pages opened.
 HOPS=60; HPORT=8766; HDIR=$(mktemp -d); HLOG="$OUT/fallback-server.txt"; lost=""
 cat > "$HDIR/hop.html" <<'HTML'
@@ -179,7 +179,7 @@ cat > "$HDIR/hop.html" <<'HTML'
 const q = new URLSearchParams(location.search), n = +q.get('n'), last = +q.get('last');
 document.getElementById('h').textContent = 'site ' + n;
 addEventListener('load', () => {
-  new Image().src = '/shown?n=' + n + '&history=' + history.length;
+  new Image().src = '/shown?n=' + n + '&history=' + history.length + '&t=' + Date.now();
   if (n < last) setTimeout(() => { location.href = 'http://f' + (n + 1) + '.localhost:' + location.port + '/hop.html?n=' + (n + 1) + '&last=' + last; }, 250);
 });
 </script>
@@ -200,9 +200,19 @@ while [ "$at" -lt "$HOPS" ]; do
   [ "$(echo "$lost" | wc -w)" -ge 6 ] && break
   [ "$at" -lt "$HOPS" ] && hop $((at + 1))
 done
+# Back goes to the site before, not to the https try that failed in between (its page is loaded again, and says so again)
+back="not tried"
+if [ -z "$lost" ]; then
+  size=$(adb shell wm size | tr -d '\r' | sed -n 's/.*: *\([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -n 1)
+  adb shell input tap $((${size% *} * 85 / 100)) $((${size#* } * 21 / 100)); sleep 3 # «تم» of the first start's welcome sheet
+  adb exec-out screencap -p > "$OUT/fallback-before-back.png" || true
+  adb shell input keyevent 4; back=no
+  for ((t = 0; t < 15; t++)); do [ "$(grep -c "GET /shown?n=$((HOPS - 1))&" "$HLOG")" -ge 2 ] && { back=yes; break; }; sleep 1; done
+  [ "$back" = yes ] || { adb exec-out screencap -p > "$OUT/fallback-after-back.png"; echo "::error::Back from a site without https did not go to the site before it"; status=1; }
+fi
 adb logcat -d -v time > "$OUT/fallback-logcat.txt" || true
 kill "$HSERVER" 2> /dev/null || true
-echo "sites without https: $at tried, not opened:${lost:- none}; history length per page: $(sed -nE 's/.*GET \/shown\?n=[0-9]+&history=([0-9]+).*/\1/p' "$HLOG" | tr '\n' ' ')"
+echo "sites without https: $at tried, not opened:${lost:- none}; Back to the site before: $back; history length per page: $(sed -nE 's/.*GET \/shown\?n=[0-9]+&history=([0-9]+).*/\1/p' "$HLOG" | tr '\n' ' ')"
 if [ -n "$lost" ]; then echo "::error::sites without https that did not open over http:$lost (of $at)"; status=1; fi
 
 # ---------------- player test (plan 4) ----------------
