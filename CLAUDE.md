@@ -1,6 +1,6 @@
 # AI Browser (Android، مبني على Min) — ملاحظات (نسخة مختصرة)
 
-Reply to Basil in Arabic. **لا تبنِ ولا تنشر التطبيق (release `latest`) إلا بطلب منه.** (منع 2026-12-18 «لا تبني حتى تخلص الخطط» انتهى 2026-12-20: عُدّل ترتيب `PLAN.md` ليبدأ ببناء، ووافق باسل على `latest` واحد من main عند `1121e63`. كل بناء بعده، `latest` أو `preview`، بطلب جديد منه؛ فحوص CI على طلبات السحب مستمرة.) الهواتف المدعومة: Galaxy S25 Ultra (Snapdragon 8 Elite، HTP v79) وSnapdragon 888 (HTP v68) فقط.
+Reply to Basil in Arabic. **لا تبنِ ولا تنشر التطبيق (release `latest`) إلا بطلب منه.** (منع 2026-12-18 «لا تبني حتى تخلص الخطط» انتهى 2026-12-20: عُدّل ترتيب `PLAN.md` ليبدأ ببناء، ووافق باسل على بناء `latest` واحد من main بعد دمج #34 و#35. كل بناء بعده، `latest` أو `preview`، بطلب جديد منه؛ فحوص CI على طلبات السحب مستمرة.) الهواتف المدعومة: Galaxy S25 Ultra (Snapdragon 8 Elite، HTP v79) وSnapdragon 888 (HTP v68) فقط.
 > **النسخة الكاملة المفصّلة (أرقام القياس والمقارنات) في تاريخ git:** `git show 68b90c9:CLAUDE.md` (نسخة سطحية؟ `git fetch --unshallow` أولاً) — اقرأها بـ offset/limit عند الحاجة فقط؛ بعض ما فيها قديم، وهذا الملف يغلب.
 
 ## الوحدات (Gradle في `android/`)
