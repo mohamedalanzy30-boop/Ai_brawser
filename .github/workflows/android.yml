@@ -248,6 +248,9 @@ jobs:
           test -n "$AAR"
           # the ladder's students, when the step above fetched any, ride in these packs too
           python3 tools/packs/build_packs.py --aar "$AAR" --models android/app/src/main/assets/model --extra "$RUNNER_TEMP/students/model" --out "$RUNNER_TEMP/packs"
+          # packaging is incremental: over the normal APK it took the libraries out of the file but left their bytes in it
+          # (a 74.6 MB file for 19.1 MB of content until 2026-12-21), so the lean APK is packaged into an empty folder
+          rm -rf android/app/build/outputs/apk/debug android/app/build/intermediates/incremental/packageDebug
           (cd android && ./gradlew --no-daemon :browser-core:assembleDebug -Ppacks=true -PpacksList="$RUNNER_TEMP/packs/packs.txt" -Pvc=${{ github.run_number }})
           mkdir -p "$RUNNER_TEMP/apk-lean"
           cp android/app/build/outputs/apk/debug/browser-core-debug.apk "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk"
@@ -257,6 +260,8 @@ jobs:
           # every build records the size of its three APKs (plan 6.4)
           { echo "### APK sizes"; for f in "$RUNNER_TEMP/apk/ai-browser-debug.apk" "$RUNNER_TEMP"/apk-release/*.apk "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk"; do
               b=$(stat -c %s "$f"); echo "- $(basename "$f"): $(awk -v b="$b" 'BEGIN { printf "%.1f", b / 1048576 }') MB ($b bytes)"; done; } >> "$GITHUB_STEP_SUMMARY"
+          # no APK may carry bytes that none of its files uses (the lean APK above did)
+          python3 -I .github/scripts/apk_slack.py "$RUNNER_TEMP/apk/ai-browser-debug.apk" "$RUNNER_TEMP"/apk-release/*.apk "$RUNNER_TEMP/apk-lean/ai-browser-lean-debug.apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ai-browser-lean-apk
