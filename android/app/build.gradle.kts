@@ -107,8 +107,7 @@ android {
             if (packs) excludes += "**/libQnn*.so" // lean build: every HTP library comes from the pack
         }
     }
-    // lean build: the NPU video models (realesr-x4v3-<size>*.onnx) come from the pack; the page engine's
-    // realesr-general-x4v3.onnx (WebGPU image path) stays in the APK
+    // lean build: the NPU video models (realesr-x4v3-<size>*.onnx) come from the pack
     // (aapt's default patterns are listed again: a non-empty list replaces them)
     if (packs) androidResources { ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "<dir>_*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~", "!realesr-x4v3-*") }
 }

@@ -26,7 +26,7 @@
 - الوحدات: `android/app` (browser-core)، `android/media-engine` (مصدر الإطارات ← المحسّن NPU/GPU ← العرض، يستخدمه المتصفح و SR Bench)، `android/shield` (الحظر)، `android/data` (البيانات المحفوظة)، `android/ui`، `android/srbench` (تطبيق قياس منفصل).
 - `android/app/src/main/java/.../MainActivity.kt`: المتصفح (WebView): حظر إعلانات ومنبثقات، حماية، سجل، أزرار مشغّل.
 - `android/app/src/main/java/.../PlayerActivity.kt`: المشغّل الأصلي: فك تشفير بالعتاد (ExoPlayer) + رفع دقة 4× (عبر media-engine) بنموذج Real-ESRGAN x4v3 على المعالج العصبي (ONNX Runtime + Qualcomm QNN)، أو بالـGPU إن تعذّر، مع إزالة الضوضاء وHDR لكل مشهد (مفتاحاهما في الإعدادات) ومحسّن حوار.
-- `android/app/src/main/assets/engine.js`: محرك داخل الصفحة: يكبّر صور الصفحة بالـGPU (WebGL2)، ويختار فيلم الصفحة لزر «AI ▶» والفتح التلقائي في المشغّل. التطبيق يطفئ مسار الفيديو فيه (`video:false`) لأن الأفلام تُحسَّن في المشغّل الأصلي؛ مساره القديم داخل الصفحة (WebGPU) باقٍ في الملف وتغطيه `engine-tests`.
+- `android/app/src/main/assets/engine.js`: محرك داخل الصفحة: يكبّر صور الصفحة بالـGPU (WebGL2)، ويختار فيلم الصفحة لزر «AI ▶» والفتح التلقائي في المشغّل. الأفلام تُحسَّن في المشغّل الأصلي وحده؛ مسار الفيديو القديم داخل الصفحة (WebGPU) حُذف بعد 0.2.152.
 - `android/app/.../AibApp.kt`: بداية العملية: سجل المشاكل، تقرير الخروج، حارس الانهيار المتكرر (`StartGuard`)، كاشف التجمّد (`Watchdog`).
 - `android/app/.../StartPage.kt` و `History.kt` و `ErrorPage.kt` و `Saver.kt`: صفحة البداية، السجل وصوره المصغّرة، صفحات الخطأ، حفظ ملفات الصفحات.
 - `tools/`: تثبيت أبعاد النموذج وتكميمه للمعالج العصبي وقت البناء، وتدريب سلّم النماذج (`tools/srq/ladder`)، و`tools/brand/make_icons.py` (أيقونات التطبيق من الشعار).

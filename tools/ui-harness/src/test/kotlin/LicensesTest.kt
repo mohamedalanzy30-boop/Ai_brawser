@@ -86,11 +86,10 @@ class LicensesTest {
         val gradle = java.io.File(repo, "android/media-engine/build.gradle.kts").readText()
         val ort = Regex("""onnxruntime-android-qnn:([0-9.]+)""").find(gradle)!!.groupValues[1]
         val qnn = Regex("""qnn-runtime:([0-9.]+)""").find(gradle)!!.groupValues[1]
-        val web = Regex("""onnxruntime-web@([0-9.]+)""").find(java.io.File(repo, ".github/workflows/android.yml").readText())!!.groupValues[1]
         val page = html("licenses")
-        assertTrue("ONNX Runtime is now $ort: its version on the page, and licenses/onnxruntime-notices.txt must cover it", page.contains("<bdi>$ort</bdi>"))
-        assertTrue("ONNX Runtime Web is now $web: its version on the page, and the ThirdPartyNotices.txt of tag v$web in licenses/onnxruntime-notices.txt",
-            page.contains("<bdi>$web</bdi>") && Licenses.TEXTS.getValue("onnxruntime-notices").endsWith("(v$web)"))
+        assertTrue("ONNX Runtime is now $ort: its version on the page, and the ThirdPartyNotices.txt of tag v$ort in licenses/onnxruntime-notices.txt",
+            page.contains("<bdi>$ort</bdi>") && Licenses.TEXTS.getValue("onnxruntime-notices").endsWith("(v$ort)"))
+        assertFalse("the page's own video engine and its ONNX Runtime Web are gone (after 0.2.152)", java.io.File(repo, ".github/workflows/android.yml").readText().contains("onnxruntime-web"))
         assertTrue("QNN is now $qnn: its version on the page, and the NOTICE.txt of its AAR in licenses/qualcomm-notice.txt",
             page.contains("<bdi>$qnn</bdi>") && Licenses.TEXTS.getValue("qualcomm-notice").contains(" $qnn:"))
     }

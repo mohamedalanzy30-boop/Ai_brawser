@@ -11,7 +11,7 @@ const SECRET = 'bridge-secret-5f0c2a9e'
 /** the scripts as the app registers them: the secret goes in through MainActivity.NONCE_JS (the top page and a frame of
  *  another site than its parent get it: bridge-kept.js) */
 const engineText = process.env.BRIDGE_JS ? fs.readFileSync(process.env.BRIDGE_JS, 'utf8') : ENGINE
-const APP = 'window.__minCfg0 = { enabled: true, video: false, gestures: true, autoNative: true, images: false, neural: false };\n' +
+const APP = 'window.__minCfg0 = { enabled: true, gestures: true, autoNative: true, images: false, neural: false };\n' +
   withSecret(engineText, SECRET) + '\n;' + appSnippet('PULL_JS', SECRET) + '\n;' + appSnippet('SHARE_JS', SECRET)
 
 /** the app's bridge, in every frame before the app's scripts: records each call without running any page-replaceable code

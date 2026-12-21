@@ -23,7 +23,7 @@ import sys
 import zipfile
 
 LIBS = ["libQnnSystem.so", "libQnnHtpPrepare.so", "libQnnHtpV{v}Stub.so", "libQnnHtp.so", "libQnnHtpV{v}Skel.so"]  # = PackCatalog.libsFor
-MODEL_PREFIX = "realesr-x4v3-"  # the video models; realesr-general-x4v3.onnx (page engine) stays in the APK
+MODEL_PREFIX = "realesr-x4v3-"  # the NPU video models; any other file in the folder is not packed
 STAMP = (1980, 1, 1, 0, 0, 0)
 
 

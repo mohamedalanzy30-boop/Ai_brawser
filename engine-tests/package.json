@@ -6,7 +6,6 @@
     "test": "node run.js"
   },
   "devDependencies": {
-    "onnxruntime-web": "1.31.1",
     "playwright": "1.63.0"
   }
 }

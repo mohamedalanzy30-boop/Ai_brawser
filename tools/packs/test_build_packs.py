@@ -41,7 +41,7 @@ class BuildPacks(unittest.TestCase):
                     z.writestr("jni/arm64-v8a/" + l.format(v=v), b"lib " + l.format(v=v).encode())
         self.models = os.path.join(self.t, "assets")
         write(os.path.join(self.models, "realesr-x4v3-640x360-w8a8qat.onnx"), b"x4v3 360p")
-        write(os.path.join(self.models, "realesr-general-x4v3.onnx"), b"page engine model: stays in the APK")
+        write(os.path.join(self.models, "realesr-general-x4v3.onnx"), b"not an NPU video model: never packed")
         self.extra = os.path.join(self.t, "students")
         write(os.path.join(self.extra, "lite-854x480-a8w8qat.onnx"), b"lite 480p")
         write(os.path.join(self.extra, "unshuf720-1280x720-a8w8qat.onnx"), b"unshuf720")

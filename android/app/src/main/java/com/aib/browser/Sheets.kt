@@ -83,7 +83,6 @@ internal fun MainActivity.showMenu() {
         fun then(block: () -> Unit): () -> Unit = { dlg.dismiss(); block() }
         if (page) {
             val g = Ui.Group(this, col, null, when {
-                aiActive > 0 -> "✨ يُحسَّن الآن فيديو في هذه الصفحة."
                 media.isNotEmpty() -> "في الصفحة فيديو؛ المشغّل الأصلي يحسّنه على المعالج العصبي."
                 else -> "يعمل التحسين عندما تشغّل فيديو أو تفتح صوراً."
             })

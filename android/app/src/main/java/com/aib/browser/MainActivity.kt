@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
@@ -143,12 +142,13 @@ class MainActivity : Activity() {
     internal val denoise = floatArrayOf(0f, 0.2f, 0.35f, 0.6f)
     internal val denoiseLabels = arrayOf("بدون", "خفيف", "متوسط", "قوي")
 
-    /** What the in-page engine needs (keys must match engine.js cfg). */
+    /**
+     * The settings of the in-page engine (engine.js cfg: images, the AI player button, gestures) and, for the phone report,
+     * the native player's neural and tone switches (the page ignores them: films are enhanced only in the native player).
+     */
     internal fun config(): JSONObject = JSONObject().apply {
         for (k in listOf("enabled", "neural", "tone", "images", "gestures", "autoNative")) put(k, on(k))
         put("target", prefs.getInt("target", 0)); put("denoise", prefs.getFloat("denoise", 0.35f).toDouble())
-        // films are enhanced in the native player (NPU/GPU + the same denoise and tone); the page only upscales its images
-        put("video", false)
     }
 
     /* ======================= blocking: ads, trackers, adult (bundled lists, no network; Blocking.kt) ======================= */
@@ -391,12 +391,12 @@ class MainActivity : Activity() {
     /** assets/tapguard.js (click-hijack guard, every frame) with the global pop-up setting in it; its own site switch is __aibOn('pp'). */
     private val tapAsset by lazy { try { asset("tapguard.js") } catch (e: Exception) { addLog("[AIB] tapguard.js missing: $e"); "" } }
     private fun tapJs() = tapAsset.replace("true /*AIB_POPUPS*/", on("popups").toString()).replace("'AIB_NONCE'", NONCE_JS)
-    private val bundle by lazy { asset("ort/ort.webgpu.min.js") + "\n;" + asset("engine.js") }
+    private val bundle by lazy { asset("engine.js") }
     /** assets/reader_extract.js: reading mode's extractor ([openReader] runs it in the page on screen); null when the file is missing */
     internal val readerJs: String? by lazy { try { asset("reader_extract.js") } catch (e: java.io.IOException) { addLog("[AIB] reader_extract.js missing: $e"); null } }
     /** the engine as registered at document start, with the bridge's secret (the late fallback injection gets none: Bridge) */
     private val engineJs by lazy { bundle.replace("'AIB_NONCE'", NONCE_JS) }
-    /** Engine + ONNX Runtime injected at document start into EVERY frame (also embedded players in iframes). */
+    /** The engine, injected at document start into EVERY frame (also embedded players in iframes). */
     internal fun registerScript() { for (w in liveViews()) registerScript(w) }
     internal fun registerScript(w: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
@@ -706,18 +706,6 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
     }
 
-    /* ======================= AI badge ======================= */
-    /** The ✨ turns purple while a video is being enhanced; checked every 2 s only while the browser is on screen. */
-    private val badgeTick = Runnable { pollBadge() }
-    private fun pollBadge() {
-        web.evaluateJavascript("(function(){var s=window.__minEnhance&&window.__minEnhance.state.stats;return JSON.stringify({a:(s&&s.active)||0})})()") { raw ->
-            val j = try { JSONObject(org.json.JSONTokener(raw).nextValue() as String) } catch (e: Exception) { JSONObject() }
-            aiActive = j.optInt("a")
-            aiBtn.imageTintList = ColorStateList.valueOf(if (aiActive > 0) Ui.AI else Ui.ACTION)
-        }
-        ui.removeCallbacks(badgeTick); ui.postDelayed(badgeTick, 2000)
-    }
-
     internal fun go(input: String) {
         val t = input.trim()
         if (t.isEmpty()) return
@@ -743,9 +731,6 @@ class MainActivity : Activity() {
     }
 
     /* ======================= ✨ menu: the page's tools in one sheet (Sheets.kt) ======================= */
-    /** Videos being enhanced on the page on screen (from [pollBadge]). */
-    @Volatile internal var aiActive = 0
-
     /* ======================= offline pages (web archives on the phone; Sheets.kt) ======================= */
     internal val savedDir by lazy { java.io.File(filesDir, "saved").apply { mkdirs() } }
 
@@ -875,8 +860,8 @@ class MainActivity : Activity() {
     override fun onResume() { super.onResume(); resumed = true; Workers.screen = this } // (two browser screens: the one in front)
     override fun onPause() { resumed = false; ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
-         if (exitClearOn() && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); ui.removeCallbacks(badgeTick); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
-    override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers(); pollBadge() }
+         if (exitClearOn() && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
+    override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers() }
     private companion object {
         /** Safe start is done once per process (recreate() after a page crash must not open another new tab). */
         @Volatile var safeStartDone = false
