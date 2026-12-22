@@ -45,11 +45,21 @@ internal fun MainActivity.noteMedia(view: WebView, req: WebResourceRequest) {
 }
 
 /** The page's bridge may open the native player only while the browser is in front (Android may drop a start from the
- *  background, and nativeOpen would stay set), never on top of itself and at most once every 2 s. */
-internal fun MainActivity.nativeAllowed(): Boolean {
+ *  background, and nativeOpen would stay set), never on top of itself and at most once every 2 s. A film still open in the
+ *  player (in its small window, picture in picture) keeps it: a press of the page's «AI ▶» ([pressed]) is told why, the
+ *  automatic switch stays silent. Any thread (the bridge's). */
+internal fun MainActivity.nativeAllowed(pressed: Boolean = false): Boolean {
     val now = android.os.SystemClock.uptimeMillis()
-    if (!resumed || nativeOpen || picking || now - lastNativeAt < 2000) return false
+    if (playerOpen()) { if (pressed && resumed) ui.post { playerBusy() }; return false }
+    if (!resumed || picking || now - lastNativeAt < 2000) return false
     lastNativeAt = now; return true
+}
+
+/** One film at a time: a second player would play over the first, and the first one's requests would carry the cookies of
+ *  whichever tab opened the second (WebViewCookies is one for the process). */
+internal fun MainActivity.playerBusy() {
+    addLog("[AIB] native player: a film is still open in the player, not opening another")
+    snack("المشغّل مفتوح بفيلم آخر، أغلقه أولاً")
 }
 
 /**
@@ -57,29 +67,39 @@ internal fun MainActivity.nativeAllowed(): Boolean {
  *   loaded; movie sites load a trailer first, so the film is the playlist whose length matches the video (StreamPick).
  */
 internal fun MainActivity.openNative(src: String, posSec: Double, durSec: Double = 0.0) {
-    if (picking) return
+    if (picking || playerOpen()) return // (a film already in the player: its cookies stay its own; the paths a person presses say why)
     useCookiesOf(web) // the playlist probes below ask java.net too
-    val direct = if (src.startsWith("http")) Media(src, originOf(web.url), src.contains(".m3u8", true), isDashUrl(src)) else null
+    val cookies = WebViewCookies.private // each probe keeps them, even after this tab is left
+    // the address the page player has: the Referer its frame sent for it (an embedded player of another site), else the page's origin
+    val direct = if (src.startsWith("http")) Media(src, media.lastOrNull { it.url == src }?.referer ?: originOf(web.url), src.contains(".m3u8", true), isDashUrl(src)) else null
     val hls = media.filter { it.hls }
     // a DASH page (dash.js, Shaka: a blob: source) loads its manifest and then pieces of the film (.m4s, or .mp4 that are not whole
     // files): the manifest is the film, not the last piece
     if (direct != null || hls.size <= 1) { launchNative(direct ?: hls.firstOrNull() ?: media.lastOrNull { it.dash } ?: media.lastOrNull(), src, posSec); return }
     picking = true
+    // the tab and document the film is on: a switch or a new page while the playlists are read drops the request (it would take
+    // the other page's cookies, Referer and «أكمل المشاهدة»)
+    val from = web; val doc = docStartAt[from]
     val ua = web.settings.userAgentString; val page = originOf(web.url) ?: ""
     val cands = hls.takeLast(8)
     Thread {
         val m = try {
-            val futures: List<java.util.concurrent.Future<StreamPick.Candidate>> = cands.map { c -> pickIo.submit(java.util.concurrent.Callable { describe(c, ua, page) }) }
+            val futures: List<java.util.concurrent.Future<StreamPick.Candidate>> = cands.map { c -> pickIo.submit(java.util.concurrent.Callable { WebViewCookies.asOwner(cookies) { describe(c, ua, page) } }) }
             val described = futures.mapIndexed { k, f ->
                 try { f.get(6L, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { StreamPick.Candidate(cands[k].url, false, -1.0) }
             }
+            futures.forEach { it.cancel(true) } // (one still queued behind a slow server never starts)
             val pick = StreamPick.choose(described, durSec)
             val note = ("[AIB] native player: ${described.size} playlists, video ${durSec.toInt()}s -> " +
                 described.joinToString { "${if (it.master) "M" else "V"}${it.durationSec.toInt()}s" + if (it == pick) "*" else "" })
             ui.post { addLog(note) }
             cands.firstOrNull { it.url == pick?.url }
         } catch (e: Exception) { null }
-        ui.post { picking = false; launchNative(m ?: hls.last(), src, posSec) }
+        ui.post {
+            picking = false
+            if (web === from && docStartAt[from] == doc && !isDestroyed) launchNative(m ?: hls.last(), src, posSec)
+            else { if (!playerOpen()) WebViewCookies.private = null; addLog("[AIB] native player: the page changed while the playlists were read, not opened") }
+        }
     }.start()
 }
 
@@ -107,6 +127,7 @@ internal fun MainActivity.fetchPlaylist(url: String, referer: String, ua: String
 } catch (e: Exception) { null }
 
 internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
+    if (playerOpen()) return // one film at a time (nativeAllowed)
     // the player's connections follow the proxy (the process-wide selector, HTTP proxies only); otherwise nothing may connect
     proxy.appNote()?.let { snack("المشغّل متوقف: $it", "الوسيط") { showProxy() }; return }
     if (m == null) {
@@ -120,7 +141,8 @@ internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
     val saved = Resume.position(this, page)
     val pos = if (posSec < 5 && saved > 0) saved else (posSec * 1000).toLong()
     addLog("[AIB] native player: ${if (m.hls) "HLS" else if (m.dash) "DASH" else "file"} ${logUrl(web, m.url.take(120))} from ${pos / 1000}s")
-    nativeHost = pageHost; nativeOpen = true
+    nativeHost = pageHost; nativeOpen = true; nativeMark = OpenPlayers.mark()
+    filmView = java.lang.ref.WeakReference(web); filmPage = page; nativePrivate = isPrivate(web)
     useCookiesOf(web)
     startActivityForResult(Intent(this, PlayerActivity::class.java)
         .putStringArrayListExtra("subs", ArrayList(subs))
@@ -128,6 +150,7 @@ internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
         .putExtra("ua", web.settings.userAgentString)
         .putExtra("pos", pos).putExtra("title", web.title ?: "").putExtra("page", page)
         .putExtra(PlayerActivity.EXTRA_PRIVATE, isPrivate(web))
+        .putExtra(PlayerActivity.EXTRA_LAUNCH, OpenPlayers.launch(android.os.SystemClock.elapsedRealtime()))
         .putExtra(PlayerActivity.EXTRA_DATA_SAVER, on("dataSaver") && MediaGlue.realtime360(this)), PLAYER_REQ)
 }
 

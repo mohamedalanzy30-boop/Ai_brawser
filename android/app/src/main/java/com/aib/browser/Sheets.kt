@@ -89,7 +89,7 @@ internal fun MainActivity.showMenu() {
             g.toggle("تحسين الفيديو والصور في هذا الموقع", enhanceFor(host)) { v ->
                 setPolicy(host, policy(host).copy(enhance = if (v == on("enabled")) null else v)); applyConfig()
             }
-            if (media.isNotEmpty()) g.link("فتح الفيديو في المشغّل الأصلي") { dlg.dismiss(); openNative("", 0.0) }
+            if (media.isNotEmpty()) g.link("فتح الفيديو في المشغّل الأصلي") { dlg.dismiss(); if (playerOpen()) playerBusy() else openNative("", 0.0) }
         }
         val marked = page && Bookmarks.load(this).contains(url)
         Ui.actionGrid(this, col, if (page) listOf(
@@ -155,7 +155,7 @@ internal fun MainActivity.showSettings() {
             toggle("توفير الباقة", on("dataSaver")) { set("dataSaver", it) }
         }
         Ui.Group(this, col, "الخصوصية والحماية", if (proxy.wanted) "الوسيط يعمل: التصفح الآمن من Google متوقف لأنه لا يمرّ عبر الوسيط، ومدير التنزيلات في أندرويد متوقف للسبب نفسه." +
-            (proxy.appNote()?.let { " وكذلك قوائم الحظر والمشغّل الأصلي وحزم المعالج العصبي: $it." } ?: "") else null).apply {
+            (proxy.appNote()?.let { " وكذلك قوائم الحظر والمشغّل الأصلي وحزم المعالج العصبي والبحث عن نسخة أحدث: $it." } ?: "") else null).apply {
             link("الوسيط (Proxy)", proxy.statusLabel()) { dlg.dismiss(); showProxy() }
             toggle("حظر الإعلانات والمتتبعات", on("adblock")) { set("adblock", it); adblockOn = it; registerScript() }
             toggle("منع النوافذ المنبثقة والتحويلات", on("popups")) { set("popups", it); registerScript() }
@@ -219,6 +219,11 @@ internal fun MainActivity.showSettings() {
                 snack("نُسخ رقم البناء", over = dlg)
             }
             link("تراخيص المصادر المفتوحة") { dlg.dismiss(); newTab(Licenses.URL, true, false) }
+            // the phone download only (UpdateCheck.kt): one request a day to GitHub, nothing about you in it
+            if (UpdateCheck.eligible()) {
+                newerRun().takeIf { it > 0 }?.let { n -> link("نسخة أحدث متاحة", "البناء $n") { dlg.dismiss(); openUpdatePage() } }
+                toggle("البحث عن نسخة أحدث مرة في اليوم", on("updateCheck")) { set("updateCheck", it) }
+            }
         }
     }.show()
 }
@@ -257,12 +262,35 @@ internal fun MainActivity.showSaved() {
             val title = f.name.substringBeforeLast('_')
             g.entry(title, "", when_.format(java.util.Date(f.lastModified()))) {
                 dlg.dismiss()
-                web.settings.allowFileAccess = true // only for saved pages; switched off again on the next web page
-                web.loadUrl(Uri.fromFile(f).toString())
+                openAddress(Uri.fromFile(f).toString()) // (file access for this page only: fileAccessFor)
             }.setOnLongClickListener { ActionLog.run("حذف صفحة محفوظة") { if (!f.delete()) ActionLog.problem(ActionLog.Kind.FAIL, "حذف صفحة محفوظة", "تعذّر حذف الملف ${f.name}"); sheet?.refresh() }; true } // long press = delete
         }
     }
     sheet.show()
+}
+
+/** A file inside the app's own saved-pages folder (its real path: no "..", no link out of it); nothing else is a saved page. */
+internal fun MainActivity.isSavedPage(url: String?): Boolean {
+    if (url == null || !url.startsWith("file:", true)) return false
+    val u = Uri.parse(url)
+    if (!u.authority.isNullOrEmpty()) return false
+    val path = u.path ?: return false
+    return try { java.io.File(path).canonicalPath.startsWith(savedDir.canonicalPath + java.io.File.separator) } catch (e: Exception) { false }
+}
+
+/** WebView may read files only while [w] shows a saved page, set before every load that does not ask shouldOverrideUrlLoading
+ *  (back and forward, a tab or session put back) and again when each page starts (PageClient). */
+internal fun MainActivity.fileAccessFor(w: WebView, url: String?) { w.settings.allowFileAccess = isSavedPage(url) }
+
+/** An address to load in the page on screen: a saved page opens as a file, any other file: address is never loaded (it would
+ *  become "http://file:///…"); the rest as typed (go). */
+internal fun MainActivity.openAddress(url: String) {
+    fileAccessFor(web, url)
+    when {
+        isSavedPage(url) -> web.loadUrl(url)
+        url.startsWith("file:", true) -> go(StartPage.URL)
+        else -> go(url)
+    }
 }
 
 /* ======================= continue watching ======================= */

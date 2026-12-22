@@ -1,6 +1,6 @@
 # سياسة الخصوصية: AI Browser
 
-آخر تحديث: 2026-12-18. تاريخ التغييرات في سجل هذا الملف على GitHub.
+آخر تحديث: 2026-12-22. تاريخ التغييرات في سجل هذا الملف على GitHub.
 
 ## الخلاصة
 - لا حساب، ولا خادم لنا، ولا إحصاءات استعمال تُرسل إلينا أو إلى غيرنا. إحصاءات WebView مطفأة (`MetricsOptOut`).
@@ -8,17 +8,18 @@
 - ما يحفظه التطبيق يبقى على هاتفك، ولا يخرج إلا حين تصدّره أو تشاركه بنفسك.
 
 ## اتصالات التطبيق بنفسه
-هذه كل الاتصالات التي يجريها التطبيق من نفسه، لا لأن صفحة طلبتها. الطرف الآخر يرى عنوان IP واسم التطبيق في الطلب كأي اتصال على الإنترنت، ولا يُرسل معها شيء عنك.
+هذه كل الاتصالات التي يجريها التطبيق من نفسه، لا لأن صفحة طلبتها. الطرف الآخر يرى عنوان IP واسم التطبيق في الطلب كأي اتصال على الإنترنت، ولا يُرسل معها شيء عنك: لا معرّف ولا كوكيز (كوكيز تصفحك لا تدخل طلبات التطبيق نفسه، ولا يُحفظ منها شيء).
 
 | إلى | متى | لماذا |
 |---|---|---|
 | `raw.githubusercontent.com` و`easylist.to` | مرة في الأسبوع على شبكة غير محدودة (Wi-Fi)، وحين تضغط «تحديث قوائم الحظر الآن» | تنزيل قوائم حجب الإعلانات والمتتبّعات الأربع (StevenBlack، HaGeZi، EasyPrivacy، Liste AR) |
 | `github.com` (إصدارات هذا المستودع، وخوادم ملفاته) | فقط حين تطلب «نماذج إضافية للمعالج العصبي»، وعلى Wi-Fi إلا إن سمحت بغيرها | تنزيل حزمة النماذج، والتحقق منها ببصمتها |
+| `api.github.com` | مرة في اليوم على الأكثر، بعد ثوانٍ من فتح التطبيق، في نسخة `latest` فقط (المنزّلة من صفحة الإصدار)، وليس بلا إنترنت. تُطفأ من الإعدادات ← حول ← «البحث عن نسخة أحدث مرة في اليوم» | معرفة رقم آخر نسخة منشورة. يُقرأ من الرد هذا الرقم وحده؛ إن كان أحدث من نسختك يظهر إشعار مرة واحدة وصفّ «نسخة أحدث متاحة» في «حول»، يفتحان صفحة الإصدار (عنوانها مكتوب في التطبيق). لا يُنزَّل شيء ولا يُثبَّت. اسم التطبيق في الطلب ثابت «AI-Browser» لا طراز هاتفك |
 | `cp.cloudflare.com` | فقط حين تفحص وسيطاً من ورقة الوسيط | التأكد أن الوسيط يعمل، والطلب يمرّ عبر الوسيط نفسه |
 | Google Safe Browsing (من خدمات Google Play) | حين يكون «حماية متقدمة» مشغّلاً (الافتراضي)، ويتوقف ما دام الوسيط يعمل | التحذير من المواقع الخطرة والاحتيالية |
 | `stun.cloudflare.com` | فقط حين تضغط «ابدأ الفحص» في «فحص تسريب WebRTC» | معرفة هل يظهر عنوانك عبر WebRTC. مع الحماية لا يصل إليه شيء |
 
-مع وسيط HTTP أو HTTPS تمرّ الاتصالات الأولى والثانية والثالثة عبر الوسيط. ومع وسيط SOCKS5 تتوقف بدل أن تخرج بعنوانك الحقيقي.
+مع وسيط HTTP أو HTTPS تمرّ الاتصالات الأربعة الأولى عبر الوسيط. ومع وسيط SOCKS5 تتوقف الثلاثة الأولى بدل أن تخرج بعنوانك الحقيقي.
 
 ## ما يُرسل نيابةً عنك، كأي متصفح
 - الصفحات وملفاتها تُطلب من المواقع التي تفتحها، وكلمات البحث تذهب إلى محرك البحث الذي تختاره (Google أو DuckDuckGo أو Startpage).
@@ -29,7 +30,7 @@
 ## ما يُحفظ على الهاتف فقط
 - السجل، والمفضلة، والصور المصغّرة للصفحات، والتبويبات المفتوحة، وإعدادات كل موقع، و«أكمل المشاهدة»، وسجل المشاكل والسجل التقني.
 - كلمة مرور الوسيط مشفّرة بمفتاح من Android Keystore، ولا تُكتب في أي سجل، ولا تدخل ملف التصدير ولا النسخ الاحتياطي.
-- العلامات الخاصة: لكل جولة ملف تعريف مستقل يُحذف حين تُغلق آخر علامة خاصة، ولا يُحفظ منها سجل ولا صور ولا جلسة ولا «أكمل المشاهدة».
+- العلامات الخاصة: لكل جولة ملف تعريف مستقل. حين تُغلق آخر علامة خاصة (أو يُعيد أندرويد بناء شاشة المتصفح فتذهب معها) يمسح التطبيق كوكيزه وما خزّنته المواقع فيه وذاكرته المؤقتة، وقد يبقى شيء منه على القرص (لم يُتحقَّق على هاتف بعد) حتى يُحذف الملف كله في فتح التطبيق التالي. لا يُحفظ منها سجل ولا صور ولا جلسة ولا «أكمل المشاهدة». الصفحة نفسها لا تدخل صورة «التطبيقات الأخيرة» ولا لقطات الشاشة، أما القوائم التي تفتحها فوقها (قائمة ✨، قائمة العلامات بأسمائها) فتظهر في لقطة الشاشة.
 - «وضع القراءة»: التطبيق يقرأ مقال الصفحة المعروضة ويبني منه صفحة بسيطة في **ذاكرته** (آخر ستة مقالات)، فلا يُكتب منه شيء على القرص ولا يدخل السجل ولا ملف التصدير، ويُنسى حين يُغلق التطبيق أو تُغلق العلامات، ومقالات العلامات الخاصة تُنسى مع آخر علامة خاصة. صور المقال تطلبها صفحة القراءة من مواقعها كما تفعل أي صفحة، بلا ترويسة Referer وعبر الوسيط إن شغّلته؛ ولا اتصال جديد يجريه التطبيق بنفسه.
 - «مسح عند الخروج» (الإعدادات ← بياناتك): يمسح ما تختاره من كوكيز وبيانات المواقع والسجل والتبويبات و«أكمل المشاهدة» عند كل خروج.
 - النسخ الاحتياطي في سحابة Google مطفأ (`allowBackup=false`). أما نقل البيانات إلى هاتف جديد عبر Android (من Android 12) فينقل بيانات المتصفح، ما عدا إعدادات الوسيط.
@@ -48,4 +49,4 @@
 ---
 
 ## Privacy policy (English summary)
-No account, no server of ours, no analytics (WebView metrics are opted out). Video and image enhancement runs on the phone. The app itself only contacts: `raw.githubusercontent.com` and `easylist.to` for the block lists (weekly on an unmetered network, or on request); this repository's GitHub releases for optional NPU model packs (only when you ask); `cp.cloudflare.com` when you test a proxy; Google Safe Browsing while "advanced protection" is on (off while a proxy is on); `stun.cloudflare.com` only when you start the WebRTC leak test. Pages, searches and films go to the sites and the search engine you choose, as in any browser; WebView adds `X-Requested-With: com.aib.browser` to site requests. Everything else (history, bookmarks, tabs, site settings, logs) stays on the phone and leaves only when you export it or share the phone report yourself. The proxy password is encrypted with an Android Keystore key and never logged or exported.
+No account, no server of ours, no analytics (WebView metrics are opted out). Video and image enhancement runs on the phone. The app itself only contacts: `raw.githubusercontent.com` and `easylist.to` for the block lists (weekly on an unmetered network, or on request); this repository's GitHub releases for optional NPU model packs (only when you ask); `api.github.com` at most once a day in the `latest` build, to read the run number of the newest published build and show a notice that opens the release page (nothing is downloaded or installed; turn it off in Settings > About; a fixed User-Agent "AI-Browser"); `cp.cloudflare.com` when you test a proxy; Google Safe Browsing while "advanced protection" is on (off while a proxy is on); `stun.cloudflare.com` only when you start the WebRTC leak test. Pages, searches and films go to the sites and the search engine you choose, as in any browser; WebView adds `X-Requested-With: com.aib.browser` to site requests. Everything else (history, bookmarks, tabs, site settings, logs) stays on the phone and leaves only when you export it or share the phone report yourself. The app's own requests carry no cookies and no identifier. The proxy password is encrypted with an Android Keystore key and never logged or exported.

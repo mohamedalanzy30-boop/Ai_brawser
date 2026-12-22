@@ -11,6 +11,21 @@ object Resume {
     /** One entry per film page for both players (the native one and the site's own): a #fragment (#t=..., #player) is not another film. */
     fun key(page: String) = page.substringBefore('#')
 
+    /**
+     * When a playing film saves its place again ([save] is cheap: one apply()): every [everyMs] of playback, so a crash (a native
+     * NPU or GPU driver fault skips onPause and onDestroy) or Android killing the player loses that much at most, not the session.
+     */
+    class Autosave(private val everyMs: Long = 30_000L) {
+        private var last = -1L
+        /** Called twice a second by the player: true when it is time to save ([nowMs]: elapsedRealtime). Paused: nothing changes. */
+        fun due(nowMs: Long, playing: Boolean): Boolean {
+            if (!playing) return false
+            if (last < 0) { last = nowMs; return false }
+            if (nowMs - last < everyMs) return false
+            last = nowMs; return true
+        }
+    }
+
     fun save(c: Context, pageUrl: String, title: String, posMs: Long, durMs: Long) {
         val page = key(pageUrl)
         if (page.isEmpty() || durMs < 5 * 60_000L) return // only real movies / episodes

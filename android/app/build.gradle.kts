@@ -26,6 +26,12 @@ val packsList: String = (project.findProperty("packsList") as String?)?.let { fi
 // GitHub release folder the packs are downloaded from; the tag carries the build number so a pack always matches its app
 val packsUrl: String = (project.findProperty("packsUrl") as String?)
     ?: "https://github.com/mohamedalanzy30-boop/Ai_brawser/releases/download/npu-packs-${(project.findProperty("vc") as String?) ?: "1"}/"
+// the repository whose `latest` release the daily update check asks about (UpdateCheck.kt): CI passes the one its release job
+// publishes the APK to (android.yml, ORG_GRADLE_PROJECT_releaseRepo); only owner/name is accepted
+val releaseRepo: String = (project.findProperty("releaseRepo") as String?)?.trim()?.takeIf { it.isNotEmpty() }?.also {
+    if (!it.matches(Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}")) || it.substringAfter('/') in listOf(".", ".."))
+        throw GradleException("-PreleaseRepo must be owner/name, got: $it")
+} ?: "mohamedalanzy30-boop/Ai_brawser"
 
 android {
     namespace = "com.aib.browser"
@@ -53,6 +59,7 @@ android {
         buildConfigField("int", "RUN", "$vc")
         buildConfigField("String", "CHANNEL", "\"$channel\"")
         buildConfigField("String", "COMMIT", "\"$commit\"")
+        buildConfigField("String", "RELEASE_REPO", "\"$releaseRepo\"")
     }
     buildFeatures { buildConfig = true }
     signingConfigs {

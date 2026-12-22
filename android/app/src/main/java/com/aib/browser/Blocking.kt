@@ -41,7 +41,7 @@ internal fun MainActivity.updateLists(manual: Boolean) {
     // the list sources are fetched through the proxy like everything the app sends (the process-wide selector, HTTP proxies only)
     proxy.appNote()?.let { note -> if (manual) runOnUiThread { snack("القوائم لم تُحدَّث: $note") }; return } // updateLists also runs on the loader thread
     updating = true
-    Thread {
+    Thread { WebViewCookies.without { // the app's own request: no browsing cookies (raw.githubusercontent.com, easylist.to)
         val set = HashSet<String>(400_000); var ok = 0
         for (src in listSources) try {
             val c = java.net.URL(src).openConnection() as java.net.HttpURLConnection
@@ -52,7 +52,7 @@ internal fun MainActivity.updateLists(manual: Boolean) {
                 else addLog("[AIB] list update: ${src.substringAfterLast('/')} left out (over ${HostLists.MAX_SOURCE_BYTES shr 20} MB or ${HostLists.MAX_HOSTS} hosts in all)")
             }
             c.disconnect()
-        } catch (e: Exception) { addLog("[AIB] list update failed: ${src.substringAfterLast('/')} $e") }
+        } catch (e: Exception) { addLog("[AIB] list update failed: ${src.substringAfterLast('/')} ${e.javaClass.simpleName}") } // the class only: a message may name the proxy
         // a partial download must never shrink protection: keep the old list unless the new one is complete enough
         val good = HostLists.updateIsComplete(ok, set.size, adHosts.size)
         if (good) try {
@@ -64,7 +64,7 @@ internal fun MainActivity.updateLists(manual: Boolean) {
         addLog("[AIB] block lists ${if (good) "updated" else "not updated"}: ${set.size} hosts from $ok/${listSources.size} sources")
         updating = false
         if (manual) ui.post { Toast.makeText(this, if (good) "تم تحديث قوائم الحظر: ${set.size} نطاق" else "تعذّر التحديث، القوائم الحالية باقية", Toast.LENGTH_SHORT).show() }
-    }.start()
+    } }.start()
 }
 
 internal fun MainActivity.isAd(host: String?) = HostLists.inList(adHosts, host)

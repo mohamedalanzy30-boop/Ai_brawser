@@ -21,6 +21,9 @@ done
 echo "disabled packages: $(adb shell pm list packages -d | tr -d '\r' | tr '\n' ' ')"
 adb install -r -g "$APK" || { echo "::error::install failed"; exit 1; }
 adb logcat -c || true
+# plan 2.6: each film's line in files/films.txt carries the battery at its start and end (read from the sticky battery broadcast).
+# The emulator's battery is set to a known state for the self-test's film and the line is read back after it (reset below)
+echo "battery for the self-test: $(adb shell dumpsys battery unplug 2>&1 | tr -d '\r')$(adb shell dumpsys battery set level 77 2>&1 | tr -d '\r') $(adb shell dumpsys battery | tr -d '\r' | grep -E '^ *(AC powered|USB powered|level):' | tr -s ' ' | tr '\n' ' ')"
 adb shell am start -W -n "$PKG/.ShellStart" --ez aib_selftest true
 
 done=0
@@ -60,6 +63,21 @@ if [ "$done" = 1 ]; then
   if grep -qE '^8-bit model output: GPU \(check: 1536 values, max diff [01]\)$' "$REPORT"; then echo "8-bit planes check passed: $(grep '^8-bit model output' "$REPORT")"
   else echo "::error::the 8-bit planes check did not pass on the emulator's GPU: $(grep '^8-bit model output' "$REPORT" || echo 'no line in the report')"; status=1; fi
 fi
+# plan 2.6: Back closes the self-test's player (its report panel is up; PlayerActivity.onDestroy stops the pipeline), which writes the
+# film's line on its render thread: on battery at 77% from start to end, the line must say so
+if [ "$done" = 1 ]; then
+  adb shell input keyevent 4; film=""
+  for ((t = 0; t < 20; t++)); do
+    film=$(adb shell run-as "$PKG" cat files/films.txt 2> /dev/null | tr -d '\r' | grep ' selftest ' | tail -n 1)
+    [ -n "$film" ] && break; sleep 1
+  done
+  echo "the self-test's film line: ${film:-none in files/films.txt}"
+  case "$film" in
+    *", battery 77->77% (on battery)"*) echo "battery in the film line passed" ;;
+    *) echo "::error::the self-test's film line does not say 'battery 77->77% (on battery)': ${film:-no selftest line in files/films.txt}"; status=1 ;;
+  esac
+fi
+adb shell dumpsys battery reset || true
 
 # ---------------- WebView test (plan 1.5) ----------------
 # The page (assets/webtest.html, debug builds only) reports one line per frame kind: "<frame> tap=yes|no rtc=yes|no

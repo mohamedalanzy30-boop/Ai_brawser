@@ -1292,7 +1292,7 @@ def private_cookies():
     menu("علامة خاصة جديدة", exact=True)
     time.sleep(2.5)
     nodes = dump()
-    shot("private tab")
+    shot("private tab", "(the window is secure while a private tab is on screen: the picture is black)")
     if not find("علامة خاصة ·", nodes):
         wv = sh("dumpsys webviewupdate | grep -m 1 -E 'Current WebView package'").strip()
         if find("العلامات الخاصة غير متاحة", nodes):

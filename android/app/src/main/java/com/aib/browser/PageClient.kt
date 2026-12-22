@@ -202,6 +202,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         a.afterError.remove(view) // (the failed page's own start came before its error)
         if (view === a.web) { a.htmlAsFiles = 0; a.errorPageFor = if (a.errorLoading) url else null; a.errorLoading = false; a.hideFind() }
         a.applySite(view, host)
+        a.fileAccessFor(view, url) // files only for a saved page (WebView reads it when the load goes out: set before it too, where that is ours)
         if (view !== a.web) { // a background tab: its own videos, nothing on screen changes
             if (a.site(host) != a.site(a.tabs.hostOf(view))) { a.mediaOf(view).clear(); a.subsOf(view).clear() }
             a.tabs.setHost(view, host)
@@ -212,7 +213,6 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         a.pageHost = host; a.tabs.setHost(view, host)
         // a new document: until its address is known (doUpdateVisitedHistory / onPageFinished) no film position is saved under the old one
         if (url != a.pageUrl) a.pageUrl = null
-        if (!url.startsWith("file:")) view.settings.allowFileAccess = false
         if (!a.urlEdit.hasFocus()) a.showAddress(url)
         a.setBarCollapsed(false) // a new page starts with the bar in view
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) a.injectFallback(view)

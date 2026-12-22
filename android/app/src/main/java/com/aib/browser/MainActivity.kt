@@ -128,7 +128,8 @@ class MainActivity : Activity() {
         "autoNative" to true, "gestures" to false, "brightness" to false,
         "adblock" to true, "popups" to true, "blockNotice" to false, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
         "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false,
-        "clearHistoryOnExit" to false, "clearTabsOnExit" to false, "clearResumeOnExit" to false // «مسح عند الخروج» (ExitClear.kt; clearOnExit: site data)
+        "clearHistoryOnExit" to false, "clearTabsOnExit" to false, "clearResumeOnExit" to false, // «مسح عند الخروج» (ExitClear.kt; clearOnExit: site data)
+        "updateCheck" to true // once a day: is a newer `latest` build published? (UpdateCheck.kt; Settings > حول)
     )
     /** search engines: Google keeps the old behaviour; DuckDuckGo and Startpage do not build a profile of your searches */
     internal val engineLabels = arrayOf("Google", "DuckDuckGo", "Startpage")
@@ -269,7 +270,28 @@ class MainActivity : Activity() {
     /** sites where the native player could not play the video: they stay in the page player for this session */
     internal val noNative = java.util.Collections.synchronizedSet(HashSet<String?>())
     internal var nativeHost: String? = null
+    /** the tab and page the film in the player came from: its video is moved to where the player stopped only while still there */
+    internal var filmView: java.lang.ref.WeakReference<WebView>? = null; internal var filmPage = ""
+    /** the film in the player is a private tab's: the problems log names no site, whatever the cookie field says by then */
+    internal var nativePrivate = false
+    /** when this screen last went off screen (elapsedRealtime). A film result that reaches it after it stayed in front since
+     *  the film closed (Android 13 and older keep it for the next resume) is late: the page's video may have moved on */
+    internal var pausedAt = 0L
     @Volatile internal var nativeOpen = false // also read on the JavaScript bridge thread
+    /** OpenPlayers.mark() when [nativeOpen] was set: its player has closed once OpenPlayers.gone(it) */
+    @Volatile internal var nativeMark = 0L
+    /**
+     * A film is open in the native player (one film at a time). Any player alive in this process counts, whichever browser
+     * screen opened it (this one may be new: the old one was swiped from Recents while the film played on in its small
+     * window); and [nativeOpen] is cleared once its player has closed even if no result came back. Any thread.
+     */
+    internal fun playerOpen(): Boolean {
+        if (nativeOpen && OpenPlayers.gone(nativeMark)) {
+            nativeOpen = false; WebViewCookies.private = null // the browser's own cookies again (as onActivityResult)
+            addLog("[AIB] native player: closed without a result, free again")
+        }
+        return nativeOpen || OpenPlayers.live > 0
+    }
     /** on screen and in front (onResume .. onPause): bridge calls that act on the phone are ignored otherwise */
     @Volatile internal var resumed = false
     @Volatile internal var lastNativeAt = 0L
@@ -441,6 +463,14 @@ class MainActivity : Activity() {
         // a browser started by a link (LinkActivity) is the root of its task with that link's intent, so Android answers the
         // launcher icon with a second browser on top of it instead of just showing the task: this one steps aside
         if (!isTaskRoot && intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) { steppedAside = true; finish(); return }
+        // a film still open in the player (picture in picture) while Android recreated this screen (language, font size,
+        // density) or made a new one (the old one swiped from Recents): it is still one film at a time with its own cookies;
+        // its result comes to this copy (onActivityResult) or, when it cannot, playerOpen() frees it once the player closed.
+        // The page it came from is known only to a copy of the same process.
+        if (OpenPlayers.live > 0) {
+            nativeOpen = true; nativeMark = OpenPlayers.mark()
+            if (savedInstanceState?.getLong(STATE_PROCESS) == PROCESS) { nativeHost = savedInstanceState.getString(STATE_NATIVE_HOST); nativePrivate = savedInstanceState.getBoolean(STATE_NATIVE_PRIVATE) }
+        }
         MediaGlue.init(this) // device profile (re-measured after an app / system update), NPU pack list
         adblockOn = on("adblock"); adultOn = on("adult")
         if (android.os.Build.VERSION.SDK_INT >= 33)
@@ -466,14 +496,14 @@ class MainActivity : Activity() {
         // service workers fetch apart from the pages: their requests get the same lists and proxy gate (before the first WebView)
         Workers.start(this)
         // tabs: the one on screen gets its WebView now, the others sleep until picked (first start after the update: the old page is tab 1)
-        // a private profile left by a browser closed with private tabs open (once more a little later: after a recreate the old
-        // screen's WebViews may still hold it for a moment)
-        if (!privateTabs.sweep()) ui.postDelayed({ privateTabs.sweep() }, 5_000)
+        // the private profiles of an earlier run of the app (wiped when their last tab closed, or left by a browser closed with
+        // private tabs open): WebView deletes a profile only in a process that has not loaded it (PrivateTabs)
+        privateTabs.sweep()
         // «مسح عند الخروج»: the browser was closed without being left the usual way (swiped away, stopped in the background), so
         // what was chosen goes now, before any page loads: the saved tabs before they are read, the rest below (ExitClear.kt)
         val exitPending = prefs.getBoolean("clearPending", false) && exitClearOn()
         if (exitPending && on("clearTabsOnExit")) forgetTabs()
-        tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private) }, ::disposeWebView, ::addLog)
+        tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private).also { fileAccessFor(it, t.url) } }, ::disposeWebView, ::addLog)
         tabs.limit = liveTabLimit()
         tabs.load(prefs.getString("sessUrl", null))
         web = tabs.open(tabs.list.cur()!!, restore = false).first
@@ -514,13 +544,18 @@ class MainActivity : Activity() {
         val fromHistory = savedInstanceState != null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         val link = intent?.dataString?.takeIf { !fromHistory && (it.startsWith("http://") || it.startsWith("https://")) }
         val start = {
+            started = true
+            val early = earlyLink; earlyLink = null // (a link that came while the start waited: onNewIntent)
+            val l = link ?: early
             when {
                 webTest != 0 -> go(webTestUrl)
                 restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks the start page)
-                link != null -> openLinkAtStart(link)
+                l != null -> openLinkAtStart(l)
                 safe -> openLinkAtStart(StartPage.URL)
                 !restoreSession() -> go(StartPage.URL)
             }
+            // that link was not the first page (a test page, a crashed page reloaded, or the intent's own link): its own tab, as onNewIntent
+            if (early != null && (webTest != 0 || restore != null || link != null)) newTab(early, true, false)
         }
         // the first page (and the restored tabs) wait while a wanted proxy is being put into WebView; whatever is loaded earlier by
         // accident is answered by the explanation page (ProxyRuntime.block), never sent out directly
@@ -565,10 +600,16 @@ class MainActivity : Activity() {
         (w.parent as? ViewGroup)?.removeView(w)
         try { w.stopLoading(); w.destroy() } catch (e: Exception) { }
     }
+    /** The first page has been put on screen (onCreate's start: it may wait for a proxy or «مسح عند الخروج»). */
+    private var started = false
+    /** A link that came before that: Android recreating a browser it killed in the background hands the link to onNewIntent
+     *  right after onCreate, before the session is put back; it opens once the start runs, instead of being loaded over. */
+    private var earlyLink: String? = null
     /** A link tapped in another app while the browser runs (through LinkActivity): it opens in a new tab, as at start. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
         val link = intent.dataString?.takeIf { intent.action == Intent.ACTION_VIEW && (it.startsWith("http://") || it.startsWith("https://")) } ?: return
+        if (!started) { earlyLink = link; return }
         newTab(link, true, false) // (never a private tab) back on its first page has nothing to step back to: the browser goes to the background and that app shows again
     }
 
@@ -581,7 +622,12 @@ class MainActivity : Activity() {
     }
 
     /** Settings > التشخيص > «اختبار الذكاء الاصطناعي»: the built-in 360p clip through the native player, with a copyable report. */
-    internal fun openSelfTest() = startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_SELFTEST, true))
+    internal fun openSelfTest() {
+        // a film open in the player (picture in picture): a second player would run over it, two models on the NPU at once,
+        // and the test's frame times would be taken with another film playing
+        if (playerOpen()) { playerBusy(); return }
+        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_SELFTEST, true))
+    }
 
     /**
      * Back with nothing left to go back to: the browser is left. Its own task (opened from the launcher or, through LinkActivity,
@@ -683,7 +729,11 @@ class MainActivity : Activity() {
     @Deprecated("plain Activity API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == PLAYER_REQ) {
-            val priv = WebViewCookies.private != null // the film was a private tab's: the problems log names no site
+            // Android 13 and older queue a finished player's result for this screen's next resume, maybe after the next film
+            // started: an earlier film's result must not free the newer one or its cookies
+            if (OpenPlayers.stale(data?.getLongExtra(PlayerActivity.EXTRA_LAUNCH, 0L) ?: 0L)) return
+            if (data == null && OpenPlayers.live > 0) return // (Android closed a player by itself: playerOpen() frees it later)
+            val priv = nativePrivate || WebViewCookies.private != null // the film was a private tab's: the problems log names no site
             nativeOpen = false; WebViewCookies.private = null // the browser's own cookies again (the film may have been a private tab's)
             val failed = data?.getBooleanExtra("failed", false) == true
             val pos = (data?.getLongExtra("pos", 0L) ?: 0L) / 1000.0
@@ -692,8 +742,13 @@ class MainActivity : Activity() {
                 ActionLog.problem(ActionLog.Kind.FALLBACK, "المشغّل الأصلي", "لم يستطع تشغيل الفيديو، أُكمل في مشغّل الموقع\n${if (priv) "علامة خاصة" else nativeHost}\n" + synchronized(PlayerActivity.log) { PlayerActivity.log.takeLast(3).joinToString("\n") })
                 snack("المشغّل الأصلي لم يستطع تشغيل هذا الفيديو، أكملته هنا", "السبب") { showProblems() }
             }
-            // the page video continues from where the native player stopped (it plays again only if the native player failed)
-            web.evaluateJavascript("window.__aibResume&&window.__aibResume($pos,$failed)", null)
+            // the page video continues from where the native player stopped (it plays again only if the native player failed),
+            // only on the page the film came from: another tab's or page's video is left as it is («أكمل المشاهدة» has the place),
+            // and so is a video the person went on with before a late result came
+            val late = pausedAt - (data?.getLongExtra(PlayerActivity.EXTRA_FINISHED_AT, pausedAt) ?: pausedAt) > 3_000
+            if (!late && filmView?.get() === web && docKey(pageUrl ?: web.url) == docKey(filmPage))
+                web.evaluateJavascript("window.__aibResume&&window.__aibResume($pos,$failed)", null)
+            filmView = null
             return
         }
         if (requestCode == ROLE_REQ) { onDefaultBrowserResult(); return }
@@ -757,7 +812,8 @@ class MainActivity : Activity() {
     internal fun historyGo(steps: Int, w: WebView = web) {
         val list = w.copyBackForwardList(); val i = list.currentIndex + steps
         if (steps == 0 || i < 0 || i >= list.size) return
-        applySite(w, Uri.parse(list.getItemAtIndex(i).url).host)
+        val to = list.getItemAtIndex(i).url
+        applySite(w, Uri.parse(to).host); fileAccessFor(w, to)
         w.goBackOrForward(steps)
     }
     internal fun goBackOnce(): Boolean {
@@ -820,15 +876,17 @@ class MainActivity : Activity() {
                 try {
                     p.unmarshall(bytes, 0, bytes.size); p.setDataPosition(0)
                     val b = Bundle.CREATOR.createFromParcel(p)
+                    fileAccessFor(web, prefs.getString("sessUrl", null)) // a saved page: WebView reads it as the state goes back
                     if (web.restoreState(b) != null && web.copyBackForwardList().size > 0) {
                         applySite(web, Uri.parse(web.url ?: "").host) // a restored page asks no shouldOverrideUrlLoading: its site's rules (JavaScript) before it commits
+                        fileAccessFor(web, web.url)
                         addLog("[AIB] session restored: ${web.url}"); return true
                     }
                 } finally { p.recycle() }
             }
         } catch (x: Exception) { addLog("[AIB] session restore failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "استعادة الجلسة", ActionLog.describe(x)) }
         val u = prefs.getString("sessUrl", null) ?: return false
-        go(u); return true
+        openAddress(u); return true
     }
     /** once the restored page has loaded: put its film back where it was (paused; the page or the native player continues on play) */
     internal fun seekRestored(url: String) {
@@ -857,17 +915,28 @@ class MainActivity : Activity() {
         val line = "trim level $level: free ${mi.availMem shr 20} of ${mi.totalMem shr 20} MB (low=${mi.lowMemory}), live pages $before -> ${tabs.liveViews().size}, ${if (resumed) "on screen" else "in background"}"
         addLog("[AIB] $line"); ExitReport.noteMemory(line)
     }
-    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this } // (two browser screens: the one in front)
-    override fun onPause() { resumed = false; ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
-    override fun onStop() { saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
+    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this; playerOpen() } // (playerOpen: a film closed without a result frees the player here) // (two browser screens: the one in front)
+    override fun onPause() { resumed = false; pausedAt = android.os.SystemClock.elapsedRealtime(); ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
+    override fun onStop() { ui.removeCallbacks(updateTask); saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
          if (exitClearOn() && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
-    override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers() }
+    override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers()
+        ui.removeCallbacks(updateTask); ui.postDelayed(updateTask, UpdateCheck.DELAY_MS) }
+    /** the daily update check (UpdateCheck.kt), a few seconds after the screen comes to the front; [updateAsking] while its request runs */
+    internal val updateTask = Runnable { checkForUpdate() }
+    internal var updateAsking = false
     private companion object {
         /** Safe start is done once per process (recreate() after a page crash must not open another new tab). */
         @Volatile var safeStartDone = false
+        /** this process (onSaveInstanceState): a saved «film open in the player» counts only in the process that saved it */
+        val PROCESS = System.nanoTime()
+        const val STATE_PROCESS = "aib.process"; const val STATE_NATIVE_HOST = "aib.nativeHost"; const val STATE_NATIVE_PRIVATE = "aib.nativePrivate"
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong(STATE_PROCESS, PROCESS); outState.putString(STATE_NATIVE_HOST, nativeHost); outState.putBoolean(STATE_NATIVE_PRIVATE, nativePrivate)
     }
     /** This copy finished in onCreate (launcher icon over a task a link started): nothing was set up, so nothing to clear or close. */
     private var steppedAside = false
 
-    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; super.onDestroy() }
+    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; try { wipePrivate() } catch (e: Exception) { }; super.onDestroy() } // (private tabs end with their screen: what their sites stored goes now)
 }

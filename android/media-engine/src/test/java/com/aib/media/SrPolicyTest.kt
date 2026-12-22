@@ -61,6 +61,119 @@ class SrPolicyTest {
         assertEquals(24.0, m.fps, 0.1)
     }
 
+    /** Frames the pipeline drew, 45 ms apart (the model's time), as the old meter measured them: the budget followed the model. */
+    private fun dropsAt(budget: () -> Double, feed: (Long) -> Unit, renderNs: Long, frames: Int = 300): Int {
+        val g = SrPolicy.BudgetGate(); var t = 0L
+        for (i in 0 until frames) { t += renderNs; feed(t); if (g.feed(renderNs / 1e6, budget(), t)) return i }
+        return -1
+    }
+
+    /** The bug: a 30 fps film and a 45 ms model. Timed by the render calls the film looks like 22 fps and the model is never dropped. */
+    @Test fun renderCallsHideASlowModel() {
+        val m = SrPolicy.FpsMeter()
+        assertEquals(-1, dropsAt({ 1000.0 / m.fps }, { m.frame(it) }, 45_000_000L))
+    }
+
+    /** A 30 fps film and a 45 ms model: the decoder's timestamps keep the budget at 33 ms, and the model goes in about a second. */
+    @Test fun aThirtyFpsFilmFindsA45msModelTooSlow() {
+        val r = SrPolicy.FilmRate(); var pts = 0L
+        // the decoder releases every frame at the film's pace, whatever the pipeline draws
+        val dropped = dropsAt({ r.budgetMs }, { repeat(if (it / 45_000_000L % 3 == 0L) 2 else 1) { pts += 33_333L; r.mediaFrame(pts) } }, 45_000_000L)
+        assertEquals(30.0, r.fps, 0.5)
+        assertTrue("dropped after about 1 s, was frame $dropped", dropped in 25..35)
+        // the frames the pipeline latched say the same thing: the latest one each time (33 or 67 ms apart), never 45
+        val seen = SrPolicy.FilmRate(); var t = 0L
+        for (i in 0 until 60) { t += 45_000_000L; seen.seenFrame(t / 33_333_333L * 33_333_333L) }
+        assertEquals(30.0, seen.fps, 0.5)
+        // and the declared rate alone
+        val d = SrPolicy.FilmRate(); d.declared(30f)
+        assertTrue(dropsAt({ d.budgetMs }, { d.seenFrame(it) }, 45_000_000L) in 25..35)
+        // a 24 fps film with the same model: 45 < 41.7 * 1.15, it stays (as before)
+        val f24 = SrPolicy.FilmRate(); f24.declared(24f)
+        assertEquals(-1, dropsAt({ f24.budgetMs }, { }, 45_000_000L))
+    }
+
+    @Test fun filmRateSources() {
+        val r = SrPolicy.FilmRate()
+        assertEquals("nothing known yet", 30.0, r.fps, 0.0)
+        r.declared(-1f) // Format.NO_VALUE
+        var pts = 0L; repeat(20) { pts += 41_708L; r.mediaFrame(pts) }
+        assertEquals("timestamps when the stream says nothing", 23.976, r.fps, 0.01)
+        r.declared(23.976f); assertEquals(23.976, r.fps, 0.001)
+        r.declared(1000f); assertEquals("an insane declared rate is ignored", 23.976, r.fps, 0.01)
+        r.declared(60f); assertEquals("a declared rate the timestamps contradict is ignored", 23.976, r.fps, 0.01)
+        // a stream that says 30 for a 25 fps film (or 24 for a 30 fps one): the timestamps win
+        val wrong = SrPolicy.FilmRate(); wrong.declared(30f); repeat(20) { wrong.mediaFrame(it * 40_000L) }
+        assertEquals(25.0, wrong.fps, 0.01)
+        val low = SrPolicy.FilmRate(); low.declared(24f); repeat(20) { low.mediaFrame(it * 33_333L) }
+        assertEquals(30.0, low.fps, 0.01)
+        val early = SrPolicy.FilmRate(); early.declared(60f); repeat(5) { early.mediaFrame(it * 41_708L) }
+        assertEquals("the declared rate until enough timestamps disagree", 60.0, early.fps, 0.0)
+    }
+
+    @Test fun filmRateIgnoresDropsSeeksAndPauses() {
+        val r = SrPolicy.FilmRate(); var pts = 0L
+        for (i in 0 until 200) {
+            pts += if (i % 7 == 0) 66_667L else 33_333L // a frame dropped every 7th
+            if (i == 80) pts += 600_000_000L // a seek forward
+            if (i == 120) pts -= 300_000_000L // and back
+            r.mediaFrame(pts)
+        }
+        assertEquals(30.0, r.fps, 0.1)
+        // 24 fps in a 30 fps stream by 3:2 pulldown with repeats removed: 33, 33, 50 ... the budget follows the closer frames
+        val p = SrPolicy.FilmRate(); var q = 0L
+        for (i in 0 until 60) { q += if (i % 3 == 2) 50_000L else 33_333L; p.mediaFrame(q) }
+        assertEquals(30.0, p.fps, 0.1)
+        // variable frame rate around 30: the median
+        val v = SrPolicy.FilmRate(); var w = 0L; val rnd = java.util.Random(1)
+        repeat(100) { w += 30_000L + rnd.nextInt(6_667); v.mediaFrame(w) }
+        assertEquals(30.0, v.fps, 1.5)
+    }
+
+    /** 23.976 fps with 3:2 pulldown timestamps (33.4 and 50 ms in turn): the budget must not flip between 30 and 20 fps. */
+    @Test fun pulldownDoesNotFlipTheBudget() {
+        for (declared in listOf(true, false)) {
+            val r = SrPolicy.FilmRate(); if (declared) r.declared(23.976f)
+            var pts = 0L; var lo = 1e9; var hi = 0.0
+            for (i in 0 until 200) {
+                pts += if (i % 2 == 0) 33_367L else 50_050L; r.mediaFrame(pts)
+                if (i > 40) { lo = Math.min(lo, r.budgetMs); hi = Math.max(hi, r.budgetMs) }
+            }
+            assertEquals("declared=$declared", 41.7, lo, 1.2); assertEquals("declared=$declared", 41.7, hi, 1.2)
+        }
+    }
+
+    @Test fun aSizeDroppedByAFasterPartIsTriedAgain() {
+        val d = SrPolicy.Dropped()
+        assertFalse("never dropped (load test, device profile): stays", d.retry(1000.0))
+        d.drop(25.0)
+        assertFalse("25 ms does not fit 60 fps", d.retry(1000.0 / 60))
+        assertTrue("but fits 30 fps", d.retry(1000.0 / 30))
+        assertFalse("once per drop", d.retry(1000.0 / 30))
+        d.drop(25.0); assertTrue(d.retry(1000.0 / 30))
+        d.drop(25.0); assertFalse("a film that keeps switching stays on the GPU after two retries", d.retry(1000.0 / 30))
+        val slow = SrPolicy.Dropped().apply { drop(45.0) }
+        assertFalse("45 ms still too slow at 30 fps", slow.retry(1000.0 / 30))
+        assertTrue("fits 0.5x speed", slow.retry(1000.0 / 15))
+    }
+
+    /** NpuEnhancer is not unit-testable (ONNX Runtime): the pipeline must still ask for the retry before it picks a model. */
+    @Test fun thePipelineRetriesBeforeItSelects() {
+        val src = java.io.File("src/main/java/com/aib/media/SrPipeline.kt").readText()
+        assertTrue(src.contains("enhancer.retryDropped(rate.budgetMs); enhancer.select("))
+    }
+
+    @Test fun playbackSpeedAndBudget() {
+        val r = SrPolicy.FilmRate(); r.declared(30f)
+        assertEquals(33.3, r.budgetMs, 0.1)
+        r.speed = 2f; assertEquals("faster than 1x keeps the 1x budget", 33.3, r.budgetMs, 0.1)
+        r.speed = 0.75f; assertEquals("slower than 1x: the longer budget", 44.4, r.budgetMs, 0.1)
+        // only the pipeline's frames known (wall clock): at 2x they come twice as often, the film is still 30 fps
+        val s = SrPolicy.FilmRate(); s.speed = 2f; var t = 0L
+        repeat(20) { t += 16_666_667L; s.seenFrame(t) }
+        assertEquals(30.0, s.fps, 0.1); assertEquals(33.3, s.budgetMs, 0.1)
+    }
+
     @Test fun gateKeepsAModelWithinBudget() {
         val g = SrPolicy.BudgetGate(); var t = 0L
         repeat(500) { t += 41_666_667L; assertFalse(g.feed(45.0, 41.7, t)) } // 45 < 41.7 * 1.15 = 47.96

@@ -13,6 +13,7 @@ object WebViewFeature {
     const val USER_AGENT_METADATA = "USER_AGENT_METADATA"
     const val PROXY_OVERRIDE = "PROXY_OVERRIDE"
     const val MULTI_PROFILE = "MULTI_PROFILE"
+    const val DELETE_BROWSING_DATA = "DELETE_BROWSING_DATA"
     const val SERVICE_WORKER_BASIC_USAGE = "SERVICE_WORKER_BASIC_USAGE"
     const val SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST = "SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST"
     /** What every WebView of Android 7+ supports (the app needs 8): Safe Browsing and service worker requests. */
@@ -44,10 +45,12 @@ object WebViewCompat {
     @JvmStatic fun getProfile(w: WebView): Profile = ProfileStub.byView[w]?.let { ProfileStub.profiles[it] } ?: ProfileStub.default
 }
 
-/** androidx.webkit.Profile: the part the app uses (a profile's own cookie jar) */
+/** androidx.webkit.Profile: the part the app uses (a profile's own cookie jar, site storage, location answers, service workers) */
 interface Profile {
     val name: String
     val cookieManager: android.webkit.CookieManager
+    val webStorage: android.webkit.WebStorage
+    val geolocationPermissions: android.webkit.GeolocationPermissions
     val serviceWorkerController: android.webkit.ServiceWorkerController
     companion object { const val DEFAULT_PROFILE_NAME = "Default" }
 }
@@ -56,7 +59,7 @@ interface ProfileStore {
     fun getOrCreateProfile(name: String): Profile
     fun getProfile(name: String): Profile?
     val allProfileNames: List<String>
-    /** throws IllegalStateException while a WebView uses it */
+    /** throws IllegalStateException for a profile this process loaded (getOrCreateProfile / getProfile), as the real one does */
     fun deleteProfile(name: String): Boolean
     companion object { @JvmStatic fun getInstance(): ProfileStore = ProfileStub }
 }
@@ -68,17 +71,41 @@ object ProfileStub : ProfileStore {
     val deleted = ArrayList<String>()
     /** a profile WebView will not delete yet (a test sets it from its WebViews: one not destroyed keeps it in use) */
     var inUse: (String) -> Boolean = { false }
-    fun reset() { profiles.clear(); byView.clear(); deleted.clear(); inUse = { false } }
-    override fun getOrCreateProfile(name: String): Profile = profiles.getOrPut(name) { StubProfile(name) }
-    override fun getProfile(name: String): Profile? = if (name == Profile.DEFAULT_PROFILE_NAME) default else profiles[name]
+    /** the profiles this "process" loaded: WebView deletes none of them before the process ends ([newProcess]) */
+    val loaded = HashSet<String>()
+    fun reset() { profiles.clear(); byView.clear(); deleted.clear(); loaded.clear(); inUse = { false } }
+    /** the app's process ended: what it loaded is on disk only (a test of the next start) */
+    fun newProcess() { loaded.clear(); byView.clear() }
+    override fun getOrCreateProfile(name: String): Profile = profiles.getOrPut(name) { StubProfile(name) }.also { loaded += name }
+    override fun getProfile(name: String): Profile? = if (name == Profile.DEFAULT_PROFILE_NAME) default else profiles[name]?.also { loaded += name }
     override val allProfileNames: List<String> get() = listOf(Profile.DEFAULT_PROFILE_NAME) + profiles.keys
     override fun deleteProfile(name: String): Boolean {
         require(name != Profile.DEFAULT_PROFILE_NAME) { "the default profile cannot be deleted" }
+        if (name in loaded) throw IllegalStateException("Cannot delete profile $name: it was loaded in this process")
         if (inUse(name)) throw IllegalStateException("profile $name is in use")
         return (profiles.remove(name) != null).also { if (it) deleted += name }
     }
 }
-class StubProfile(override val name: String) : Profile { override val cookieManager = StubCookies(); override val serviceWorkerController = StubWorkers() }
+class StubProfile(override val name: String) : Profile {
+    override val cookieManager = StubCookies(); override val serviceWorkerController = StubWorkers()
+    override val webStorage = StubStorage(); override val geolocationPermissions = StubGeo()
+}
+/** a profile's site storage: whether it was wiped (deleteAllData, or WebStorageCompat.deleteBrowsingData) */
+class StubStorage : android.webkit.WebStorage() {
+    var wiped = 0; var browsingDataDeleted = 0
+    override fun deleteAllData() { wiped++ }
+}
+/** a profile's location answers: whether they were cleared */
+class StubGeo : android.webkit.GeolocationPermissions() {
+    var cleared = 0
+    override fun clearAll() { cleared++ }
+}
+object WebStorageCompat {
+    @JvmStatic fun deleteBrowsingData(storage: android.webkit.WebStorage, done: Runnable) {
+        check(WebViewFeature.DELETE_BROWSING_DATA in WebViewFeature.supported) { "no DELETE_BROWSING_DATA" }
+        (storage as? StubStorage)?.let { it.browsingDataDeleted++ }; done.run()
+    }
+}
 /** a profile's service worker controller: the client the app gave it (a test asks it as WebView would) */
 class StubWorkers : android.webkit.ServiceWorkerController() {
     var client: android.webkit.ServiceWorkerClient? = null

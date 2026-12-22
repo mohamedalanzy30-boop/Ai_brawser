@@ -19,7 +19,7 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
     private fun ours(nonce: String) = a.tapNonceOk(nonce)
     @android.webkit.JavascriptInterface fun openNative(src: String, pos: Double, dur: Double, nonce: String) {
         // a tap in the last 4 s: the engine's button was pressed; a frame's script alone (an ad) cannot open the player
-        if (ours(nonce) && front() && a.touchedWithin(4_000) && a.nativeAllowed()) a.ui.post { if (front()) a.openNative(src, pos, dur) }
+        if (ours(nonce) && front() && a.touchedWithin(4_000) && a.nativeAllowed(pressed = true)) a.ui.post { if (front()) a.openNative(src, pos, dur) }
     }
     /** auto mode: only switches when a real video address is known; otherwise the page keeps playing */
     @android.webkit.JavascriptInterface fun autoNative(src: String, pos: Double, dur: Double, nonce: String): Boolean {
