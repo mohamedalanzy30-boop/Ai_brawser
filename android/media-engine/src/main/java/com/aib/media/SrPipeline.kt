@@ -11,10 +11,12 @@ import android.view.Surface
  * @param out the window surface to draw into
  * @param out10 10-bit window surface (R10G10B10A2) and the 10-bit GPU shader when the phone supports it, else the 8-bit output of before (Settings)
  * @param gpuPlanes a model's 8-bit output is turned into pixels by the GPU when its start-up check passes, else by the CPU (Settings)
+ * @param rate the film's own frame rate, for the frame budget ([SrPolicy.FilmRate]): the player feeds it the decoder's frames, the
+ *   pipeline the frames it latched
  * @param onStatus status line for the player (posted about twice a second)
  */
 class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, mode: Governor.Mode = Governor.Mode.BEST, out10: Boolean = true,
-                 private val gpuPlanes: Boolean = true, private val onStatus: (String) -> Unit) {
+                 private val gpuPlanes: Boolean = true, val rate: SrPolicy.FilmRate = SrPolicy.FilmRate(), private val onStatus: (String) -> Unit) {
     @Volatile var aiWanted = true
     /** Picture-in-picture: a small window gains nothing from 2560x1440 NPU frames, the GPU path draws it (a loaded model stays ready). */
     @Volatile var pip = false
@@ -49,7 +51,6 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     private val outPix: java.nio.ByteBuffer = java.nio.ByteBuffer.allocateDirect(enhancer.outWidth * enhancer.outHeight * 4).order(java.nio.ByteOrder.nativeOrder())
     private var cur: NpuEnhancer.Bucket? = null
     private val gate = SrPolicy.BudgetGate()
-    private val fps = SrPolicy.FpsMeter()
     private val stage = DoubleArray(4); private var stageN = 0
     private var frames = 0
     /** One line for this run when the pipeline stops ([FilmStats]: stage times, neural share, heat), on the render thread. Null: not kept (SR Bench). */
@@ -57,6 +58,8 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     private val film = FilmStats()
     // when the run started (elapsedRealtime, 0: never started) and the battery then, for the line's battery part
     private var filmStart = 0L; private var filmBattery = FilmStats.Battery.UNKNOWN
+    // how long frames were actually drawn (pauses left out): the battery's percent per hour is of this time
+    private val playing = FilmStats.PlayClock()
     // the model's name (size, backend, family), built when it changes, not per frame
     private var filmBucket: NpuEnhancer.Bucket? = null; private var filmFamily = ""; private var filmModel = ""
     /** Optional listener for every shown frame (self-test): path label ("GPU" or the NPU label), frame ms, model size or null. */
@@ -80,8 +83,8 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
             // the app's memory as the film ends, the model kept for the next film included (plan 2.7: it must not grow film after film)
             // and the battery at its start and end (plan 2.6: percent per hour); the battery read itself never throws
             onRunEnd?.let { end -> try {
-                val power = if (filmStart == 0L) "" else ", " + FilmStats.battery((android.os.SystemClock.elapsedRealtime() - filmStart) / 60_000.0, filmBattery, ThermalWatch.battery(app), thermal.charged)
-                film.summary("${vidW}x$vidH", fps.fps, "mode ${governor.mode}, memory ${android.os.Debug.getPss() / 1024} MB$power")?.let(end)
+                val power = if (filmStart == 0L) "" else ", " + FilmStats.battery((android.os.SystemClock.elapsedRealtime() - filmStart) / 60_000.0, playing.minutes, filmBattery, ThermalWatch.battery(app), thermal.charged)
+                film.summary("${vidW}x$vidH", rate.fps, "mode ${governor.mode}, memory ${android.os.Debug.getPss() / 1024} MB$power")?.let(end)
             } catch (e: Throwable) { log("[player] run summary: ${e.message}") } }
             settle()
             thread.quitSafely()
@@ -97,7 +100,10 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     private fun render() {
         if (!source.attached) return
         source.latch(stMatrix)
-        val now = System.nanoTime(); fps.frame(now)
+        val now = System.nanoTime()
+        // the film's pace, not this thread's: a frame that took 45 ms must not make a 30 fps film look like a 22 fps one
+        rate.seenFrame(source.timestampNs.takeIf { it != 0L } ?: now)
+        playing.frame(now)
         val vw = vidW; val vh = vidH
         if (vw <= 0 || vh <= 0) return
         val dispAspect = vw * par / vh
@@ -109,7 +115,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
             lastNeural = gov.neural
         }
         // neural path for sources up to 720p, each through the model of its own size; 1080p+ is already sharp on this screen
-        val b = if (neural) enhancer.select(vw * par, vh.toFloat()) else { enhancer.clearSelection(); null }
+        val b = if (neural) { enhancer.retryDropped(rate.budgetMs); enhancer.select(vw * par, vh.toFloat()) } else { enhancer.clearSelection(); null }
         if (b !== cur) { cur = b; gate.reset() }
         val t0 = System.nanoTime()
         if (finish.tone && frames % 3 == 0) presenter.sampleTone(source, stMatrix, now / 1_000_000) // every 3rd frame: scene cuts still snap within ~0.1 s
@@ -136,7 +142,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
             if (++stageN == 120) { log("[player] SR ${b.width}x${b.height} per frame: read ${"%.1f".format(stage[0] / 120)}ms, in ${"%.1f".format(stage[1] / 120)}ms, NPU ${"%.1f".format(stage[2] / 120)}ms, out ${"%.1f".format(stage[3] / 120)}ms"); stage.fill(0.0); stageN = 0 }
             true
         } catch (x: Throwable) { enhancer.dropFailed(b, x); stage.fill(0.0); stageN = 0; false }
-        val budget = 1000.0 / Math.max(fps.fps, 1.0)
+        val budget = rate.budgetMs
         if (b != null && enhanced) {
             ms = (System.nanoTime() - t0) / 1e6
             // too slow for this video's frame rate for 1 s -> this size is marked slow: a smaller model (if the picture

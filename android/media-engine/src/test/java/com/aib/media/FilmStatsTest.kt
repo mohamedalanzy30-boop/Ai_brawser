@@ -71,19 +71,40 @@ class FilmStatsTest {
 
     @Test fun batteryText() {
         val start = FilmStats.Battery(83, false); val end = FilmStats.Battery(71, false)
-        assertEquals("31.4 min, battery 83->71% (on battery)", FilmStats.battery(31.42, start, end, false))
-        assertEquals("plugged at the start", "31.4 min, battery 83->71% (charging)", FilmStats.battery(31.42, FilmStats.Battery(83, true), end, false))
-        assertEquals("plugged at the end", "31.4 min, battery 83->71% (charging)", FilmStats.battery(31.42, start, FilmStats.Battery(71, true), false))
-        assertEquals("plugged and unplugged in between", "31.4 min, battery 83->71% (charging)", FilmStats.battery(31.42, start, end, true))
-        assertEquals("nothing readable", "0.0 min, battery ?->?% (power ?)", FilmStats.battery(Double.NaN, FilmStats.Battery.UNKNOWN, FilmStats.Battery.UNKNOWN, false))
-        assertEquals("only the start unreadable", "2.0 min, battery ?->71% (power ?)", FilmStats.battery(2.0, FilmStats.Battery.UNKNOWN, end, false))
+        assertEquals("31.4 min, playing 28.0 min, battery 83->71% (on battery)", FilmStats.battery(31.42, 28.0, start, end, false))
+        assertEquals("plugged at the start", "31.4 min, playing 28.0 min, battery 83->71% (charging)", FilmStats.battery(31.42, 28.0, FilmStats.Battery(83, true), end, false))
+        assertEquals("plugged at the end", "31.4 min, playing 28.0 min, battery 83->71% (charging)", FilmStats.battery(31.42, 28.0, start, FilmStats.Battery(71, true), false))
+        assertEquals("plugged and unplugged in between", "31.4 min, playing 28.0 min, battery 83->71% (charging)", FilmStats.battery(31.42, 28.0, start, end, true))
+        assertEquals("nothing readable", "0.0 min, playing 0.0 min, battery ?->?% (power ?)", FilmStats.battery(Double.NaN, Double.NaN, FilmStats.Battery.UNKNOWN, FilmStats.Battery.UNKNOWN, false))
+        assertEquals("only the start unreadable", "2.0 min, playing 2.0 min, battery ?->71% (power ?)", FilmStats.battery(2.0, 2.0, FilmStats.Battery.UNKNOWN, end, false))
     }
 
     @Test fun batteryEndsTheLine() {
         val s = FilmStats()
         repeat(30) { s.gpuFrame(4.0, 33.3) }
-        val extra = "mode BEST, memory 300 MB, " + FilmStats.battery(0.5, FilmStats.Battery(77, false), FilmStats.Battery(77, false), false)
+        val extra = "mode BEST, memory 300 MB, " + FilmStats.battery(0.5, 0.4, FilmStats.Battery(77, false), FilmStats.Battery(77, false), false)
         val line = s.summary("640x360", 24.0, extra)!!
-        assertTrue(line, line.contains(", heat 0, mode BEST, memory 300 MB, 0.5 min, battery 77->77% (on battery) | GPU frame "))
+        assertTrue(line, line.contains(", heat 0, mode BEST, memory 300 MB, 0.5 min, playing 0.4 min, battery 77->77% (on battery) | GPU frame "))
+        // .github/scripts/emulator-selftest.sh looks for this tail
+        assertTrue(line, line.contains(", battery 77->77% (on battery)"))
+    }
+
+    /** Pauses are not playing time: 10 min of a 24 fps film with a 20 min pause in the middle and a seek is about 10 min, not 30. */
+    @Test fun playClockLeavesPausesOut() {
+        val c = FilmStats.PlayClock(); var t = 5_000_000_000L
+        val frame = 41_666_667L; val perFiveMin = (5 * 60_000_000_000L / frame).toInt()
+        repeat(perFiveMin) { t += frame; c.frame(t) }
+        t += 20 * 60_000_000_000L // paused 20 minutes
+        repeat(perFiveMin) { t += frame; c.frame(t) }
+        t += 3_000_000_000L // a seek that took 3 s to show its first frame
+        c.frame(t)
+        assertEquals(10.0, c.minutes, 0.02)
+        // slow frames (a 45 ms model) still count in full, as does a 5 fps slideshow
+        val slow = FilmStats.PlayClock(); var u = 0L
+        repeat(1334) { u += 45_000_000L; slow.frame(u) }
+        assertEquals(1.0, slow.minutes, 0.01)
+        val slides = FilmStats.PlayClock(); var v = 0L
+        repeat(301) { v += 200_000_000L; slides.frame(v) }
+        assertEquals(1.0, slides.minutes, 0.01)
     }
 }

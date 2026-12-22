@@ -59,6 +59,10 @@ class PlayerActivity : Activity() {
         const val EXTRA_DATA_SAVER = "dataSaver"
         /** a film from a private tab: no «أكمل المشاهدة» entry, its address not in the exit report (PrivateTabs) */
         const val EXTRA_PRIVATE = "private"
+        /** which launch this player is ([OpenPlayers.launch]); its result carries it back */
+        const val EXTRA_LAUNCH = "launch"
+        /** when the player finished (elapsedRealtime), in its result: see MainActivity.pausedAt */
+        const val EXTRA_FINISHED_AT = "finishedAt"
         const val SELFTEST_CLIP = "asset:///selftest/clip360.mp4"
         const val SELFTEST_TAG = "AIBSelfTest"
         /** CI (debug builds, from MainActivity's aib_playtest): play [url] a few seconds, every log line also in logcat [PLAYTEST_TAG] */
@@ -103,6 +107,10 @@ class PlayerActivity : Activity() {
     private lateinit var toast: TextView
     private val ui = Handler(Looper.getMainLooper())
     private var renderer: SrPipeline? = null
+    /** The film's own frame rate for the AI frame budget (every pipeline of this player shares it): fed from the decoder's frames on the playback thread. */
+    private val filmRate = com.aib.media.SrPolicy.FilmRate()
+    /** «أكمل المشاهدة» is also saved while the film plays ([Resume.Autosave]), not only on onPause/onDestroy, which a crash skips. */
+    private val autosave = Resume.Autosave()
     /** Starts as the browser's «neural upscaling» setting; the AI button in the player still switches it per film. */
     @Volatile private var aiWanted = true
     private var page = ""
@@ -144,9 +152,13 @@ class PlayerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OpenPlayers.opened() // (one film at a time, for every browser screen: countOut)
         ExitReport.note("[player] opened ${Build.MODEL} ${if (privateFilm) "(علامة خاصة)" else intent.getStringExtra("url")?.take(100) ?: ""}")
         MediaGlue.init(this) // NPU pack list of this build (the player may start without MainActivity)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // a private tab's film: no picture of it in Recents (the system's task snapshot) or in screenshots
+        if (privateFilm) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        WebViewCookies.forFilm(privateFilm) // (before any request)
         Ui.immersive(window, true, layoutBehind = true)
         if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -166,6 +178,11 @@ class PlayerActivity : Activity() {
 
         page = intent.getStringExtra("page") ?: ""
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        // the HDR surface has a fixed pixel size: picture-in-picture and multi-window resize the window without a new activity,
+        // so it is fitted again to the new size (it stayed full-screen size and was cropped to its middle in the small window)
+        root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (hdrDirect && (r - l != oldR - oldL || b - t != oldB - oldT)) root.post { if (hdrDirect) fitDirect() }
+        }
         surfaceView = SurfaceView(this)
         root.addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
         // HDR videos go straight from the decoder to the screen (keeps real HDR); shown only when such a video plays
@@ -297,7 +314,11 @@ class PlayerActivity : Activity() {
                 }
             })
         }
+        // every frame the decoder releases, at its presentation time (the frames the AI path never draws included) and with the
+        // stream's declared frame rate: the budget follows the film, not how fast the pipeline draws
+        player.setVideoFrameMetadataListener { presentationTimeUs, _, format, _ -> filmRate.declared(format.frameRate); filmRate.mediaFrame(presentationTimeUs) }
         player.addListener(object : Player.Listener {
+            override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) { filmRate.speed = playbackParameters.speed }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playWhenReady && controls.visibility == View.VISIBLE) { ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) } // paused buttons waited; playing again, they go down
             }
@@ -396,7 +417,7 @@ class PlayerActivity : Activity() {
                     }
                     com.aib.media.OutputFormat.Guard.OFF -> false
                 }
-                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode, out10, gpuPlanes = prefs.getBoolean(MediaGlue.PREF_OUT_GPU, true)) { s -> ui.post { status.text = s } }.also { r ->
+                renderer = SrPipeline(this@PlayerActivity, h.surface, ::addLog, mode, out10, gpuPlanes = prefs.getBoolean(MediaGlue.PREF_OUT_GPU, true), rate = filmRate) { s -> ui.post { status.text = s } }.also { r ->
                     if (out10) r.onSettled = { prefs.edit().putBoolean(MediaGlue.PREF_OUT10_TRY, false).apply() }
                     // one line per run for the phone report (files/films.txt, last 50), written on the render thread as it stops
                     val films = java.io.File(filesDir, "films.txt"); val tag = if (selfTest) "selftest " else ""
@@ -426,9 +447,18 @@ class PlayerActivity : Activity() {
         finish()
     }
     override fun finish() {
-        if (::player.isInitialized) setResult(RESULT_OK, Intent().putExtra("pos", player.currentPosition).putExtra("failed", failed))
-        super.finish()
+        if (::player.isInitialized) {
+            setResult(RESULT_OK, Intent().putExtra("pos", player.currentPosition).putExtra("failed", failed).putExtra(EXTRA_LAUNCH, intent.getLongExtra(EXTRA_LAUNCH, 0L)).putExtra(EXTRA_FINISHED_AT, android.os.SystemClock.elapsedRealtime()))
+            // no more requests from here: the browser takes its own cookies back before onDestroy, and a private film still
+            // loading would go out with them (the place is read above; stop() keeps it for onPause's save)
+            saveResume(); player.stop()
+        }
+        super.finish(); countOut()
     }
+    /** out of OpenPlayers once, at finish() (onDestroy may come seconds after the browser is back) or at onDestroy (Android
+     *  closing it by itself: its task removed) */
+    private var countedOut = false
+    private fun countOut() { if (!countedOut) { countedOut = true; OpenPlayers.closed() } }
 
     /** The media keys (a headset button, a keyboard, adb): play and pause, with the buttons up. Other apps got these keys from the system before; without this the headset button did nothing here. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -459,6 +489,7 @@ class PlayerActivity : Activity() {
         if (autoQuality) { val h = player.videoSize.height; setIfNew(qualityBtn, if (dataSaver) "توفير الباقة 360p ✨" else if (h > 0) "تلقائي ${h}p" else "تلقائي") }
         // still nothing on screen after 30 s: this address does not work here, hand the video back to the page
         if (!everPlayed && !failed && player.playbackState == Player.STATE_BUFFERING && System.currentTimeMillis() - startedAt > 30_000) giveUp("timeout")
+        if (autosave.due(android.os.SystemClock.elapsedRealtime(), player.isPlaying)) saveResume()
         ui.postDelayed({ tickUi() }, 500)
     }
     private fun flash(t: String) { toast.text = t; toast.visibility = View.VISIBLE; ui.removeCallbacks(hideToast); ui.postDelayed(hideToast, 700) }
@@ -501,10 +532,19 @@ class PlayerActivity : Activity() {
         }
     }
 
-    override fun onPause() { super.onPause(); saveResume(); if (!isInPictureInPictureMode) player.pause() }
+    override fun onPause() { super.onPause(); pipClose.paused(); saveResume(); if (!isInPictureInPictureMode) player.pause() }
     // closing the picture-in-picture window only stops the activity, which onPause left playing for that window: the sound
     // went on with nothing on screen. Not visible = paused
-    override fun onStop() { super.onStop(); if (::player.isInitialized) player.pause() }
+    override fun onStop() {
+        super.onStop(); if (::player.isInitialized) player.pause()
+        if (pipClose.stopped(isInPictureInPictureMode, isChangingConfigurations)) closedSmallWindow()
+    }
+    override fun onStart() { super.onStart(); pipClose.started() }
+    override fun onResume() { super.onResume(); pipClose.resumed() }
+    /** the picture-in-picture window was closed (PipClose): the film ends, so its result goes back to the browser, which
+     *  otherwise kept saying a film is open in the player */
+    private val pipClose = PipClose()
+    private fun closedSmallWindow() { if (isFinishing) return; addLog("[player] small window closed"); finish() }
     private fun saveResume() { if (!selfTest && !privateFilm && ::player.isInitialized && player.duration > 0) Resume.save(this, page, title.text.toString(), player.currentPosition, player.duration) }
 
     /* ---------- HDR: the decoder draws straight to the screen, so HDR10/HLG/Dolby Vision stay real HDR ---------- */
@@ -537,10 +577,10 @@ class PlayerActivity : Activity() {
     private fun fitDirect() {
         val vs = player.videoSize; val root = directView.parent as View
         if (vs.width <= 0 || root.width <= 0) { root.post { if (player.videoSize.width > 0) fitDirect() }; return }
-        val a = vs.width * vs.pixelWidthHeightRatio / vs.height
-        var w = root.width; var hh = (w / a).toInt()
-        if (hh > root.height) { hh = root.height; w = (hh * a).toInt() }
-        directView.layoutParams = FrameLayout.LayoutParams(w, hh, Gravity.CENTER)
+        val fit = com.aib.media.SrPolicy.fitRect(root.width, root.height, vs.width * vs.pixelWidthHeightRatio / vs.height)
+        val w = fit[2].toInt(); val hh = fit[3].toInt()
+        val lp = directView.layoutParams
+        if (lp.width != w || lp.height != hh) directView.layoutParams = FrameLayout.LayoutParams(w, hh, Gravity.CENTER)
     }
 
     /* ---------- subtitles: from the page (.vtt/.srt) or inside the stream; their size, background and timing ---------- */
@@ -694,8 +734,11 @@ class PlayerActivity : Activity() {
         } catch (e: Exception) { }
     }
     override fun onPictureInPictureModeChanged(inPip: Boolean, c: android.content.res.Configuration) {
-        super.onPictureInPictureModeChanged(inPip, c); controls.visibility = if (inPip) View.GONE else View.VISIBLE
+        super.onPictureInPictureModeChanged(inPip, c)
+        // back to full screen: the buttons come up and go down again by themselves (they stayed until a tap)
+        if (inPip) controls.visibility = View.GONE else showControls()
         renderer?.pip = inPip && !selfTest // GPU path in the small window; the self-test keeps measuring the paths as they are
+        if (pipClose.modeChanged(inPip)) closedSmallWindow()
     }
     /* ---------- AI self-test (Settings > التشخيص > «اختبار الذكاء الاصطناعي»): the built-in 360p clip through this same player ---------- */
     private var selfTest = false
@@ -768,6 +811,7 @@ class PlayerActivity : Activity() {
         renderer?.stop(); renderer = null
         ExitReport.note("[player] closed")
         if (playTest) mirror = null
+        countOut()
         super.onDestroy()
     }
 }

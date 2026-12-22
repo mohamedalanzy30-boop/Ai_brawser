@@ -219,5 +219,7 @@ internal fun MainActivity.showPopup(pw: WebView) {
     if (android.os.Build.VERSION.SDK_INT >= 33)
         dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { if (pw.canGoBack()) historyGo(-1, pw) else dlg.dismiss() }
     else dlg.setOnKeyListener { _, k, e -> if (k == KeyEvent.KEYCODE_BACK && e.action == KeyEvent.ACTION_UP && pw.canGoBack()) { historyGo(-1, pw); true } else false }
+    // a private tab's sign-in window is private too: no Recents picture or screenshot of it (its own window, not the tab's)
+    if (isPrivate(pw)) dlg.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     dlg.setContentView(col); dlg.show()
 }

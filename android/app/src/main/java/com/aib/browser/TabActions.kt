@@ -48,9 +48,11 @@ internal fun MainActivity.showTab(t: TabInfo): Boolean {
         w.onResume()
     }
     val host = Uri.parse(w.url ?: t.url).host
-    if (restored) applySite(w, host) // a saved page loads again without shouldOverrideUrlLoading: its site's rules (JavaScript) before it commits
+    if (restored) { applySite(w, host); fileAccessFor(w, w.url ?: t.url) } // a saved page loads again without shouldOverrideUrlLoading: its site's rules (JavaScript) before it commits
     pageHost = host; tabs.setHost(w, host); pageUrl = w.url; pageTitle = w.title ?: ""
     videoPlaying = false; keepScreenOn(false); updatePipParams()
+    // a private tab on screen: no picture of it in Recents (Android keeps the task's snapshot on disk) and no screenshots; an ordinary tab: as usual
+    window.setFlags(if (t.private) android.view.WindowManager.LayoutParams.FLAG_SECURE else 0, android.view.WindowManager.LayoutParams.FLAG_SECURE)
     progress.visibility = View.GONE; refresher.isRefreshing = false
     if (urlEdit.visibility == View.VISIBLE) endEdit() else showAddress(w.url ?: t.url)
     setBarCollapsed(false); updateTabButton()
@@ -62,7 +64,7 @@ internal fun MainActivity.switchTab(id: Long) {
     if (t.id != tabs.list.cur()?.id || !tabs.isLive(id)) {
         captureThumb() // the page being left keeps its current picture in the switcher
         tabs.list.select(id)
-        if (showTab(t)) go(t.url.ifEmpty { StartPage.URL })
+        if (showTab(t)) openAddress(t.url.ifEmpty { StartPage.URL }) // (a saved page opens as its file again)
         tabs.enforceLimit()
     }
     tabs.persist()
@@ -93,14 +95,21 @@ private fun MainActivity.noPrivateTabs() {
         .setPositiveButton("فتح المتجر") { _, _ -> openWebViewStore() }.show()
 }
 
-/** After a tab closed: when no private tab is left, their profile goes (cookies, site storage, cache), once WebView lets go of it. */
+/** After a tab closed: when no private tab is left, what their sites stored goes now (cookies, site storage, cache); the empty
+ *  profile is deleted at the next start (PrivateTabs). */
 private fun MainActivity.privateEnded() {
-    if (privateTabs.name == null || tabs.hasPrivate()) return
-    privateTabs.end()
-    Reader.clearPrivate()
+    if (!tabs.hasPrivate()) wipePrivate()
+}
+
+/** What the private tabs' sites stored goes (no private tab is left, or the screen that had them is being destroyed). */
+internal fun MainActivity.wipePrivate() {
+    if (privateTabs.name == null) return
     // a film of a private tab still playing (picture in picture): no cookies at all from now on, never the browser's
     if (WebViewCookies.private != null) WebViewCookies.private = WebViewCookies.Private(null)
-    if (!privateTabs.sweep()) for (ms in longArrayOf(1_500, 10_000)) ui.postDelayed({ privateTabs.sweep() }, ms)
+    privateTabs.end { n -> // the cache: through a WebView of that profile, made for this and gone at once
+        WebView(this).also { androidx.webkit.WebViewCompat.setProfile(it, n) }.apply { clearCache(true); destroy() }
+    }
+    Reader.clearPrivate()
 }
 
 internal fun MainActivity.closeTab(id: Long) {

@@ -13,8 +13,10 @@ import androidx.webkit.StubCookies
 import androidx.webkit.WebViewFeature
 import com.aib.browser.BrowseSheets
 import com.aib.browser.MainActivity
+import com.aib.browser.OpenPlayers
 import com.aib.browser.PermissionGate
 import com.aib.browser.PlayerActivity
+import com.aib.browser.PrivateTabs
 import com.aib.browser.Resume
 import com.aib.browser.TabManager
 import com.aib.browser.WebViewCookies
@@ -56,10 +58,13 @@ class PrivateTabsTest {
         ProfileStub.reset()
         // as in WebView: a profile cannot be deleted while one of its WebViews is not destroyed
         ProfileStub.inUse = { n -> ProfileStub.byView.entries.any { it.value == n && !shadowOf(it.key).wasDestroyCalled() } }
+        PrivateTabs.loaded.clear()
         File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete()
         prefs.edit().clear().putBoolean("welcomed", true).commit(); app.getSharedPreferences("resume", 0).edit().clear().commit()
     }
-    @After fun done() { WebViewFeature.supported -= WebViewFeature.MULTI_PROFILE; ProfileStub.reset(); WebViewCookies.private = null }
+    @After fun done() { WebViewFeature.supported -= listOf(WebViewFeature.MULTI_PROFILE, WebViewFeature.DELETE_BROWSING_DATA); ProfileStub.reset(); PrivateTabs.loaded.clear(); WebViewCookies.private = null }
+    /** the app's process ends: the next start is a new one (WebView forgets which profiles it loaded) */
+    private fun newProcess() { ProfileStub.newProcess(); PrivateTabs.loaded.clear() }
 
     private fun finished(w: WebView, url: String) { shadowOf(w).webViewClient.onPageFinished(w, url); ShadowLooper.idleMainLooper() }
     private fun tabs(a: MainActivity) = App.get<TabManager>(a, "tabs")
@@ -102,10 +107,14 @@ class PrivateTabsTest {
     }
 
     @Test fun theProfileGoesWithTheLastPrivateTab() {
+        WebViewFeature.supported += WebViewFeature.DELETE_BROWSING_DATA
         val ctl = App.start(); val a = ctl.get(); val tabs = tabs(a)
         tabs.limit = 8
+        android.webkit.CookieManager.getInstance().setCookie("https://bank.example/", "ordinary=1")
         App.call(a, "newPrivateTab"); val p1 = App.web(a); val id1 = tabs.list.cur()!!.id
         val name = ProfileStub.byView[p1]!!
+        val profile = ProfileStub.profiles[name]!!
+        (profile.cookieManager as StubCookies).setCookie("https://bank.example/", "session=secret")
         // a link opened from a private tab opens in a private tab, in the same profile
         App.call(a, "newTab", "https://b.example/", true); val p2 = App.web(a); val id2 = tabs.list.cur()!!.id
         assertTrue(tabs.list.cur()!!.private); assertEquals(name, ProfileStub.byView[p2])
@@ -118,25 +127,75 @@ class PrivateTabsTest {
         assertFalse(tabs.list.cur()!!.private); assertNull(ProfileStub.byView[plain])
 
         App.call(a, "closeTab", id1)
-        assertTrue("another private tab still uses it", name in ProfileStub.profiles); assertEquals(name, a.privateTabs.name)
+        assertTrue("another private tab still uses it", (profile.cookieManager as StubCookies).hasCookies()); assertEquals(name, a.privateTabs.name)
         App.call(a, "closeTab", id2)
-        ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS)
-        assertTrue("the pop-up still holds it", name in ProfileStub.profiles); assertTrue(prefs.getBoolean("privateLeft", false))
-        t.webView.destroy() // (the app closes an empty pop-up after 15 s)
-        ShadowLooper.idleMainLooper(10, TimeUnit.SECONDS)
-        assertEquals("deleted once WebView let go of it", listOf(name), ProfileStub.deleted)
-        assertFalse(prefs.contains("privateLeft")); assertNull(a.privateTabs.name)
+        ShadowLooper.idleMainLooper(11, TimeUnit.SECONDS)
+        // WebView refuses to delete a profile this process loaded: what the sites stored in it goes now, in place
+        assertFalse("its cookies are gone", (profile.cookieManager as StubCookies).hasCookies())
+        assertEquals("its site storage", 1, profile.webStorage.wiped); assertEquals(1, profile.webStorage.browsingDataDeleted)
+        assertEquals("its location answers", 1, profile.geolocationPermissions.cleared)
+        val cleaner = ProfileStub.byView.keys.filter { ProfileStub.byView[it] == name && shadowOf(it).wasDestroyCalled() && it !== p1 && it !== p2 && it !== t.webView }
+        assertTrue("its cache, through a WebView of that profile", cleaner.any { shadowOf(it).wasClearCacheCalled() })
+        assertEquals("never the browser's own cookies", "ordinary=1", android.webkit.CookieManager.getInstance().getCookie("https://bank.example/"))
+        assertEquals("nor its site storage", 0, (ProfileStub.default as androidx.webkit.StubProfile).webStorage.wiped)
+        assertTrue("not deleted in this process (it would throw)", ProfileStub.deleted.isEmpty())
+        assertFalse((App.call(a, "logText") as String).contains("still in use"))
+        assertTrue(prefs.getBoolean("privateLeft", false)); assertNull(a.privateTabs.name)
         assertFalse("no «تراجع» for a private page", App.texts(a.window.decorView).contains("تراجع"))
 
         App.call(a, "newPrivateTab")
-        assertNotEquals("a new run gets a new profile", name, ProfileStub.byView[App.web(a)])
+        val name2 = ProfileStub.byView[App.web(a)]
+        assertNotEquals("a new run gets a new profile", name, name2)
         App.call(a, "closeAllTabs"); ShadowLooper.idleMainLooper(11, TimeUnit.SECONDS)
-        assertEquals(2, ProfileStub.deleted.size); assertFalse(tabs.list.tabs.any { it.private })
+        assertFalse(tabs.list.tabs.any { it.private })
+        assertFalse((ProfileStub.profiles[name2]!!.cookieManager as StubCookies).hasCookies())
+        ctl.pause().stop().destroy()
+        // the next start of the app (a new process): both empty profiles are deleted
+        newProcess()
+        App.start().pause().stop().destroy()
+        assertEquals(listOf(name, name2), ProfileStub.deleted)
+        assertFalse(prefs.contains("privateLeft"))
+    }
+
+    /** A language or font size change (or a swipe from Recents) destroys the browser screen, and its private tabs with it:
+     *  what their sites stored goes then, not only at the next start of the app. */
+    @Test fun aDestroyedScreenWipesItsPrivateProfile() {
+        val ctl = App.start(); val a = ctl.get()
+        App.call(a, "newPrivateTab")
+        val name = ProfileStub.byView[App.web(a)]!!
+        (ProfileStub.profiles[name]!!.cookieManager as StubCookies).setCookie("https://bank.example/", "session=secret")
+        ctl.pause().stop().destroy()
+        assertFalse("its cookies are gone", (ProfileStub.profiles[name]!!.cookieManager as StubCookies).hasCookies())
+        assertEquals("its site storage", 1, ProfileStub.profiles[name]!!.webStorage.wiped)
+    }
+
+    @Test fun aPrivateTabOnScreenIsKeptOutOfRecentsAndScreenshots() {
+        val ctl = App.start(); val a = ctl.get(); val tabs = tabs(a)
+        fun secure() = a.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0
+        assertFalse("an ordinary tab: as usual", secure())
+        val plain = tabs.list.cur()!!.id
+        App.call(a, "newPrivateTab"); val priv = tabs.list.cur()!!.id
+        assertTrue("a private tab on screen", secure())
+        App.call(a, "switchTab", plain); assertFalse(secure())
+        App.call(a, "switchTab", priv); assertTrue(secure())
+        App.call(a, "closeTab", priv); assertFalse("closed: the ordinary tab again", secure())
+        // a sign-in window is a window of its own: a private tab's one is secure too, an ordinary one is not
+        App.call(a, "newPrivateTab")
+        for ((private, what) in listOf(true to "a private tab's sign-in window", false to "an ordinary sign-in window")) {
+            val pw = android.webkit.WebView(a)
+            if (private) a.privateTabs.attach(pw)
+            org.robolectric.shadows.ShadowDialog.reset()
+            App.call(a, "showPopup", pw); ShadowLooper.idleMainLooper()
+            val flags = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.attributes.flags
+            assertEquals(what, private, flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+            org.robolectric.shadows.ShadowDialog.getLatestDialog().dismiss(); ShadowLooper.idleMainLooper()
+        }
         ctl.pause().stop().destroy()
     }
 
     @Test fun aProfileLeftBehindIsDeletedAtTheNextStart() {
         ProfileStub.getOrCreateProfile("aib-private-1-1"); ProfileStub.getOrCreateProfile("someone-else")
+        newProcess() // (made by an earlier run of the app)
         prefs.edit().putBoolean("privateLeft", true).commit()
         ProfileStub.inUse = { true } // WebView still holds it (the old screen not gone yet): kept for later
         App.start().pause().stop().destroy()
@@ -227,5 +286,61 @@ class PrivateTabsTest {
         App.call(a, "download", "https://files.example/b.zip", "UA", null, "application/zip", false)
         assertEquals("s=ordinary", shadowOf(shadowOf(dm).getRequest(a.ourDownloads.max())).requestHeaders.associate { it.first to it.second }["Cookie"])
         ctl.pause().stop().destroy()
+    }
+
+    /** A film's cookies may be freed before its result comes (Android 13: closed in its small window, then any call that
+     *  finds it closed): the problems log still names no private site. */
+    @Test fun aLateFailureOfAPrivateFilmStillNamesNoSite() {
+        val ctl = App.start(scripts = true); val a = ctl.get()
+        App.call(a, "newPrivateTab"); val w = App.web(a)
+        finished(w, "https://films.example/watch/1")
+        App.call(a, "launchNative", com.aib.browser.Media("https://films.example/v.mp4", "https://films.example/", false), "https://films.example/v.mp4", 0.0)
+        val started = shadowOf(a).nextStartedActivityForResult!!.intent
+        OpenPlayers.opened(); OpenPlayers.closed()
+        assertFalse(App.call(a, "playerOpen") as Boolean); assertNull(WebViewCookies.private)
+        App.call(a, "onActivityResult", 42, Activity.RESULT_OK, Intent().putExtra("failed", true).putExtra("launch", started.getLongExtra("launch", 0L)))
+        val fell = com.aib.browser.ActionLog.list().last { it.action == "المشغّل الأصلي" }
+        assertTrue(fell.detail, fell.detail.contains("علامة خاصة") && !fell.detail.contains("films.example"))
+        ctl.pause().stop().destroy()
+    }
+
+    /** A private tab's film playlists still being read after the tab is left (and after anything gave the browser its own
+     *  cookies back) are asked for with that tab's cookies, never the browser's. */
+    @Test fun aPrivateTabsPlaylistReadsKeepItsCookies() {
+        val sent = java.util.Collections.synchronizedList(ArrayList<String>())
+        val arrived = java.util.concurrent.CountDownLatch(1); val release = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newCachedThreadPool()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = pool
+        server.createContext("/") { x ->
+            val path = x.requestURI.path
+            sent.add("$path ${x.requestHeaders.getFirst("Cookie")}")
+            if (path == "/a.m3u8") { arrived.countDown(); release.await(5, TimeUnit.SECONDS) }
+            val list = (if (path == "/a.m3u8") "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n" else "#EXTM3U\n#EXTINF:100.0,\ns.ts\n#EXT-X-ENDLIST\n").toByteArray()
+            x.sendResponseHeaders(200, list.size.toLong()); x.responseBody.use { it.write(list) }
+        }
+        server.start()
+        val was = java.net.CookieHandler.getDefault(); java.net.CookieHandler.setDefault(WebViewCookies)
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            android.webkit.CookieManager.getInstance().setCookie("http://127.0.0.1/", "id=ordinary")
+            val ctl = App.start(scripts = true); val a = ctl.get()
+            App.call(a, "newPrivateTab"); val w = App.web(a)
+            (ProfileStub.profiles[ProfileStub.byView[w]]!!.cookieManager as StubCookies).setCookie("http://127.0.0.1/", "id=private")
+            App.call(a, "load", "$base/watch", w, true)
+            for (p in listOf("a.m3u8", "b.m3u8")) App.call(a, "noteMedia", w, App.req("$base/$p", main = false))
+            App.call(a, "openNative", "blob:$base/1", 0.0, 100.0)
+            assertTrue("the first list was asked for", arrived.await(10, TimeUnit.SECONDS))
+            App.call(a, "newTab", null, true, false) // an ordinary tab, and its cookies are the process's again
+            WebViewCookies.private = null
+            release.countDown()
+            val until = System.currentTimeMillis() + 20_000
+            while (App.get<Boolean>(a, "picking") && System.currentTimeMillis() < until) { Thread.sleep(50); ShadowLooper.idleMainLooper() }
+            assertEquals(listOf("/a.m3u8 id=private", "/b.m3u8 id=private", "/v.m3u8 id=private"), sent.sorted())
+            ctl.pause().stop().destroy()
+        } finally {
+            server.stop(0); pool.shutdownNow(); java.net.CookieHandler.setDefault(was)
+            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+        }
     }
 }

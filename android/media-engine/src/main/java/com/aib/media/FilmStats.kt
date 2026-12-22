@@ -7,7 +7,7 @@ import java.util.Locale
  * One player run in one line, written when the player closes (the phone report shows the last [KEEP]): for the neural frames
  * the mean and 95th percentile of each stage (read, in, NPU, out) and of the whole frame, the same for the GPU frames, the
  * share of neural frames, the frames over the budget (1000/fps + 15%, the limit the player itself uses) and the hottest
- * thermal status seen, and how long it ran with the battery at its start and end ([battery]: percent per hour from the phone report).
+ * thermal status seen, and how long it ran (and played: pauses left out) with the battery at its start and end ([battery]: percent per hour from the phone report).
  * A film sent to the background and opened again is two runs (each window surface has its own pipeline).
  * Plain JVM; per frame a few additions into fixed histograms, nothing allocated.
  */
@@ -69,6 +69,17 @@ class FilmStats {
         return sb.toString()
     }
 
+    /**
+     * Time the film was actually playing: the gaps between drawn frames, each counted up to [MAX_GAP_NS] (a pause, a seek or the
+     * player in the background draws nothing, and its gap counts no more than one slow frame). Render thread only.
+     */
+    class PlayClock {
+        private var last = 0L; private var has = false; private var ns = 0L
+        fun frame(nowNs: Long) { if (has) ns += (nowNs - last).coerceIn(0L, MAX_GAP_NS); last = nowNs; has = true }
+        val minutes: Double get() = ns / 60e9
+        companion object { const val MAX_GAP_NS = 250_000_000L }
+    }
+
     /** The battery at one moment: its level in percent (null: unreadable) and whether power was connected (null: unknown). */
     data class Battery(val percent: Int?, val plugged: Boolean?) {
         companion object {
@@ -82,19 +93,20 @@ class FilmStats {
 
     companion object {
         /**
-         * How long the run took and the battery at its start and end, e.g. "31.4 min, battery 83->71% (on battery)". "(charging)" when
+         * How long the run took, how much of it the film played ([playing], pauses left out: percent per hour is of this) and the
+         * battery at its start and end, e.g. "31.4 min, playing 28.0 min, battery 83->71% (on battery)". "(charging)" when
          * power was connected at the start, at the end or in between ([chargedBetween]): those percent say nothing of the film's
          * cost; "(power ?)" when that could not be read.
          */
-        fun battery(minutes: Double, start: Battery, end: Battery, chargedBetween: Boolean): String {
+        fun battery(minutes: Double, playing: Double, start: Battery, end: Battery, chargedBetween: Boolean): String {
             val pct = { b: Battery -> b.percent?.toString() ?: "?" }
             val power = when {
                 chargedBetween || start.plugged == true || end.plugged == true -> "charging"
                 start.plugged == false && end.plugged == false -> "on battery"
                 else -> "power ?"
             }
-            val min = if (minutes.isFinite() && minutes > 0) minutes else 0.0
-            return String.format(Locale.US, "%.1f min, battery %s->%s%% (%s)", min, pct(start), pct(end), power)
+            val m = { v: Double -> if (v.isFinite() && v > 0) v else 0.0 }
+            return String.format(Locale.US, "%.1f min, playing %.1f min, battery %s->%s%% (%s)", m(minutes), m(playing), pct(start), pct(end), power)
         }
 
         const val STEP = 0.1

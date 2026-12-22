@@ -91,7 +91,7 @@ class UpdateCheckTest {
 
     private fun prefs() = app.getSharedPreferences("enhance", 0)
     /** each test runs the check itself; a start notice (an old WebView's, say) is cleared first */
-    private fun start(): MainActivity = App.start().get().also { it.ui.removeCallbacks(it.updateTask); hideSnack(it) }
+    private fun start(): MainActivity = App.start().also { it.windowFocusChanged(true) }.get().also { it.ui.removeCallbacks(it.updateTask); hideSnack(it) } // (on a phone the browser in front has its window's focus; Robolectric gives none)
     /** the check, and its request's thread to the end */
     private fun check(a: MainActivity) {
         a.checkForUpdate(); ShadowLooper.idleMainLooper()
@@ -284,6 +284,27 @@ class UpdateCheckTest {
         hideSnack(a); UpdateCheck.run = 2100; prefs().edit().remove("updateTold").commit()
         a.checkForUpdate(); ShadowLooper.idleMainLooper()
         assertNull(snackOf(a))
+    }
+
+    @Test fun theNewsIsToldOnlyWhereItCanBeSeen() {
+        val ctl = App.start(); val a = ctl.get(); a.ui.removeCallbacks(a.updateTask); hideSnack(a)
+        // a sheet or dialog over the browser when the answer comes: nothing is marked told, the next start tells it
+        ctl.windowFocusChanged(false)
+        check(a)
+        assertNull(snackOf(a)); assertEquals(0, prefs().getInt("updateTold", 0))
+        ctl.windowFocusChanged(true)
+        a.checkForUpdate(); ShadowLooper.idleMainLooper()
+        assertEquals("نسخة أحدث من AI Browser متاحة (البناء 2000)", snackText(a).first()); assertEquals(2000, prefs().getInt("updateTold", 0))
+        hideSnack(a)
+        // the browser behind the player (stopped) when a newer one is known: kept for when it is in front again
+        answer = { FakeConn.Reply(200, reply(2100)) }; clock += UpdateCheck.DAY_MS
+        ctl.pause().stop()
+        check(a)
+        assertNull(snackOf(a)); assertEquals(2000, prefs().getInt("updateTold", 0))
+        ctl.restart().resume(); a.ui.removeCallbacks(a.updateTask)
+        a.checkForUpdate(); ShadowLooper.idleMainLooper()
+        assertEquals("نسخة أحدث من AI Browser متاحة (البناء 2100)", snackText(a).first()); assertEquals(2100, prefs().getInt("updateTold", 0))
+        ctl.pause().stop().destroy()
     }
 
     private fun about(a: MainActivity): List<String> {

@@ -117,10 +117,12 @@ internal fun MainActivity.checkForUpdate() {
     }.start()
 }
 
-/** One snackbar for each newer build, never over another snackbar (then the next start tries again). */
+/** One snackbar for each newer build, only where it can be seen: the browser in front with nothing over it (no sheet, no
+ *  dialog, not behind the player) and no other snackbar showing. Otherwise the next start tries again. */
 internal fun MainActivity.tellUpdate() {
     val n = newerRun()
     if (n == 0 || n <= prefs.getInt("updateTold", 0) || content.findViewWithTag<android.view.View>("aib-snack") != null) return
+    if (!resumed || !hasWindowFocus()) return
     prefs.edit().putInt("updateTold", n).apply()
     snack("نسخة أحدث من AI Browser متاحة (البناء $n)", "عرض") { openUpdatePage() }
 }

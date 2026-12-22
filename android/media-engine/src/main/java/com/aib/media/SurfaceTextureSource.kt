@@ -23,9 +23,12 @@ class SurfaceTextureSource : FrameSource {
         surface = Surface(st)
     }
 
+    /** Timestamp of the frame [latch] took (ns): the decoder's release time for it, at the film's pace; 0 before the first. */
+    var timestampNs = 0L; private set
+
     override fun latch(matrix: FloatArray) {
         val s = st ?: return
-        s.updateTexImage(); s.getTransformMatrix(matrix)
+        s.updateTexImage(); s.getTransformMatrix(matrix); timestampNs = s.timestamp
     }
 
     val attached get() = st != null

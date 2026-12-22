@@ -69,20 +69,96 @@ object SrPolicy {
         return floatArrayOf((w - cw) / 2f, (hh - ch) / 2f, cw, ch)
     }
 
-    /** Frame rate of the video as it arrives (exponential average of frame intervals between 5 and 200 ms). */
+    /**
+     * Frame rate from frame timestamps: the median of the last [WINDOW] intervals between 5 and 200 ms (the mean of their middle
+     * half where the median sits between two paces), so a frame dropped now and then, a pulldown pattern or a variable frame rate
+     * does not move it, and a pause, a seek (a jump either way) or the first frame
+     * after them is not an interval at all. 30 until the first interval. Not thread-safe ([FilmRate] holds the lock).
+     */
     class FpsMeter {
-        var fps = 30.0; private set
-        private var lastNs = 0L
-        fun frame(nowNs: Long) {
-            if (lastNs > 0) { val dt = (nowNs - lastNs) / 1e6; if (dt in 5.0..200.0) fps = fps * 0.9 + (1000 / dt) * 0.1 }
-            lastNs = nowNs
+        private val dt = DoubleArray(WINDOW); private val sorted = DoubleArray(WINDOW)
+        private var n = 0; private var next = 0; private var lastNs = 0L; private var has = false
+        private var cached = 30.0; private var dirty = false
+        /** Intervals behind [fps] (at most [WINDOW]). */
+        val count get() = n
+        val fps: Double get() {
+            if (dirty) { System.arraycopy(dt, 0, sorted, 0, n); java.util.Arrays.sort(sorted, 0, n); cached = 1000 / middle(); dirty = false }
+            return cached
         }
+        /** The median interval; where it sits between two paces (3:2 pulldown gives 33 and 50 ms in turn, and the median would
+         *  flip between 30 and 20 fps with every frame), the mean of the middle half instead. */
+        private fun middle(): Double {
+            if (n < 8 || sorted[Math.min(n - 1, n / 2 + 3)] <= sorted[Math.max(0, n / 2 - 3)] * 1.2) return sorted[n / 2]
+            var s = 0.0; for (i in n / 4 until n - n / 4) s += sorted[i]
+            return s / (n - 2 * (n / 4))
+        }
+        fun frame(nowNs: Long) {
+            if (has) { val d = (nowNs - lastNs) / 1e6; if (d in 5.0..200.0) { dt[next] = d; next = (next + 1) % WINDOW; if (n < WINDOW) n++; dirty = true } }
+            lastNs = nowNs; has = true
+        }
+        private companion object { const val WINDOW = 31 }
+    }
+
+    /**
+     * The film's own frame rate and the frame budget from it, independent of how fast the pipeline draws: a model slower than the
+     * film used to slow the measured rate down with it (the pipeline's render calls were the clock), so its budget grew and it was
+     * never dropped. In order: the rate the stream declares ([declared], Format.frameRate) while it is sane (5 to 240 fps, and not
+     * 10 % off the decoder's timestamps once there are enough of them: a 30 declared on a 25 fps film is 20 % off, and the other
+     * way round would let a slow model stay); the presentation timestamps of the frames the decoder
+     * releases ([mediaFrame]: every frame, the ones the pipeline never drew included); then the timestamps of the frames the
+     * pipeline latched ([seenFrame], wall clock, so divided by [speed]); 30 until any of them is known.
+     * Playback speed: faster than 1x keeps the 1x budget (the model is not marked slow for the rest of the film because of 2x;
+     * the frames it cannot finish are replaced by newer ones), slower than 1x gets the longer budget.
+     * The player's playback thread and the render thread both call in: every method holds the lock.
+     */
+    class FilmRate {
+        private val media = FpsMeter(); private val seen = FpsMeter()
+        private var declaredFps = 0.0
+        @Volatile var speed = 1f
+        /** Format.frameRate of the frame being shown (Format.NO_VALUE = -1 when the stream does not say). */
+        @Synchronized fun declared(fps: Float) { declaredFps = fps.toDouble() }
+        /** A frame the decoder is about to release, at its presentation time (media time: playback speed does not change it). */
+        @Synchronized fun mediaFrame(presentationUs: Long) = media.frame(presentationUs * 1000)
+        /** A frame the pipeline latched, at its SurfaceTexture timestamp (the decoder's release time, wall clock). */
+        @Synchronized fun seenFrame(ns: Long) = seen.frame(ns)
+        /** Frames per second of the film at 1x. */
+        val fps: Double @Synchronized get() {
+            val m = if (media.count >= MIN_INTERVALS) media.fps else 0.0
+            val d = declaredFps
+            if (d in 5.0..240.0 && (media.count < CHECK_INTERVALS || Math.abs(d / m - 1) <= 0.1)) return d
+            if (m > 0) return m
+            if (seen.count >= MIN_INTERVALS) return seen.fps / Math.max(speed, 0.1f)
+            return 30.0
+        }
+        /** Time for one frame (ms): 1000 / fps, longer when the film plays slower than 1x, never shorter. */
+        val budgetMs: Double get() = 1000.0 / (fps * Math.min(speed, 1f))
+        private companion object { const val MIN_INTERVALS = 8; const val CHECK_INTERVALS = 16 }
     }
 
     /**
      * Runtime safety net: budget = 1000 / fps of the video. Average over budget +15 % for more than 5 frames and 1 s
      * (or one frame over 4x the budget once the clock runs) => this model size is too slow and is dropped.
      */
+    /** Retries of a size dropped while playing, per player: a film that keeps switching frame rates settles on the GPU path. */
+    const val DROP_RETRIES = 2
+
+    /**
+     * A model size dropped while playing for being slower than the film's frame budget. A slower part of the film (60 fps, then
+     * 30) fits its time again: [retry] says to load it once more, at most [DROP_RETRIES] times in one player. A size slow in the
+     * load test or the device profile, or one that failed, never comes here.
+     */
+    class Dropped {
+        /** the frame time that got the size dropped; 0: not dropped (or taken back) */
+        var ms = 0.0; private set
+        private var retries = 0
+        fun drop(frameMs: Double) { ms = frameMs }
+        fun retry(budgetMs: Double): Boolean {
+            if (ms <= 0 || ms > budgetMs || retries >= DROP_RETRIES) return false
+            retries++; ms = 0.0
+            return true
+        }
+    }
+
     class BudgetGate {
         var emaMs = 0.0; private set
         private var slowSince = 0L; private var slowFrames = 0

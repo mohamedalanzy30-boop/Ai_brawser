@@ -21,6 +21,10 @@ internal object WebViewCookies : CookieHandler() {
      */
     @Volatile var private: Private? = null
 
+    /** A player starting: a private tab's film with no cookie store set (Android recreated the player in a new process, before
+     *  the browser) takes no cookies at all, never the browser's. */
+    fun forFilm(privateFilm: Boolean) { if (privateFilm && private == null) private = Private(null) }
+
     private val none = ThreadLocal<Boolean>()
     /** [block] (and every request it makes on this thread, redirects included) sends no cookie; nothing is ever stored ([put]) */
     fun <T> without(block: () -> T): T {
@@ -29,9 +33,22 @@ internal object WebViewCookies : CookieHandler() {
         try { return block() } finally { if (was == true) none.set(true) else none.remove() }
     }
 
+    private class Owner(val cookies: Private?)
+    private val fixed = ThreadLocal<Owner>()
+    /**
+     * [block]'s requests on this thread (redirects included) carry [cookies] (null: the browser's) whatever [private] says by
+     * then: a film's playlist probes can outlive the tab switch, or the film, that started them.
+     */
+    fun <T> asOwner(cookies: Private?, block: () -> T): T {
+        val was = fixed.get()
+        fixed.set(Owner(cookies))
+        try { return block() } finally { if (was != null) fixed.set(was) else fixed.remove() }
+    }
+
     override fun get(uri: URI, requestHeaders: MutableMap<String, MutableList<String>>): MutableMap<String, MutableList<String>> {
         if (none.get() == true) return mutableMapOf() // the app's own request
-        val p = private
+        val owner = fixed.get()
+        val p = if (owner != null) owner.cookies else private
         val c = try { (if (p != null) p.m else CookieManager.getInstance())?.getCookie(uri.toString()) } catch (e: Exception) { null }
         return if (c.isNullOrEmpty()) mutableMapOf() else mutableMapOf("Cookie" to mutableListOf(c))
     }

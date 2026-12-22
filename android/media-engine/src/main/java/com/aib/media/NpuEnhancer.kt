@@ -54,6 +54,8 @@ class NpuEnhancer(
         @Volatile var state = State.IDLE
         var session: OrtSession? = null; var inBuf: FloatBuffer? = null; var inTensor: OnnxTensor? = null
         var backend = ""; var testMs = 0L; var lastUsed = 0L
+        /** Set when this size is dropped while playing, for [retryDropped]. */
+        val dropped = SrPolicy.Dropped()
         /** The model family in use (SrPolicy.ModelFile.family: x4v3 or a ladder student), for the log and the per-film line. */
         var family = ""
         /** The compiled copy's name ([NpuCache.fileName]): what [NpuWarm] keeps the model under when the player closes. */
@@ -364,7 +366,17 @@ class NpuEnhancer(
 
     override fun dropSlow(slot: Enhancer.Slot, emaMs: Double, budgetMs: Double) {
         val bk = slot as Bucket
-        bk.state = State.SLOW; bk.close(); log("[player] SR ${bk.width}x${bk.height} too slow (${emaMs.toInt()}ms > ${budgetMs.toInt()}ms)")
+        bk.dropped.drop(emaMs); bk.state = State.SLOW; bk.close(); log("[player] SR ${bk.width}x${bk.height} too slow (${emaMs.toInt()}ms > ${budgetMs.toInt()}ms)")
+    }
+
+    /** Render thread, before [select]: a size dropped under a faster frame rate is loaded again when its time fits now. */
+    fun retryDropped(budgetMs: Double) {
+        for (b in buckets) if (b.state == State.SLOW) {
+            val was = b.dropped.ms
+            if (!b.dropped.retry(budgetMs)) continue
+            log("[player] SR ${b.width}x${b.height} tried again (${was.toInt()}ms fits ${budgetMs.toInt()}ms now)")
+            b.state = State.IDLE
+        }
     }
 
     /** Render thread. */
