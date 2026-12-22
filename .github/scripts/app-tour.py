@@ -33,7 +33,9 @@ import base64
 import contextlib
 import glob
 import hashlib
+import http.client
 import http.server
+import json
 import os
 import re
 import shlex
@@ -46,6 +48,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 
 PKG = "com.aib.browser"
@@ -846,16 +849,140 @@ def bar(desc, **kw):
     return tap(desc, exact=True, desc_only=True, **kw)
 
 
+def on_page(label, timeout=15.0):
+    """whether a text of the web page on screen shows: through uiautomator, or else read from the page itself through DevTools.
+    Now and then WebView hands uiautomator only the title of a page that is drawn in full, and stays that way: 15 reads in 45 s
+    saw no more (run 142), and the reload did not help on the leak and licenses pages (runs 159 and 166).
+    DevTools reads a page even under a sheet or a dialog of the app: those are windows of their own, which the screen dump shows
+    instead of the page, so what DevTools reads counts only while the browser's own screen is the window on top"""
+    if wait_for(label, timeout):
+        return True
+    if at_browser(dump()) and any(label in line for line in web_lines()):
+        log(f"  («{label}» is on the page: read through DevTools, uiautomator did not give it)")
+        return True
+    return False
+
+
 def wait_page(label, reload=None):
-    """wait_for() a text of a web page. Now and then WebView hands uiautomator only the title of a page that is drawn in full, and
-    stays that way: 15 reads in 45 s saw no more (run 142), and the next page was read at once. So a page whose text does not come
-    is loaded once more ([reload], the address bar's button when not given)"""
-    hit = wait_for(label, 20)
-    if not hit:
-        log(f"  («{label}» was not read from the page: loading it once more)")
-        (reload or (lambda: bar("إعادة التحميل")))()
-        hit = wait_for(label, 30)
-    return hit
+    """on_page(), and a page whose text does not come is loaded once more ([reload], the address bar's button when not given)"""
+    if on_page(label, 20):
+        return True
+    log(f"  («{label}» was not found on the page: loading it once more)")
+    (reload or (lambda: bar("إعادة التحميل")))()
+    return on_page(label, 30)
+
+
+# ----------------------------------------------------------------------------- a web page's text, through the WebView's DevTools
+# A debuggable build (the tour's APK) opens a DevTools socket for its WebViews; adb forwards a port to it.
+
+# the page's text as it is laid out (innerText leaves out what is not displayed); only the page on screen is «visible»: the tabs
+# behind it are taken off the screen (showTab)
+PAGE_TEXT_JS = "({shown: document.visibilityState === 'visible', text: document.body ? document.body.innerText : ''})"
+
+
+def ws_frame(payload):
+    """one text frame as a WebSocket client sends it: masked"""
+    n, mask = len(payload), os.urandom(4)
+    if n < 126:
+        head = bytes([0x81, 0x80 | n])
+    elif n < 65536:
+        head = bytes([0x81, 0x80 | 126]) + n.to_bytes(2, "big")
+    else:
+        head = bytes([0x81, 0x80 | 127]) + n.to_bytes(8, "big")
+    return head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+
+
+def dev_call(port, path, expression, timeout=15.0):
+    """the value of [expression] in the DevTools page at ws://127.0.0.1:[port][path]"""
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s, s.makefile("rb") as f:
+        key_ = base64.b64encode(os.urandom(16)).decode()
+        # no Origin header: Chromium refuses a DevTools socket from an origin it was not told to allow
+        s.sendall((f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   f"Sec-WebSocket-Key: {key_}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        status = f.readline()
+        if b" 101 " not in status:
+            raise OSError(f"DevTools refused the socket: {status!r}")
+        while f.readline() not in (b"\r\n", b""):
+            pass
+        s.sendall(ws_frame(json.dumps({"id": 1, "method": "Runtime.evaluate",
+                                       "params": {"expression": expression, "returnByValue": True}}).encode()))
+        data = b""
+        while True:
+            head = f.read(2)
+            if len(head) < 2 or head[0] & 0x0F == 8:
+                raise OSError("DevTools closed the socket")
+            n = head[1] & 0x7F
+            if n == 126:
+                n = int.from_bytes(f.read(2), "big")
+            elif n == 127:
+                n = int.from_bytes(f.read(8), "big")
+            payload = f.read(n)  # (a server's frames are not masked)
+            if head[0] & 0x0F in (0, 1):  # text, or more of it; a ping or a pong may come in between
+                data += payload
+                if head[0] & 0x80:
+                    reply, data = json.loads(data), b""
+                    if reply.get("id") == 1:  # (other messages are events)
+                        return reply["result"]["result"].get("value")
+
+
+def dev_values(port, expression):
+    """[expression]'s value in every page the DevTools on localhost:[port] lists; a page that does not answer is left out"""
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with direct.open(f"http://127.0.0.1:{port}/json/list", timeout=15) as r:
+        targets = json.load(r)
+    values = []
+    for target in targets:
+        path = urllib.parse.urlsplit(target.get("webSocketDebuggerUrl") or "").path
+        if target.get("type") != "page" or not path:
+            continue
+        try:
+            values.append(dev_call(port, path, expression))
+        except (OSError, ValueError, KeyError, http.client.HTTPException) as e:
+            log(f"  (DevTools: a page did not answer: {e})")
+    return values
+
+
+@contextlib.contextmanager
+def devtools(pid):
+    """a local port forwarded to the DevTools socket of the WebViews of process [pid], or None"""
+    rc, out, err = adb("forward", "tcp:0", f"localabstract:webview_devtools_remote_{pid}")
+    port = out.decode("utf-8", "replace").strip()
+    if rc != 0 or not port.isdigit():
+        log(f"  (DevTools: no port for process {pid}: {err[:200]!r})")
+        yield None
+        return
+    try:
+        yield int(port)
+    finally:
+        adb("forward", "--remove", f"tcp:{port}")
+
+
+def dev_eval(expression):
+    """[expression]'s value in each page of the app's WebViews; [] when DevTools cannot be reached"""
+    for pid in sh(f"pidof {PKG}").split():
+        with devtools(pid) as port:
+            if port is None:
+                continue
+            try:
+                return dev_values(port, expression)
+            except (OSError, ValueError, http.client.HTTPException) as e:
+                log(f"  (DevTools of process {pid} could not be read: {e})")
+    return []
+
+
+def web_lines():
+    """the lines of text of the page on screen, read through DevTools; [] when that cannot be done"""
+    return [norm(line) for v in dev_eval(PAGE_TEXT_JS) if v and v.get("shown") for line in v.get("text", "").split("\n") if norm(line)]
+
+
+def web_spot(label):
+    """where the button or link named [label] of the page on screen is, as fractions of the page (scrolled into its middle), or None"""
+    js = ("(() => { if (document.visibilityState !== 'visible') return null;"
+          " for (const e of document.querySelectorAll('button, a, input, [role=button]')) {"
+          f" if ((e.innerText || e.value || '').includes({json.dumps(label)})) {{"
+          " e.scrollIntoView({block: 'center'}); const r = e.getBoundingClientRect();"
+          " return [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight] } } return null })()")
+    return next((v for v in dev_eval(js) if v), None)
 
 
 def menu(item, **kw):
@@ -1151,6 +1278,8 @@ def reading_mode():
         raise Fail("the address bar does not say reading mode: «" + bar_text + "»")
     seen_text = " ".join(labels(nodes))
     exposed = "The tour bridge opens" in seen_text
+    if not exposed:  # what the page keeps around the article is looked for in the page itself
+        seen_text += " " + " ".join(web_lines())
     leaked = [w for w in ("SIDEBAR-TEXT", "FOOTER-TEXT", "Tour menu link") if w in seen_text]
     if leaked:
         raise Fail("the reading page shows what the article page keeps around it: " + ", ".join(leaked))
@@ -1571,10 +1700,12 @@ def continue_watching():
         raise Fail("the tab sheet did not open")
     tap("علامة تبويب جديدة", exact=False)
     time.sleep(3)
-    ok = wait_for("أكمل المشاهدة", 10)
+    ok = on_page("أكمل المشاهدة", 10)
     nodes = dump()
     shot("continue watching on the start page")
     names = labels(nodes)
+    if ok and not any("أكمل المشاهدة" in s for s in names):
+        names = web_lines() or names
     home()
     if ok and any("long" in s or "Film" in s or "AIB Tour" in s for s in names):
         return "PASS", "the film is in «أكمل المشاهدة» on the start page"
@@ -1675,22 +1806,32 @@ def settings_screens():
 @check("Open-source licenses page")
 def licenses():
     settings("تراخيص المصادر المفتوحة", exact=True)
-    wait_page("ONNX Runtime")
+    found = wait_page("ONNX Runtime")
     nodes = home()
     shot("licenses page")
     a = address_text(nodes)
     names = labels(dump())
-    if any("ONNX" in s or "Media3" in s or "AndroidX" in s or "Apache" in s for s in names) or "licenses" in a:
-        return "PASS", f"licenses page open ({a})"
-    raise Fail("the licenses page did not show: " + " | ".join(names[:15]))
+    # read through DevTools every time, so that each run shows the way round uiautomator still works
+    lines = web_lines()
+    read = f"{len(lines)} lines read through DevTools" + (", ONNX Runtime among them" if any("ONNX Runtime" in x for x in lines) else "")
+    if found or any("ONNX" in s or "Media3" in s or "AndroidX" in s or "Apache" in s for s in names) or "licenses" in a:
+        return "PASS", f"licenses page open ({a}); {read}"
+    raise Fail("the licenses page did not show: " + " | ".join(names[:15]) + f"; {read}")
 
 
 def leak_test(label):
-    tap("ابدأ الفحص", 10)
+    if tap("ابدأ الفحص", 10, must=False) is None:
+        spot = web_spot("ابدأ الفحص")  # uiautomator has not the page's button: a finger's tap where the page says it is
+        if not spot:
+            raise Fail("«ابدأ الفحص» is not on screen")
+        tap_page(*spot)
     time.sleep(22)
     nodes = dump()
     shot(f"webrtc leak {label}")
-    return [s for s in labels(nodes) if len(s) < 200]
+    texts = labels(nodes)
+    if not any("أعد الفحص" in s for s in texts):
+        texts = web_lines() or texts
+    return [s for s in texts if len(s) < 200]
 
 
 @check("WebRTC leak page, without a proxy")
@@ -1747,7 +1888,7 @@ def proxy_all():
     # the leak page with the proxy on
     settings("فحص تسريب WebRTC", exact=True)
     time.sleep(4)
-    texts = leak_test("with the proxy") if wait_for("ابدأ الفحص", 10) else []
+    texts = leak_test("with the proxy") if on_page("ابدأ الفحص", 10) else []
     log("  leak page with the proxy: " + " | ".join(texts[:40]))
     # the proxy dies: pages must fail, never go around it
     kill_proxy()
