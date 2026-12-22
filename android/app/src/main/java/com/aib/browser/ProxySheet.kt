@@ -33,7 +33,7 @@ internal fun MainActivity.showProxy() {
         val state = when {
             !proxy.wanted -> "الوسيط متوقف: الصفحات تُفتح من شبكتك مباشرة، ويرى الموقع عنوان IP الحقيقي لك."
             gate.phase == ProxyGate.Phase.READY -> "${proxy.statusLabel()} يعمل: كل الصفحات تُفتح عبره، ويرى الموقع عنوان الوسيط لا عنوانك. الوسيط نفسه يرى ما تفتحه." +
-                (proxy.appNote()?.let { "\nمتوقف: قوائم الحظر والمشغّل الأصلي وحزم المعالج العصبي. $it." } ?: "")
+                (proxy.appNote()?.let { "\nمتوقف: قوائم الحظر والمشغّل الأصلي وحزم المعالج العصبي والبحث عن نسخة أحدث. $it." } ?: "")
             gate.phase == ProxyGate.Phase.APPLYING -> "جارٍ تشغيل ${proxy.statusLabel()}... لا تُفتح الصفحات قبل ذلك."
             else -> (proxy.problemText() ?: "تعذّر تشغيل الوسيط.") + " لا تُفتح الصفحات حتى تُصلحه أو تُوقفه."
         }

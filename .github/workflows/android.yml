@@ -21,6 +21,9 @@ concurrency:
 env:
   ORG_GRADLE_PROJECT_channel: ${{ github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' && 'latest' || 'preview') || 'ci' }}
   ORG_GRADLE_PROJECT_commit: ${{ github.event.pull_request.head.sha || github.sha }}
+  # the repository whose `latest` release the app's daily update check asks about (UpdateCheck.kt): the same expression as the
+  # release job's REPO below (UpdateCheckTest compares them)
+  ORG_GRADLE_PROJECT_releaseRepo: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
 jobs:
   build:
     runs-on: ubuntu-latest

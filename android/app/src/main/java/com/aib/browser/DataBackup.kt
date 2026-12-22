@@ -16,7 +16,8 @@ import org.json.JSONObject
  */
 
 /** The settings a file carries: every switch of the settings sheet and the player's, and each choice with its values.
- *  Not what the app keeps for itself (welcomed, crashSeen, listsAt, sessUrl, ..., the 10-bit crash guard). */
+ *  Not what the app keeps for itself (welcomed, crashSeen, listsAt, sessUrl, ..., the 10-bit crash guard, the update check's
+ *  updateAt / updateRun / updateTold; its switch updateCheck is in [MainActivity.defaults] and travels). */
 internal fun MainActivity.backupSettings(): List<Backup.Setting> = defaults.keys.map { Backup.Setting.Switch(it) } + listOf(
     Backup.Setting.Switch(MediaGlue.PREF_OUT10), Backup.Setting.Switch(MediaGlue.PREF_OUT_GPU),
     Backup.Setting.Choice("target", targets.toList()), Backup.Setting.Choice("engine", engineLabels.indices.toList()),

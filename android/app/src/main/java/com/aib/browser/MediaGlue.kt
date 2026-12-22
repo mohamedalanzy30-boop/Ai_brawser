@@ -145,8 +145,10 @@ object MediaGlue {
             val msg = try {
                 val part = Packs.partFile(app, p).also { it.parentFile?.mkdirs() }
                 var blocks = 0
-                PackInstaller.download(Packs.baseUrl + p.file, part, p, { n, _ -> done = n },
-                    { cancel || (!allowMobile && ++blocks % 16 == 0 && metered(app)) }) // Wi-Fi lost: stop, the next try resumes
+                WebViewCookies.without { // the app's own download: no browsing cookies to github.com and its file store
+                    PackInstaller.download(Packs.baseUrl + p.file, part, p, { n, _ -> done = n },
+                        { cancel || (!allowMobile && ++blocks % 16 == 0 && metered(app)) }) // Wi-Fi lost: stop, the next try resumes
+                }
                 if (part.length() != p.size) "توقف التحميل عند ${mb(part.length())}، يكمل في المرة القادمة"
                 else {
                     PackInstaller.extract(part, p.sha256, Packs.dir(app, p.htp))

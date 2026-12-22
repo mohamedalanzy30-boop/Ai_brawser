@@ -23,7 +23,7 @@ import java.util.concurrent.Executor
  *  - WebView pages and their sub-resources: ProxyController override for every scheme (this object), and nothing loads until it is
  *    confirmed ([gate]; PageClient / the pop-up clients answer every request with the explanation page until then);
  *  - the app's own java.net traffic (font passthrough, block-list update, playlist probes, NPU pack download, media3 in the native
- *    player): [AppProxySelector] + [ProxyAuthenticator], installed once by [install] (AibApp.onCreate, before any screen). Over
+ *    player, the daily update check): [AppProxySelector] + [ProxyAuthenticator], installed once by [install] (AibApp.onCreate, before any screen). Over
  *    an HTTP proxy only: Android's HTTP client resolves the target name locally before it talks SOCKS, so with SOCKS5 these
  *    are stopped ([appNote] says so where the person meets it);
  *  - what cannot be routed is switched off while the proxy is wanted: system DownloadManager downloads (MainActivity.download)
@@ -79,7 +79,7 @@ internal object ProxyNet {
 
     fun notifyListeners() { for (l in listeners) try { l() } catch (e: Exception) { } }
 
-    /** Why the app's own connections (lists, playlist probes, the native player, NPU packs) are stopped now, in Arabic; null = they may go out. */
+    /** Why the app's own connections (lists, playlist probes, the native player, NPU packs, the update check) are stopped now, in Arabic; null = they may go out. */
     fun appNote(): String? = when {
         !gate.blocksApp -> null
         gate.config == null -> "إعدادات الوسيط غير صالحة"

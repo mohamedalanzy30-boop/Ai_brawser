@@ -128,7 +128,8 @@ class MainActivity : Activity() {
         "autoNative" to true, "gestures" to false, "brightness" to false,
         "adblock" to true, "popups" to true, "blockNotice" to false, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
         "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false,
-        "clearHistoryOnExit" to false, "clearTabsOnExit" to false, "clearResumeOnExit" to false // «مسح عند الخروج» (ExitClear.kt; clearOnExit: site data)
+        "clearHistoryOnExit" to false, "clearTabsOnExit" to false, "clearResumeOnExit" to false, // «مسح عند الخروج» (ExitClear.kt; clearOnExit: site data)
+        "updateCheck" to true // once a day: is a newer `latest` build published? (UpdateCheck.kt; Settings > حول)
     )
     /** search engines: Google keeps the old behaviour; DuckDuckGo and Startpage do not build a profile of your searches */
     internal val engineLabels = arrayOf("Google", "DuckDuckGo", "Startpage")
@@ -859,9 +860,13 @@ class MainActivity : Activity() {
     }
     override fun onResume() { super.onResume(); resumed = true; Workers.screen = this } // (two browser screens: the one in front)
     override fun onPause() { resumed = false; ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
-    override fun onStop() { saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
+    override fun onStop() { ui.removeCallbacks(updateTask); saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
          if (exitClearOn() && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
-    override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers() }
+    override fun onStart() { super.onStart(); prefs.edit().putBoolean("clearPending", false).apply(); web.onResume(); web.resumeTimers()
+        ui.removeCallbacks(updateTask); ui.postDelayed(updateTask, UpdateCheck.DELAY_MS) }
+    /** the daily update check (UpdateCheck.kt), a few seconds after the screen comes to the front; [updateAsking] while its request runs */
+    internal val updateTask = Runnable { checkForUpdate() }
+    internal var updateAsking = false
     private companion object {
         /** Safe start is done once per process (recreate() after a page crash must not open another new tab). */
         @Volatile var safeStartDone = false

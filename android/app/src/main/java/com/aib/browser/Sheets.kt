@@ -155,7 +155,7 @@ internal fun MainActivity.showSettings() {
             toggle("توفير الباقة", on("dataSaver")) { set("dataSaver", it) }
         }
         Ui.Group(this, col, "الخصوصية والحماية", if (proxy.wanted) "الوسيط يعمل: التصفح الآمن من Google متوقف لأنه لا يمرّ عبر الوسيط، ومدير التنزيلات في أندرويد متوقف للسبب نفسه." +
-            (proxy.appNote()?.let { " وكذلك قوائم الحظر والمشغّل الأصلي وحزم المعالج العصبي: $it." } ?: "") else null).apply {
+            (proxy.appNote()?.let { " وكذلك قوائم الحظر والمشغّل الأصلي وحزم المعالج العصبي والبحث عن نسخة أحدث: $it." } ?: "") else null).apply {
             link("الوسيط (Proxy)", proxy.statusLabel()) { dlg.dismiss(); showProxy() }
             toggle("حظر الإعلانات والمتتبعات", on("adblock")) { set("adblock", it); adblockOn = it; registerScript() }
             toggle("منع النوافذ المنبثقة والتحويلات", on("popups")) { set("popups", it); registerScript() }
@@ -219,6 +219,11 @@ internal fun MainActivity.showSettings() {
                 snack("نُسخ رقم البناء", over = dlg)
             }
             link("تراخيص المصادر المفتوحة") { dlg.dismiss(); newTab(Licenses.URL, true, false) }
+            // the phone download only (UpdateCheck.kt): one request a day to GitHub, nothing about you in it
+            if (UpdateCheck.eligible()) {
+                newerRun().takeIf { it > 0 }?.let { n -> link("نسخة أحدث متاحة", "البناء $n") { dlg.dismiss(); openUpdatePage() } }
+                toggle("البحث عن نسخة أحدث مرة في اليوم", on("updateCheck")) { set("updateCheck", it) }
+            }
         }
     }.show()
 }
