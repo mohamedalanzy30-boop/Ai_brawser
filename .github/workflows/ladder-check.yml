@@ -26,7 +26,7 @@ jobs:
         with: { python-version: '3.12' }
       - name: Python packages (CPU torch)
         run: |
-          pip install --quiet --only-binary=:all: onnx onnxruntime==1.29.0 numpy
+          pip install --quiet --only-binary=:all: onnx onnxruntime==1.29.0 numpy pillow  # pillow: test_ladder.py (mix_heights)
           pip install --quiet torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
       - name: Ladder unit checks
         run: python3 tools/srq/ladder/test_ladder.py
