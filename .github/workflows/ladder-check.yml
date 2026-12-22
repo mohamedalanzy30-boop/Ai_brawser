@@ -1,0 +1,90 @@
+name: Ladder pack check
+# Plan 3.0: builds the untrained timing pack (tools/srq/ladder/untrained.py) and the SR Bench package from it the way sr-bench.yml
+# does with "untrained", fully offline (an untrained x4v3 stands in for the Hugging Face model, synthetic calibration frames), and
+# checks every timing model. Publishes nothing; the phone numbers come from sr-bench.yml, run only when Basil asks.
+on:
+  pull_request:
+    paths:
+      - 'tools/srq/**'
+      - 'tools/fix_model.py'
+      - '.github/workflows/sr-bench.yml'
+      - '.github/workflows/ladder-check.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ladder-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # about 12 minutes on 4 CPUs (untrained.py 5, build_bench.sh 3)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with: { python-version: '3.12' }
+      - name: Python packages (CPU torch)
+        run: |
+          pip install --quiet --only-binary=:all: onnx onnxruntime==1.29.0 numpy
+          pip install --quiet torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Ladder unit checks
+        run: python3 tools/srq/ladder/test_ladder.py
+      - name: Untrained timing pack
+        run: python3 tools/srq/ladder/untrained.py --pack "$RUNNER_TEMP/untrained" && unzip -l "$RUNNER_TEMP/untrained/ladder-pack.zip" | tail -1
+      - name: SR Bench package from the pack (LADDER_ONLY, untrained x4v3 source)
+        run: |
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import os, sys, torch
+          sys.path[:0] = ['tools/srq', 'tools/srq/ladder']
+          import net, untrained
+          torch.manual_seed(0)
+          m = untrained.randomize(net.SRVGGNetCompact())
+          torch.onnx.export(m, torch.zeros(1, 3, 64, 64), os.path.join(sys.argv[1], 'x4v3u.onnx'), input_names=['input'],
+                            output_names=['output'], opset_version=17, dynamo=False)
+          untrained.synth(640, 360, 4, os.path.join(sys.argv[1], 'calib.rgb'))
+          PY
+          LADDER_DIR="$RUNNER_TEMP/untrained" LADDER_ONLY=1 bash tools/srq/build_bench.sh "$RUNNER_TEMP/x4v3u.onnx" "$RUNNER_TEMP/calib.rgb" "$RUNNER_TEMP/bench"
+      - name: Check the timing models
+        run: |
+          python3 - "$RUNNER_TEMP/bench" <<'PY'
+          import json, os, sys, numpy as np, onnx, onnxruntime as ort
+          from onnx import TensorProto
+          out = sys.argv[1]
+          man = json.load(open(os.path.join(out, 'manifest.json')))
+          tim = man['timing']
+          sizes = {'x4v3u': ['640x360'], 'lite': ['640x360', '854x480', '960x540', '1174x660'],
+                   'lite_s': ['640x360', '854x480', '960x540', '1174x660'], 'unshuf720': ['1280x720'],
+                   'efrlfn': ['640x360', '854x480', '960x540', '1174x660']}
+          want = {f'{n}-{s}-{k}.onnx' for n, ss in sizes.items() for s in ss for k in ('a8w8', 'a8w8u8')} | {'a8w8-640x360.onnx'}
+          got = [t['file'] for t in tim]
+          assert len(got) == len(set(got)) and set(got) == want, f'timing list: extra {sorted(set(got) - want)}, missing {sorted(want - set(got))}'
+          assert got[:2] == ['x4v3u-640x360-a8w8.onnx', 'x4v3u-640x360-a8w8u8.onnx'], f'control not first: {got[:2]}'
+          assert not any(f.endswith('-a8w8qat.onnx') for f in got)
+          tdir = os.path.join(out, 'models', 'time')
+          assert set(os.listdir(tdir)) == want, f'models/time: {sorted(set(os.listdir(tdir)) ^ want)}'
+          assert not any(c.get('ref') for c in man['candidates']), 'random weights: no ladder accuracy candidates'
+          dims = lambda v: [d.dim_value for d in v.type.tensor_type.shape.dim]
+          for t in tim:
+              f = os.path.join(tdir, t['file']); m = onnx.load(f); g = m.graph
+              w, h = t['size']
+              assert t['backend'] == 'htp', t
+              assert dims(g.input[0]) == [1, 3, h, w], (t['file'], dims(g.input[0]), t['size'])
+              assert dims(g.output[0]) == [1, 3, 1440, 2560], (t['file'], dims(g.output[0]))
+              u8 = t['file'].endswith('-a8w8u8.onnx')
+              assert g.output[0].type.tensor_type.elem_type == (TensorProto.UINT8 if u8 else TensorProto.FLOAT), t['file']
+              assert not u8 or {p.key for p in m.metadata_props} >= {'aib.out_scale', 'aib.out_zero'}, t['file']
+              init = {i.name: i for i in g.initializer}
+              made = {o: n for n in g.node for o in n.output}
+              convs = [n for n in g.node if n.op_type == 'Conv']
+              assert convs, t['file']
+              for c in convs:
+                  dq = made.get(c.input[1])
+                  assert dq is not None and dq.op_type == 'DequantizeLinear' and init[dq.input[0]].data_type == TensorProto.INT8, \
+                      f'{t["file"]}: conv {c.name} weight is not int8'
+              s = ort.InferenceSession(f, providers=['CPUExecutionProvider'])
+              y = s.run(None, {s.get_inputs()[0].name: np.random.default_rng(1).random((1, 3, h, w), dtype=np.float32)})[0]
+              assert y.shape == (1, 3, 1440, 2560) and y.dtype == (np.uint8 if u8 else np.float32), (t['file'], y.shape, y.dtype)
+              print(f'{t["file"]:34s} {w}x{h} -> 2560x1440 {y.dtype}, {len(convs)} int8 convs, CPU run OK')
+          print(len(tim), 'timing models OK')
+          PY

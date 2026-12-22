@@ -12,6 +12,10 @@ on:
         description: 'Phase 4: bench only the ladder students + x4v3 references (short phone run)'
         type: boolean
         default: true
+      untrained:
+        description: 'Plan 3.0: time UNTRAINED ladder models (tools/srq/ladder/untrained.py, built in this job; not with ladder_release)'
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -22,6 +26,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180 # 19 to 106 minutes so far (quantizing every candidate)
     steps:
+      - name: One ladder pack at a time
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.untrained && inputs.ladder_release != '' }}
+        run: |
+          echo "::error::untrained builds its own ladder pack: leave ladder_release empty"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: { python-version: '3.12' }
@@ -40,11 +49,19 @@ jobs:
           test -f "$RUNNER_TEMP/ladder/ladder.json" && cat "$RUNNER_TEMP/ladder/ladder.json" | head -40
           echo "LADDER_DIR=$RUNNER_TEMP/ladder" >> "$GITHUB_ENV"
           if [ "${{ inputs.ladder_only }}" = "true" ]; then echo "LADDER_ONLY=1" >> "$GITHUB_ENV"; fi
+      - name: Untrained timing pack (plan 3.0, random weights, time only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.untrained }}
+        run: |
+          pip install --quiet --only-binary=:all: onnx onnxruntime==1.29.0 numpy
+          pip install --quiet torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+          python3 tools/srq/ladder/untrained.py --pack "$RUNNER_TEMP/ladder"
+          echo "LADDER_DIR=$RUNNER_TEMP/ladder" >> "$GITHUB_ENV"
+          if [ "${{ inputs.ladder_only }}" = "true" ]; then echo "LADDER_ONLY=1" >> "$GITHUB_ENV"; fi
       - name: Model, calibration frames (same as the app build), candidates
         run: |
           set -e
           pip install --quiet --only-binary=:all: onnx onnxruntime==1.29.0 imageio-ffmpeg pillow numpy
-          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
           python3 -m venv "$RUNNER_TEMP/qv" && "$RUNNER_TEMP/qv/bin/pip" install --quiet onnxruntime-qnn numpy && export HTP_PY="$RUNNER_TEMP/qv/bin/python"
           export EXTRA_ACC=$RUNNER_TEMP/extra  # the app's QAT model (sweep C)
           curl -fL -o "$RUNNER_TEMP/x4v3.onnx" https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx
