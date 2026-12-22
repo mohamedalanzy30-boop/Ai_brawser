@@ -55,6 +55,8 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
     /** One line for this run when the pipeline stops ([FilmStats]: stage times, neural share, heat), on the render thread. Null: not kept (SR Bench). */
     @Volatile var onRunEnd: ((String) -> Unit)? = null
     private val film = FilmStats()
+    // when the run started (elapsedRealtime, 0: never started) and the battery then, for the line's battery part
+    private var filmStart = 0L; private var filmBattery = FilmStats.Battery.UNKNOWN
     // the model's name (size, backend, family), built when it changes, not per frame
     private var filmBucket: NpuEnhancer.Bucket? = null; private var filmFamily = ""; private var filmModel = ""
     /** Optional listener for every shown frame (self-test): path label ("GPU" or the NPU label), frame ms, model size or null. */
@@ -66,6 +68,7 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
         // thread, which would end the whole app; the next surface gets a new pipeline
         try { presenter.start() } catch (e: Throwable) { log("[player] render start failed: ${e.message}"); onFail(); return@post }
         try { thermal.start() } catch (e: Throwable) { log("[player] thermal watch failed: ${e.message}") }
+        filmStart = android.os.SystemClock.elapsedRealtime(); filmBattery = ThermalWatch.battery(app)
         enhancer.gpuPlanes = gpuPlanes && presenter.canShowPlanes
         source.attach(h) { onFrameAvailable() }
         onSurface(source.surface!!)
@@ -75,7 +78,11 @@ class SrPipeline(ctx: Context, out: Surface, private val log: (String) -> Unit, 
         h.post {
             try { thermal.stop(); enhancer.close(); source.release(); presenter.release() } catch (e: Throwable) { log("[player] render stop: ${e.message}") }
             // the app's memory as the film ends, the model kept for the next film included (plan 2.7: it must not grow film after film)
-            onRunEnd?.let { end -> try { film.summary("${vidW}x$vidH", fps.fps, "mode ${governor.mode}, memory ${android.os.Debug.getPss() / 1024} MB")?.let(end) } catch (e: Throwable) { log("[player] run summary: ${e.message}") } }
+            // and the battery at its start and end (plan 2.6: percent per hour); the battery read itself never throws
+            onRunEnd?.let { end -> try {
+                val power = if (filmStart == 0L) "" else ", " + FilmStats.battery((android.os.SystemClock.elapsedRealtime() - filmStart) / 60_000.0, filmBattery, ThermalWatch.battery(app), thermal.charged)
+                film.summary("${vidW}x$vidH", fps.fps, "mode ${governor.mode}, memory ${android.os.Debug.getPss() / 1024} MB$power")?.let(end)
+            } catch (e: Throwable) { log("[player] run summary: ${e.message}") } }
             settle()
             thread.quitSafely()
         }

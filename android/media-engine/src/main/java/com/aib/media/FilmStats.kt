@@ -7,7 +7,8 @@ import java.util.Locale
  * One player run in one line, written when the player closes (the phone report shows the last [KEEP]): for the neural frames
  * the mean and 95th percentile of each stage (read, in, NPU, out) and of the whole frame, the same for the GPU frames, the
  * share of neural frames, the frames over the budget (1000/fps + 15%, the limit the player itself uses) and the hottest
- * thermal status seen. A film sent to the background and opened again is two runs (each window surface has its own pipeline).
+ * thermal status seen, and how long it ran with the battery at its start and end ([battery]: percent per hour from the phone report).
+ * A film sent to the background and opened again is two runs (each window surface has its own pipeline).
  * Plain JVM; per frame a few additions into fixed histograms, nothing allocated.
  */
 class FilmStats {
@@ -68,7 +69,34 @@ class FilmStats {
         return sb.toString()
     }
 
+    /** The battery at one moment: its level in percent (null: unreadable) and whether power was connected (null: unknown). */
+    data class Battery(val percent: Int?, val plugged: Boolean?) {
+        companion object {
+            val UNKNOWN = Battery(null, null)
+            /** From the extras of the battery broadcast (BatteryManager.EXTRA_LEVEL / EXTRA_SCALE / EXTRA_PLUGGED, -1 when missing). */
+            fun of(level: Int, scale: Int, plugged: Int) = Battery(
+                if (level >= 0 && scale > 0) Math.round(100.0 * level / scale).toInt().coerceIn(0, 100) else null,
+                if (plugged >= 0) plugged != 0 else null)
+        }
+    }
+
     companion object {
+        /**
+         * How long the run took and the battery at its start and end, e.g. "31.4 min, battery 83->71% (on battery)". "(charging)" when
+         * power was connected at the start, at the end or in between ([chargedBetween]): those percent say nothing of the film's
+         * cost; "(power ?)" when that could not be read.
+         */
+        fun battery(minutes: Double, start: Battery, end: Battery, chargedBetween: Boolean): String {
+            val pct = { b: Battery -> b.percent?.toString() ?: "?" }
+            val power = when {
+                chargedBetween || start.plugged == true || end.plugged == true -> "charging"
+                start.plugged == false && end.plugged == false -> "on battery"
+                else -> "power ?"
+            }
+            val min = if (minutes.isFinite() && minutes > 0) minutes else 0.0
+            return String.format(Locale.US, "%.1f min, battery %s->%s%% (%s)", min, pct(start), pct(end), power)
+        }
+
         const val STEP = 0.1
         const val BUCKETS = 2500
         const val OVER = 1.15

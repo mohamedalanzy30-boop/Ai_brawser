@@ -60,4 +60,30 @@ class FilmStatsTest {
             assertTrue("no temporary file left", !File(dir, "films.txt.tmp").exists())
         } finally { dir.deleteRecursively() }
     }
+
+    @Test fun batteryFromTheBroadcastExtras() {
+        assertEquals(FilmStats.Battery(83, false), FilmStats.Battery.of(83, 100, 0))
+        assertEquals("level out of another scale, rounded", FilmStats.Battery(71, true), FilmStats.Battery.of(142, 200, 2))
+        assertEquals("a level above the scale stays 100", 100, FilmStats.Battery.of(120, 100, 0).percent)
+        assertEquals("missing extras (-1): unknown", FilmStats.Battery(null, null), FilmStats.Battery.of(-1, -1, -1))
+        assertEquals("no scale: the level means nothing", null, FilmStats.Battery.of(50, 0, 1).percent)
+    }
+
+    @Test fun batteryText() {
+        val start = FilmStats.Battery(83, false); val end = FilmStats.Battery(71, false)
+        assertEquals("31.4 min, battery 83->71% (on battery)", FilmStats.battery(31.42, start, end, false))
+        assertEquals("plugged at the start", "31.4 min, battery 83->71% (charging)", FilmStats.battery(31.42, FilmStats.Battery(83, true), end, false))
+        assertEquals("plugged at the end", "31.4 min, battery 83->71% (charging)", FilmStats.battery(31.42, start, FilmStats.Battery(71, true), false))
+        assertEquals("plugged and unplugged in between", "31.4 min, battery 83->71% (charging)", FilmStats.battery(31.42, start, end, true))
+        assertEquals("nothing readable", "0.0 min, battery ?->?% (power ?)", FilmStats.battery(Double.NaN, FilmStats.Battery.UNKNOWN, FilmStats.Battery.UNKNOWN, false))
+        assertEquals("only the start unreadable", "2.0 min, battery ?->71% (power ?)", FilmStats.battery(2.0, FilmStats.Battery.UNKNOWN, end, false))
+    }
+
+    @Test fun batteryEndsTheLine() {
+        val s = FilmStats()
+        repeat(30) { s.gpuFrame(4.0, 33.3) }
+        val extra = "mode BEST, memory 300 MB, " + FilmStats.battery(0.5, FilmStats.Battery(77, false), FilmStats.Battery(77, false), false)
+        val line = s.summary("640x360", 24.0, extra)!!
+        assertTrue(line, line.contains(", heat 0, mode BEST, memory 300 MB, 0.5 min, battery 77->77% (on battery) | GPU frame "))
+    }
 }
