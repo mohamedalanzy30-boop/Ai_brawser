@@ -6,11 +6,14 @@ Run before the emulator starts (job app-tour in android.yml), so a mistake in th
 after a half-hour emulator run. Usage: python3 .github/scripts/test_app_tour.py
 """
 import importlib.util
+import json
 import os
 import shlex
 import socket
+import socketserver
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -303,22 +306,152 @@ expect(typed_on_slow_phone(URL) == URL and typed_on_slow_phone("http://127.0.0.1
        "a long address arrives whole on a phone that takes half a second a letter")
 
 # ------------------------------------------------------------------------------------------------ a page whose text does not come
-def paging(stuck, own=False):
-    """wait_page() over a page that gives its text only after [stuck] loads; returns (found, loads by the bar, loads by the check)"""
+BROWSER = [node(desc="شريط العنوان")]  # the browser's own screen, its page under the address bar
+
+
+def paging(stuck, own=False, devtools=lambda loads: [], screen=BROWSER):
+    """wait_page() over a page that gives its text only after [stuck] loads ([devtools]: the page's lines through DevTools after
+    that many loads; [screen]: what the screen dump shows); returns (found, loads by the bar, loads by the check)"""
     state = {"bar": 0, "own": 0}
-    real = (t.wait_for, t.bar)
+    real = (t.wait_for, t.bar, t.web_lines, t.dump)
     t.wait_for = lambda label, timeout=15.0, **kw: [label] if state["bar"] + state["own"] >= stuck else []
     t.bar = lambda desc, **kw: state.__setitem__("bar", state["bar"] + (desc == "إعادة التحميل"))
+    t.web_lines = lambda: devtools(state["bar"] + state["own"])
+    t.dump = lambda tries=3: screen
     try:
         got = t.wait_page("text", (lambda: state.__setitem__("own", state["own"] + 1)) if own else None)
         return bool(got), state["bar"], state["own"]
     finally:
-        t.wait_for, t.bar = real
+        t.wait_for, t.bar, t.web_lines, t.dump = real
 
 
+expect(paging(9, devtools=lambda loads: ["the text of the page"]) == (True, 0, 0),
+       "a page whose text only DevTools has is found there, and is not loaded again")
+expect(paging(9, devtools=lambda loads: ["text"] if loads else []) == (True, 1, 0), "and after the one more load too")
+expect(paging(9, devtools=lambda loads: ["the text of the page"], screen=[node(text="علامات التبويب"), node(text="تم")]) == (False, 1, 0),
+       "a sheet left open over the page: what DevTools reads under it does not count")
 expect(paging(0) == (True, 0, 0), "a page that is read at once is not loaded again")
 expect(paging(1) == (True, 1, 0) and paging(1, own=True) == (True, 0, 1), "a page whose text does not come is loaded once more, in the check's own way if it has one")
 expect(paging(9) == (False, 1, 0), "a page that never shows the text fails after one more load")
+
+# ------------------------------------------------------------------------------------------------ the page's text through DevTools
+CALLS = []  # (path, headers, message) of each DevTools socket
+LONG = "x" * 70000
+
+
+class FakeDevTools(socketserver.StreamRequestHandler):
+    """/json/list and one WebSocket per page, as a WebView's DevTools serves them: the page on screen, a tab behind it, a
+    service worker and a page that refuses. The reply comes after an event and a ping, in two frames (one needs 8 length bytes)"""
+
+    def frame(self, opcode, payload, final=True):
+        n = len(payload)
+        length = bytes([n]) if n < 126 else bytes([126]) + n.to_bytes(2, "big") if n < 65536 else bytes([127]) + n.to_bytes(8, "big")
+        self.wfile.write(bytes([(0x80 if final else 0) | opcode]) + length + payload)
+
+    def handle(self):
+        path = self.rfile.readline().split()[1].decode()
+        headers = {}
+        while True:
+            line = self.rfile.readline().decode()
+            if line in ("\r\n", ""):
+                break
+            k, _, v = line.partition(":")
+            headers[k.strip().lower()] = v.strip()
+        port = self.server.server_address[1]
+        if path == "/json/list":
+            body = json.dumps([{"type": kind, "url": url, "webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/devtools/page/{n}"}
+                               for kind, url, n in (("page", "https://appassets.min.local/licenses", "shown"), ("page", "https://example.com/", "behind"),
+                                                    ("service_worker", "https://example.com/sw.js", "worker"), ("page", "about:blank", "gone"))]).encode()
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body)
+            return
+        name = path.rsplit("/", 1)[-1]
+        if name == "gone" or "origin" in headers:
+            self.wfile.write(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+            return
+        self.wfile.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+        b0, b1 = self.rfile.read(2)
+        n = b1 & 0x7F
+        n = int.from_bytes(self.rfile.read(2 if n == 126 else 8), "big") if n > 125 else n
+        mask = self.rfile.read(4)
+        message = json.loads(bytes(c ^ mask[i % 4] for i, c in enumerate(self.rfile.read(n))))
+        CALLS.append((name, headers, b0, b1 & 0x80, message))
+        expression = message["params"]["expression"]
+        if "querySelectorAll" in expression:
+            value = [0.5, 0.25] if name == "shown" else None
+        elif name == "shown":
+            value = {"shown": True, "text": "تراخيص المصادر المفتوحة\n  ONNX   Runtime  \n\nابدأ الفحص\n" + LONG}
+        else:
+            value = {"shown": False, "text": "SIDEBAR-TEXT of a tab behind"}
+        reply = json.dumps({"id": message["id"], "result": {"result": {"type": "object", "value": value}}}).encode()
+        self.frame(1, json.dumps({"method": "Runtime.executionContextCreated", "params": {}}).encode())
+        self.frame(9, b"ping")
+        cut = max(len(reply) - 200, 1)
+        self.frame(1, reply[:cut], final=False)
+        self.frame(0, reply[cut:])
+        self.wfile.flush()
+        self.rfile.read(1)  # (until the client closes)
+
+
+dev = socketserver.ThreadingTCPServer(("127.0.0.1", 0), FakeDevTools)
+dev.daemon_threads = True
+threading.Thread(target=dev.serve_forever, daemon=True).start()
+DEV_PORT = dev.server_address[1]
+
+
+def with_devtools(fn, forwards=(True,), pids="4321"):
+    """fn() with a phone whose app runs as [pids] and whose n-th «adb forward» works if forwards[n]; returns (value, adb calls)"""
+    calls, real = [], (t.adb, t.sh)
+
+    def fake_adb(*a, timeout=60):
+        calls.append(a)
+        if a[:2] == ("forward", "tcp:0"):
+            works = forwards[sum(c[:2] == ("forward", "tcp:0") for c in calls) - 1]
+            return (0, f"{DEV_PORT}\n".encode(), b"") if works else (1, b"", b"error: no socket")
+        return 0, b"", b""
+
+    t.adb, t.sh = fake_adb, lambda cmd, timeout=60: pids + "\n" if cmd.startswith("pidof") else ""
+    try:
+        return fn(), calls
+    finally:
+        t.adb, t.sh = real
+
+
+lines, calls = with_devtools(t.web_lines)
+expect(lines[:3] == ["تراخيص المصادر المفتوحة", "ONNX Runtime", "ابدأ الفحص"] and len(lines) == 4 and lines[3] == LONG,
+       "the text of the page on screen is read through DevTools, line by line; the tab behind it and the worker are left out")
+expect(calls == [("forward", "tcp:0", "localabstract:webview_devtools_remote_4321"), ("forward", "--remove", f"tcp:{DEV_PORT}")],
+       "through the app's own socket, and the forward is removed")
+name, headers, b0, masked, message = CALLS[0]
+expect(b0 == 0x81 and masked and "origin" not in headers and message["method"] == "Runtime.evaluate" and message["params"]["returnByValue"],
+       "one masked text frame, without an Origin that DevTools would refuse")
+lines, calls = with_devtools(t.web_lines, forwards=(False, True), pids="11 22")
+expect(len(lines) == 4 and calls[1] == ("forward", "tcp:0", "localabstract:webview_devtools_remote_22"), "a process without the socket is passed over")
+spot, _ = with_devtools(lambda: t.web_spot("ابدأ الفحص"))
+expect(spot == [0.5, 0.25] and json.dumps("ابدأ الفحص") in CALLS[-1][4]["params"]["expression"] + CALLS[-2][4]["params"]["expression"],
+       "where a button is on the page is asked by its name")
+lines, calls = with_devtools(t.web_lines, forwards=(False,), pids="4321")
+expect(lines == [] and len(calls) == 1, "no DevTools: nothing is read, and nothing is left forwarded")
+lines, calls = with_devtools(t.web_lines, pids="")
+expect(lines == [] and not calls, "the app is not running: nothing is read")
+
+
+def leaking(button):
+    """leak_test() on a phone where uiautomator has the page's button or not; returns (texts, taps on the page)"""
+    taps, real = [], (t.tap, t.web_spot, t.tap_page, t.dump, t.shot, t.web_lines, t.time)
+    t.tap = lambda label, timeout=10.0, must=True, **kw: node(text=label) if button else None
+    t.web_spot = lambda label: [0.5, 0.25]
+    t.tap_page = lambda rx, ry, **kw: taps.append((rx, ry))
+    t.dump = lambda tries=3: [node(text="أعد الفحص"), node(text="من الشاشة")] if button else [node(text="فحص تسريب WebRTC")]
+    t.shot, t.time = lambda *a: None, FakeClock
+    t.web_lines = lambda: ["أعد الفحص", "من الصفحة"]
+    try:
+        return t.leak_test("x"), taps
+    finally:
+        t.tap, t.web_spot, t.tap_page, t.dump, t.shot, t.web_lines, t.time = real
+
+
+expect(leaking(True) == (["أعد الفحص", "من الشاشة"], []), "the leak test reads the screen when it can")
+expect(leaking(False) == (["أعد الفحص", "من الصفحة"], [(0.5, 0.25)]), "and taps and reads the page through DevTools when uiautomator has neither")
 
 # ------------------------------------------------------------------------------------------------ the player's buttons
 pos = t.player_buttons([node(text="CC", bounds="[1600,70][1640,110]"), node(text="تلقائي 360p"), node(text="⏸", bounds="[1180,520][1220,560]"),
