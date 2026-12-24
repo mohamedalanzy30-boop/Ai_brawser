@@ -59,7 +59,7 @@ object MediaGlue {
     /** The player's filters without AI as the person set them ([VideoFx]). */
     fun filters(p: android.content.SharedPreferences): com.aib.media.Filters {
         fun on(i: Int) = VideoFx.has(p, i)
-        return com.aib.media.Filters(chroma = on(0), deband = on(1), deinterlace = on(2), deflicker = on(3), local = on(4))
+        return com.aib.media.Filters(chroma = on(0), deband = on(1), deinterlace = on(2), deflicker = on(3), local = on(4), dehaze = on(5))
     }
 
     /** Settings: player mode + «المعالج العصبي» (device profile, NPU pack in builds made with -Ppacks=true). */
