@@ -25,6 +25,7 @@ object App {
         // Robolectric's own frames move the clock by themselves (the springs of the bar took 54 s of it, past the proxy's 8 s limit):
         // without real frames (LiquidGlassTest) the app runs with Android's animations switched off
         if (!org.robolectric.shadows.ShadowChoreographer.isPaused()) android.animation.ValueAnimator::class.java.getDeclaredMethod("setDurationScale", Float::class.javaPrimitiveType).invoke(null, 0f)
+        androidx.webkit.WebViewCompat.destroyed = { w -> org.robolectric.Shadows.shadowOf(w).wasDestroyCalled() }
         val a = it.get(); a.setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
         if (scripts) {
             set(a, "cookieJs\$delegate", lazyOf("/* cookies */")); set(a, "bundle\$delegate", lazyOf(engine))
