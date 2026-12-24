@@ -1,4 +1,8 @@
 import android.animation.ValueAnimator
+import android.content.Intent
+import android.os.PowerManager
+import android.view.WindowManager
+import org.robolectric.Shadows.shadowOf
 import android.graphics.RectF
 import android.view.View
 import android.view.ViewGroup
@@ -116,6 +120,37 @@ class LiquidGlassTest {
         App.set(a, "videoPlaying", true); App.call(a, "updateGlass"); assertFalse("not while a film plays on it", s.live)
         App.set(a, "videoPlaying", false); App.set(a, "customView", View(a)); App.call(a, "updateGlass"); assertFalse("not in full screen", s.live)
         App.set(a, "customView", null)
+    }
+
+    private fun film(a: MainActivity) { App.bridge(a).playing(true, 1280, 720, App.get(a, "tapNonce")); pass(100) }
+    private fun navigate(a: MainActivity, url: String, commit: Boolean = true) {
+        val w = App.web(a); val c = shadowOf(w).webViewClient
+        c.onPageStarted(w, url, null); if (commit) c.onPageCommitVisible(w, url); pass(100)
+    }
+    @Test fun aFilmLeftBehindOnTheSameSiteIsOver() {
+        val a = App.start(scripts = true).get(); val s: GlassStage = App.get(a, "stage")
+        fun screenHeld() = a.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
+        navigate(a, "https://films.example/watch"); film(a)
+        assertTrue("the film is reported", App.get<Boolean>(a, "videoPlaying")); assertFalse("no live glass under a film", s.live); assertTrue("the screen is held", screenHeld())
+        navigate(a, "https://films.example/about") // a link to another page of the site: that page can no longer say it stopped
+        assertFalse("nothing plays", App.get<Boolean>(a, "videoPlaying"))
+        assertFalse("the screen may sleep again", screenHeld()); assertTrue("the live glass is back", s.live)
+        film(a); assertTrue("a film of the new page counts", App.get<Boolean>(a, "videoPlaying"))
+    }
+    @Test fun theLiveGlassComesBackWithAnotherTabOrSite() {
+        val a = App.start(scripts = true).get(); val s: GlassStage = App.get(a, "stage")
+        navigate(a, "https://films.example/watch"); film(a); assertFalse(s.live)
+        App.call(a, "newTab", "https://b.example/", true); pass(100); assertTrue("another tab", s.live)
+        navigate(a, "https://b.example/"); film(a); assertFalse(s.live)
+        navigate(a, "https://other.example/", commit = false); assertTrue("another site", s.live)
+    }
+    @Test fun batterySaverTurnedOnWhileTheBrowserIsOpenStopsTheLiveGlass() {
+        val a = App.start().get(); val s: GlassStage = App.get(a, "stage")
+        val power = shadowOf(a.getSystemService(PowerManager::class.java))
+        fun saver(on: Boolean) { power.setIsPowerSaveMode(on); a.sendBroadcast(Intent(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)); pass(100) }
+        App.call(a, "updateGlass"); assertTrue(s.live)
+        saver(true); assertFalse("from the quick settings, the browser stays on screen", s.live)
+        saver(false); assertTrue(s.live)
     }
 
     /** a frame drawn for nothing is battery: at rest the glass asks for none */

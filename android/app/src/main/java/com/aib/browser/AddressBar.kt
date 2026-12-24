@@ -151,6 +151,7 @@ internal fun MainActivity.attachBar() {
     glass.pressable(aiBtn, aiDrop); glass.pressable(backBtn, back); glass.pressable(tabsBox, tabs); glass.pressable(miniBar!!, pillDrop)
     val laid = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> glass.sync() }
     bottomBar.addOnLayoutChangeListener(laid); miniBar!!.addOnLayoutChangeListener(laid)
+    registerReceiver(saverChanged, android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
     placeBar(); updateGlass()
 }
 

@@ -75,6 +75,8 @@ class MainActivity : Activity() {
     /** the page behind the bar is light: light glass, dark writing */
     internal var barLite = false
     internal val pageLook = Runnable { readPageBehindBar() }
+    /** battery saver turned on or off while the browser is up (the quick settings do not pause it): the live glass follows */
+    internal val saverChanged = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = updateGlass() }
     internal val barGone = Runnable { if (barCollapsed) bottomBar.visibility = View.INVISIBLE }
     /** the small address capsule shown while the bar is tucked away */
     internal var miniBar: TextView? = null
@@ -961,5 +963,5 @@ class MainActivity : Activity() {
     /** This copy finished in onCreate (launcher icon over a task a link started): nothing was set up, so nothing to clear or close. */
     private var steppedAside = false
 
-    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; try { wipePrivate() } catch (e: Exception) { }; super.onDestroy() } // (private tabs end with their screen: what their sites stored goes now)
+    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); try { unregisterReceiver(saverChanged) } catch (e: Exception) { }; downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; try { wipePrivate() } catch (e: Exception) { }; super.onDestroy() } // (private tabs end with their screen: what their sites stored goes now)
 }

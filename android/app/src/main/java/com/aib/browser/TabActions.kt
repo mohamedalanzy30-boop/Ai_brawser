@@ -50,7 +50,7 @@ internal fun MainActivity.showTab(t: TabInfo): Boolean {
     val host = Uri.parse(w.url ?: t.url).host
     if (restored) { applySite(w, host); fileAccessFor(w, w.url ?: t.url) } // a saved page loads again without shouldOverrideUrlLoading: its site's rules (JavaScript) before it commits
     pageHost = host; tabs.setHost(w, host); pageUrl = w.url; pageTitle = w.title ?: ""
-    videoPlaying = false; keepScreenOn(false); updatePipParams()
+    videoPlaying = false; keepScreenOn(false); updatePipParams(); updateGlass()
     // a private tab on screen: no picture of it in Recents (Android keeps the task's snapshot on disk) and no screenshots; an ordinary tab: as usual
     window.setFlags(if (t.private) android.view.WindowManager.LayoutParams.FLAG_SECURE else 0, android.view.WindowManager.LayoutParams.FLAG_SECURE)
     progress.visibility = View.GONE; refresher.isRefreshing = false

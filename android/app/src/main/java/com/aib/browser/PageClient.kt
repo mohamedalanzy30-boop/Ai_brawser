@@ -210,7 +210,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) a.injectFallback(view)
             return
         }
-        if (a.site(host) != a.site(a.pageHost)) { a.videoPlaying = false; a.media.clear(); a.subs.clear(); a.keepScreenOn(false) }
+        if (a.site(host) != a.site(a.pageHost)) { a.videoPlaying = false; a.media.clear(); a.subs.clear(); a.keepScreenOn(false); a.updateGlass() }
         a.pageHost = host; a.tabs.setHost(view, host)
         // a new document: until its address is known (doUpdateVisitedHistory / onPageFinished) no film position is saved under the old one
         if (url != a.pageUrl) a.pageUrl = null
@@ -219,6 +219,13 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) a.injectFallback(view)
         a.ui.removeCallbacks(a.loadTimeout)
         ActionLog.recentAction(3_000)?.let { a.loadBy = it; a.loadHost = a.logUrl(view, host); a.ui.postDelayed(a.loadTimeout, 45_000) } // only loads a button started
+    }
+    /** The new document is on screen: whatever played in the one before is gone and can no longer say so (a film of the new one
+     *  reports itself every 1.5 s). Without this a link to another page of the same site left the screen held on, Home shrinking
+     *  a page without a film into a small window, and no live glass. */
+    override fun onPageCommitVisible(view: WebView, url: String) {
+        if (view !== a.web || !a.videoPlaying) return
+        a.videoPlaying = false; a.keepScreenOn(false); a.updatePipParams(); a.updateGlass()
     }
     override fun onPageFinished(view: WebView, url: String) {
         a.tabs.note(view, url, view.title)
