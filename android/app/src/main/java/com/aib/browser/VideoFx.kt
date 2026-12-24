@@ -17,6 +17,7 @@ internal object VideoFx {
         "إزالة الضباب",
         "حبيبات الفيلم",
         "تنقية بدمج الإطارات (بدل إزالة الضوضاء)",
+        "حركة أنعم (إطار بين كل إطارين)",
     )
     /** those that repair the picture and leave its look alone; the others are a matter of taste, or cost more */
     const val DEFAULT = 0b1111
