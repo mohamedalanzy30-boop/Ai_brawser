@@ -15,6 +15,7 @@ internal object VideoFx {
         "إزالة وميض الإضاءة (تلقائي)",
         "تباين محلي (تفاصيل الظل والضوء)",
         "إزالة الضباب",
+        "حبيبات الفيلم",
     )
     /** those that repair the picture and leave its look alone; the others are a matter of taste, or cost more */
     const val DEFAULT = 0b1111
