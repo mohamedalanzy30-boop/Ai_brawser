@@ -28,7 +28,7 @@ const main10 = kt(raw(/val direct10 = directHead \+ """([\s\S]*?)"""/)[1])
 const vsPlanes = kt(raw(/val vsPlanes = """([\s\S]*?)"""/)[1])
 const planes10 = kt(raw(/val planes10Src = """([\s\S]*?)"""/)[1])
 const planes8 = kt(raw(/if \(!planes10\) progPlanes = program\(vsPlanes, """([\s\S]*?)"""\)/)[1])
-const [vsTone, toneFs] = raw(/progTone = program\("""([\s\S]*?)""", """([\s\S]*?)"""\)/).slice(1).map(kt)
+const vsTone = kt(raw(/vsTone = """([\s\S]*?)"""/)[1]), toneFs = kt(raw(/toneFs = """([\s\S]*?)"""/)[1])
 // text hashes (templates expanded) of the shaders the 10-bit work must not touch. The 8-bit pair as the denoise + scene tone work left
 // them (git show 062b1e4:android/media-engine/.../GlPresenter.kt; before that work, at f5a092c: direct8 66d59d756d25db61, planes8 d29df5a6ae104b6d), then the roll-off of
 // bright tones in TONE_FN (2026-12-24; before it: direct8 ab90d0413810828a, planes8 518b6c3b4e8e05e9)

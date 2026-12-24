@@ -43,6 +43,11 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit, p
     private var toneFbo = 0; private var toneTex = 0
     @Volatile private var fin = Finish()
     private val tone = SceneTone()
+    private val stage = FilterStage(log)
+    private var filters = Filters()
+    // the GPU path's shaders as text, and those made of them: from the decoder's texture or a filtered one, with or without deband and grain
+    private var vsDirect = ""; private var directPlain = ""; private var directDeband = ""; private var vsTone = ""; private var toneFs = ""
+    private val made = HashMap<String, Int>()
     private val tonePix: ByteBuffer = ByteBuffer.allocateDirect(TONE_W * TONE_H * 4).order(ByteOrder.nativeOrder())
     var viewW = 1; private set
     var viewH = 1; private set
@@ -85,12 +90,15 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit, p
 
     override fun setViewSize(w: Int, h: Int) { viewW = w; viewH = h }
     override fun setFinish(f: Finish) { fin = f }
+    override fun setFilters(f: Filters) { filters = f; stage.filters = f }
+    override val filterNote: String get() = stage.broken?.let { "off ($it)" } ?: (filters.toString() + if (stage.interlaced) " interlaced" else "")
+    override fun filter(source: FrameSource, srcW: Int, srcH: Int, matrix: FloatArray, live: Boolean): Boolean = stage.frame(source, matrix, srcW, srcH, live)
 
-    override fun sampleTone(source: FrameSource, matrix: FloatArray, nowMs: Long) {
+    override fun sampleTone(source: FrameSource, matrix: FloatArray, nowMs: Long, filtered: Boolean) {
         if (!fin.tone) return
         // the frame averaged down to 32 x 18 (16 taps per pixel, so one noisy pixel cannot move the percentiles), read back: 2 KB
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, toneFbo); GLES30.glViewport(0, 0, TONE_W, TONE_H)
-        drawOes(progTone, source, matrix, flipY = false)
+        if (filtered) draw2d(made("tone") { program(vsTone, plain2d(toneFs)) }, stage.output, WHOLE) else drawOes(progTone, source, matrix, flipY = false)
         GLES30.glReadPixels(0, 0, TONE_W, TONE_H, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, tonePix.rewind())
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         tonePix.rewind(); tone.update(tonePix, TONE_W * TONE_H, nowMs)
@@ -227,6 +235,45 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit, p
         if (output10) GLES30.glUniform1f(GLES30.glGetUniformLocation(progDirect, "seed"), nextSeed())
         finishUniforms(progDirect, 1f)
         drawOes(progDirect, source, matrix, flipY = false)
+    }
+
+    /** The filtered frame ([FilterStage.output]) or, with [filters] that only change the last shader, the decoder's own. */
+    override fun showFiltered(source: FrameSource, aspect: Float, srcW: Int, srcH: Int, matrix: FloatArray, staged: Boolean) {
+        val f = filters; val smooth = f.deband || output10
+        // no filter in the last shader and none before it: the very program of [showDirect]
+        val p = if (!staged && !f.grain && smooth == output10) progDirect else made("direct $staged $smooth ${f.grain}") {
+            var fs = if (smooth) directDeband else directPlain
+            if (smooth && !output10) fs = fs.replace(DITHER_10, DITHER_8)
+            if (f.grain) fs = fs.replace("void main(){", "void picture(){") + FilterShaders.GRAIN
+            program(vsDirect, if (staged) plain2d(fs) else fs).also { if (!linked(it)) log("[player] filters: the last shader did not link ($f)") }
+        }
+        if (!linked(p)) return showDirect(source, aspect, srcW, srcH, matrix)
+        screen(aspect)
+        GLES30.glUseProgram(p)
+        if (staged) GLES30.glUniform2f(GLES30.glGetUniformLocation(p, "texel"), 1f / srcW, 1f / srcH)
+        else { val texel = SrPolicy.texel(matrix, srcW, srcH); GLES30.glUniform2f(GLES30.glGetUniformLocation(p, "texel"), texel[0], texel[1]) }
+        val seed = nextSeed()
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "seed"), seed)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "grainSeed"), seed); GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "grain"), GRAIN)
+        // frames already cleaned along the motion are not blurred by the denoise inside one frame as well
+        finishUniforms(p, if (staged && f.fusion) 0f else 1f)
+        if (staged) draw2d(p, stage.output, stage.placed) else drawOes(p, source, matrix, flipY = false)
+    }
+    override fun showBetween(source: FrameSource, aspect: Float, srcW: Int, srcH: Int, matrix: FloatArray): Boolean {
+        if (!stage.between()) return false
+        showFiltered(source, aspect, srcW, srcH, matrix, staged = true); stage.shown()
+        return true
+    }
+
+    private inline fun made(key: String, make: () -> Int): Int = made.getOrPut(key) { make() }
+    /** A shader that reads the decoder's texture, reading an ordinary one instead. */
+    private fun plain2d(fs: String) = fs.replace(OES_LINE, "").replace("samplerExternalOES", "sampler2D")
+    private fun draw2d(p: Int, texture: Int, matrix: FloatArray) {
+        GLES30.glUseProgram(p)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(p, "tex"), 0)
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(p, "stm"), 1, false, matrix, 0); GLES30.glUniform1f(GLES30.glGetUniformLocation(p, "flip"), 0f)
+        drawQuad(p)
     }
 
     override fun finish() { GLES30.glFinish() }
@@ -419,15 +466,18 @@ void main(){ vec3 b=T(uv); vec3 n=T(uv+vec2(0.,texel.y)), s=T(uv-vec2(0.,texel.y
             if (!linked(p)) throw IllegalStateException("10-bit shader does not link")
             progDirect = p
         } else progDirect = program(vsOes, direct8)
+        vsDirect = vsOes; directPlain = direct8; directDeband = direct10; made.clear()
         // scene tone sample: 16 taps per pixel of a TONE_W x TONE_H picture
-        progTone = program("""#version 300 es
+        vsTone = """#version 300 es
 in vec2 pos; out vec2 t;
-void main(){ t = pos*0.5+0.5; gl_Position = vec4(pos,0.,1.); }""", """#version 300 es
+void main(){ t = pos*0.5+0.5; gl_Position = vec4(pos,0.,1.); }"""
+        toneFs = """#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float; uniform samplerExternalOES tex; uniform mat4 stm; in vec2 t; out vec4 o;
 void main(){ vec3 s=vec3(0.); vec2 cell=vec2(1./$TONE_W.,1./$TONE_H.);
   for(int j=0;j<4;j++) for(int i=0;i<4;i++){ vec2 q=t+(vec2(float(i),float(j))-1.5)/4.0*cell; s+=texture(tex,(stm*vec4(q,0.,1.)).xy).rgb; }
-  o=vec4(s/16.,1.); }""")
+  o=vec4(s/16.,1.); }"""
+        progTone = program(vsTone, toneFs)
         // neural path: model output (rows top-first), cropped to the real picture
         val vsPlanes = """#version 300 es
 in vec2 pos; uniform vec4 crop; out vec2 uv;
@@ -500,6 +550,12 @@ void main(){ vec3 c=texture(img, uv).rgb;
 
     private companion object {
         const val TONE_W = 32; const val TONE_H = 18
+        const val OES_LINE = "#extension GL_OES_EGL_image_external_essl3 : require\n"
+        /** The end of the 10-bit shaders' dither, one step of the surface: a step of 8 bits on the 8-bit surface. */
+        const val DITHER_10 = "-1.)/1023."; const val DITHER_8 = "-1.)/255."
+        /** Film grain: about 2 of 255 codes in the middle tones (rms). */
+        const val GRAIN = 0.03f
+        val WHOLE = FloatArray(16) { if (it % 5 == 0) 1f else 0f }
         /** The neural picture is already clean: the page used 30 % of the denoise on it. */
         const val NN_DENOISE = 0.3f
         /** The planes check's encodings: the QAT model's output (tools/srq/models/x4v3-w8a8-qat-64.onnx) and plain q / 255. */
