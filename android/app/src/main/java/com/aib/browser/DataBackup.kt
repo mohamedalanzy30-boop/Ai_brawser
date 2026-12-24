@@ -129,7 +129,7 @@ internal fun MainActivity.addBookmarks(r: BookmarksHtml.Read) {
 internal fun MainActivity.writeBackup(uri: Uri) = Thread({
     val ok = try {
         val text = backupText()
-        contentResolver.openOutputStream(uri, "w")?.use { it.write(text.toByteArray()) } != null
+        contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } != null
     } catch (e: Exception) { addLog("[AIB] export failed: $e"); false }
     runOnUiThread { snack(if (ok) "حُفظت بياناتك في الملف" else "لم يُحفظ الملف") }
 }, "aib-export").start()
