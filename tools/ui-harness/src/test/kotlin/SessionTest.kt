@@ -14,7 +14,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
-import java.io.File
 
 /**
  * What each tab shows after the browser was closed without leaving it the usual way. session.bin holds the page of the tab that
@@ -28,7 +27,7 @@ class SessionTest {
     private val one = "https://one.example/"; private val two = "https://two.example/"; private val later = "https://one.example/later"
 
     @Before fun fresh() {
-        File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete(); File(app.filesDir, "tabs").deleteRecursively()
+        App.forgetTabs()
         prefs.edit().clear().putBoolean("welcomed", true).commit()
         WebViewFeature.supported += WebViewFeature.MULTI_PROFILE; ProfileStub.reset(); PrivateTabs.loaded.clear()
     }

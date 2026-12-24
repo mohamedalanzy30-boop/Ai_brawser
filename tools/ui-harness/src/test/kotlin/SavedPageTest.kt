@@ -1,4 +1,3 @@
-import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import com.aib.browser.MainActivity
@@ -32,7 +31,7 @@ class SavedPageTest {
     private fun fileUrl(f: File) = android.net.Uri.fromFile(f).toString()
 
     @Before fun fresh() {
-        File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete(); File(app.filesDir, "tabs").deleteRecursively()
+        App.forgetTabs()
         savedDir.listFiles()?.forEach { it.delete() }
         prefs.edit().clear().putBoolean("welcomed", true).commit()
     }
@@ -41,9 +40,7 @@ class SavedPageTest {
     private fun started(w: WebView, url: String) { shadowOf(w).webViewClient.onPageStarted(w, url, null); ShadowLooper.idleMainLooper() }
     private fun openFromSheet(a: MainActivity) {
         ShadowDialog.reset(); App.call(a, "showSaved"); ShadowLooper.idleMainLooper()
-        fun find(v: View): View? = if (v.isClickable && v is ViewGroup && "Article" in App.texts(v) && v.childCount > 1) v
-            else if (v is ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) } else null
-        find(ShadowDialog.getLatestDialog().window!!.decorView)!!.performClick(); ShadowLooper.idleMainLooper()
+        App.all(ShadowDialog.getLatestDialog().window!!.decorView) { it.isClickable && it is ViewGroup && it.childCount > 1 && "Article" in App.texts(it) }.first().performClick(); ShadowLooper.idleMainLooper()
     }
 
     @Test fun aSavedPageStillOpensAfterItsTabSlept() {

@@ -77,18 +77,16 @@ class ProxyUiTest {
         val s = ProxyNet.store(app())
         s.save(ProxyConfig(1, ProxyType.HTTP, "proxy1.example", 8080, user, pw)); s.save(ProxyConfig(2, ProxyType.HTTP, "proxy2.example", 3128)); s.active = active
     }
-    private fun all(v: View, p: (View) -> Boolean): List<View> =
-        (if (p(v)) listOf(v) else emptyList()) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it), p) } } ?: emptyList())
     private fun isLabel(v: View) = v is TextView && v !is EditText
     /** the texts a person can read (typed values in fields do not count) */
-    private fun shown(root: View) = all(root) { isLabel(it) }.map { (it as TextView).text.toString() }
+    private fun shown(root: View) = App.all(root) { isLabel(it) }.map { (it as TextView).text.toString() }
     private fun tap(root: View, text: String, nth: Int = 0) {
-        var v: View = all(root) { isLabel(it) && (it as TextView).text.toString() == text }[nth]
+        var v: View = App.all(root) { isLabel(it) && (it as TextView).text.toString() == text }[nth]
         while (!v.isClickable) v = v.parent as View
         v.performClick(); ShadowLooper.idleMainLooper()
     }
     private fun top(): View = ShadowDialog.getLatestDialog().window!!.decorView
-    private fun field(root: View, name: String) = all(root) { it is EditText && it.contentDescription == name }.single() as EditText
+    private fun field(root: View, name: String) = App.all(root) { it is EditText && it.contentDescription == name }.single() as EditText
     private fun client(a: MainActivity) = shadowOf(App.web(a)).webViewClient
     private fun intercept(a: MainActivity, url: String, main: Boolean = true): WebResourceResponse? = client(a).shouldInterceptRequest(App.web(a), App.req(url, main))
     private fun body(r: WebResourceResponse?) = r!!.data.readBytes().toString(Charsets.UTF_8)
