@@ -33,10 +33,10 @@ internal class PageChrome(private val a: MainActivity, private val owner: WebVie
     override fun onProgressChanged(view: WebView, p: Int) {
         if (view !== a.web) return // a background tab loading
         a.progress.progress = p; a.progress.visibility = if (p in 1..99) View.VISIBLE else View.GONE
-        if (p == 100) a.refresher.isRefreshing = false
+        if (p == 100) { a.refresher.isRefreshing = false; a.lookAtPage() }
     }
     override fun onShowCustomView(view: View, cb: CustomViewCallback) { // fullscreen video
-        a.customView = view; a.customCallback = cb
+        a.customView = view; a.customCallback = cb; a.updateGlass()
         a.content.addView(view, FrameLayout.LayoutParams(-1, -1))
         a.content.setPadding(0, 0, 0, 0)
         Ui.immersive(a.window, true)

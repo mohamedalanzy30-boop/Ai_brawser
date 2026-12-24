@@ -88,7 +88,7 @@ internal fun MainActivity.newPrivateTab() = newTab(null, true, true)
 
 private fun MainActivity.noPrivateTabs() {
     addLog("[AIB] private tabs: this WebView has no profiles (${androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this)?.let { "${it.packageName} ${it.versionName}" } ?: "?"})")
-    android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+    Ui.Alert(this)
         .setTitle("العلامات الخاصة غير متاحة على هذا الهاتف")
         .setMessage("تحتاج نسخة أحدث من «Android System WebView» تفصل ملفات تعريف الارتباط وبيانات المواقع لكل علامة خاصة. لن يفتح المتصفح علامة تبدو خاصة وهي ليست كذلك.\n\nحدّث WebView من متجر Play ثم أعد فتح المتصفح.")
         .setNegativeButton("حسناً", null)
@@ -141,8 +141,8 @@ internal fun MainActivity.updateTabButton() {
     val n = tabs.list.size
     val priv = tabs.list.cur()?.private == true // a private tab on screen: the button in the AI colour
     tabBtn.text = if (n > 99) "∞" else "$n"
-    tabBtn.setTextColor(if (priv) Ui.AI else Ui.ACTION)
-    (tabBtn.background as? android.graphics.drawable.GradientDrawable)?.setStroke(dp(2), if (priv) Ui.AI else Ui.ACTION)
+    tabBtn.setTextColor(if (priv) barAi else barInk)
+    (tabBtn.background as? android.graphics.drawable.GradientDrawable)?.setStroke(dp(2), if (priv) barAi else barInk)
     (tabBtn.parent as? View)?.contentDescription = if (priv) "علامات التبويب: $n، أنت في علامة خاصة" else "علامات التبويب: $n"
 }
 
@@ -181,22 +181,13 @@ internal fun MainActivity.toggleBookmark() {
     if (url == null || !isWebPage(url)) { ActionLog.problem(ActionLog.Kind.NOOP, "إشارة مرجعية", "لا توجد صفحة ويب مفتوحة"); return }
     val added = Bookmarks.toggle(this, url, web.title ?: "")
     if (added) snack("أُضيفت إلى الإشارات المرجعية", "عرض") { showBookmarks() } else snack("أُزيلت من الإشارات المرجعية")
-    updateStar()
-}
-
-internal fun MainActivity.updateStar() {
-    if (!starBtnReady) return
-    val on = Bookmarks.load(this).contains(web.url)
-    starBtn.setImageResource(if (on) R.drawable.ic_star_fill else R.drawable.ic_star)
-    starBtn.imageTintList = ColorStateList.valueOf(if (on) Ui.LINK else Ui.SECONDARY)
-    starBtn.contentDescription = if (on) "إزالة من الإشارات المرجعية" else "إضافة إلى الإشارات المرجعية"
 }
 
 internal fun MainActivity.showBookmarks() { bookmarkSheet("").show() }
 /** one folder's sheet on its own */
 internal fun MainActivity.showBookmarkFolder(folder: String) { bookmarkSheet(folder).show() }
 private fun MainActivity.bookmarkSheet(folder: String) = BrowseSheets.bookmarks(this, { Bookmarks.load(this) },
-    save = { Bookmarks.save(this, it); updateStar() }, onOpen = { load(it) }, importFile = { importBookmarks() }, folder = folder)
+    save = { Bookmarks.save(this, it) }, onOpen = { load(it) }, importFile = { importBookmarks() }, folder = folder)
 
 /* ======================= site settings and permissions ======================= */
 internal fun MainActivity.showSiteSettings() {

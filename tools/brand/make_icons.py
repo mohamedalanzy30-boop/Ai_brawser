@@ -1,49 +1,41 @@
-# Usage (from android/app/src/main): python3 ../../../../tools/brand/make_icons.py ../../../../tools/brand/logo-source.jpg res assets/brand ../../../../docs/logo.png
-# color-to-alpha against the uniform navy background, then the adaptive-icon layers and in-app logo
-import sys, os
+# Usage (from the repository's root): python3 tools/brand/make_icons.py
+# From the layered artwork beside this file, every picture of the logo the app and the README use:
+#   foreground.png  the glass drop alone, transparent, on the 108 dp adaptive canvas (8 px per dp)
+#   background.png  the lit navy behind it, on the same canvas (4 px per dp)
+#   monochrome.xml  the one-colour vector for themed icons (Android 13+), copied as it is
+import os, shutil
 import numpy as np
-from PIL import Image
-src, res, assets, docs = sys.argv[1:5]
-im = np.asarray(Image.open(src).convert('RGB')).astype(np.float64)
-bg = np.array([15, 21, 37], np.float64)
-# GIMP-style color to alpha: the least alpha that explains the pixel over the background
-d = im - bg
-up = np.where(d > 0, d / (255 - bg), 0); dn = np.where(d < 0, -d / bg, 0)
-a = np.clip(np.maximum(up, dn).max(-1), 0, 1)
-a = np.where(a < 0.035, 0, a)  # JPEG noise around the background
-fg = np.where(a[..., None] > 0, bg + d / np.maximum(a[..., None], 1e-6), 0)
-rgba = np.dstack([np.clip(fg, 0, 255), a * 255]).astype(np.uint8)
-# square crop around the logo circle (bbox 241..782), small margin
-c, r = 511.5, 276
-box = (int(c - r), int(c - r), int(c + r), int(c + r))
-logo = Image.fromarray(rgba, 'RGBA').crop(box)  # 552 x 552, logo fills it
-logo.save('/tmp/logo/logo_rgba.png')
-dens = {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}
-LOGO_DP = 62.0  # of 108 dp: the logo circle sits in the adaptive icon's safe zone
-for k, s in dens.items():
-    size = int(round(108 * s)); L = int(round(LOGO_DP * s * 552 / 542))
-    canvas = Image.new('RGBA', (size, size), (0, 0, 0, 0))
-    canvas.alpha_composite(logo.resize((L, L), Image.LANCZOS), ((size - L) // 2, (size - L) // 2))
-    d_ = os.path.join(res, f'mipmap-{k}'); os.makedirs(d_, exist_ok=True)
-    canvas.save(os.path.join(d_, 'ic_launcher_foreground.webp'), 'WEBP', quality=92, method=6)
-    # themed icon (Android 13+): one colour, shape from the logo's alpha and brightness
-    from PIL import ImageFilter
-    al = np.asarray(canvas.filter(ImageFilter.GaussianBlur(0.6 * s))).astype(np.float64)
-    lum = (0.299 * al[..., 0] + 0.587 * al[..., 1] + 0.114 * al[..., 2]) / 255
-    mono_a = np.clip(al[..., 3] / 255 * (0.35 + 0.65 * lum) * 1.6, 0, 1); mono_a = np.where(mono_a < 0.12, 0, mono_a)
-    mono = np.dstack([np.full(lum.shape, 255), np.full(lum.shape, 255), np.full(lum.shape, 255), mono_a * 255]).astype(np.uint8)
-    Image.fromarray(mono, 'RGBA').save(os.path.join(d_, 'ic_launcher_monochrome.webp'), 'WEBP', quality=85, method=6)
-    # legacy square + round icons (launchers that ignore adaptive icons): logo on the navy background
-    for name, round_ in (('ic_launcher.png', False), ('ic_launcher_round.png', True)):
-        S = int(round(48 * s)); base = Image.new('RGBA', (S, S), (15, 21, 37, 255))
-        L2 = int(S * 0.78); base.alpha_composite(logo.resize((L2, L2), Image.LANCZOS), ((S - L2) // 2, (S - L2) // 2))
-        if round_:
-            m = Image.new('L', (S * 4, S * 4), 0); from PIL import ImageDraw; ImageDraw.Draw(m).ellipse((0, 0, S * 4 - 1, S * 4 - 1), 255)
-            base.putalpha(m.resize((S, S), Image.LANCZOS))
-        base.save(os.path.join(d_, name.replace('.png', '.webp')), 'WEBP', quality=92, method=6)
-# in-app logo (start page, welcome sheet): transparent WebP + PNG for the native views
-os.makedirs(assets, exist_ok=True)
-logo.resize((288, 288), Image.LANCZOS).save(os.path.join(assets, 'logo.webp'), 'WEBP', quality=90, method=6)
-# README / store picture: the original artwork
-Image.open(src).convert('RGB').resize((512, 512), Image.LANCZOS).save(docs, optimize=True)
-print('ok')
+from PIL import Image, ImageDraw
+here = os.path.dirname(os.path.abspath(__file__)); root = os.path.join(here, '..', '..')
+main = os.path.join(root, 'android/app/src/main'); res = os.path.join(main, 'res')
+fg = Image.open(os.path.join(here, 'foreground.png')).convert('RGBA')
+bg = Image.open(os.path.join(here, 'background.png')).convert('RGB')
+
+# a launcher may cut away everything outside the middle 66 dp
+y, x = np.nonzero(np.asarray(fg)[..., 3] > 8); mid = (fg.width - 1) / 2; dp = fg.width / 108
+far = np.hypot(x - mid, y - mid).max() / dp
+assert far <= 33, f'the drop reaches {far:.1f} dp from the centre: outside the safe zone'
+
+def masked(im, shape):  # round or rounded-square, supersampled so that the edge is smooth
+    n = im.width; m = Image.new('L', (n * 4, n * 4), 0); d = ImageDraw.Draw(m); b = (0, 0, n * 4 - 1, n * 4 - 1)
+    d.ellipse(b, 255) if shape == 'round' else d.rounded_rectangle(b, n * 4 * .26, 255)
+    im = im.convert('RGBA'); im.putalpha(m.resize((n, n), Image.LANCZOS)); return im
+def whole(size):  # both layers, the middle 72 dp of the canvas: what a launcher shows
+    im = bg.resize(fg.size, Image.LANCZOS).convert('RGBA'); im.alpha_composite(fg); c = round(18 * dp)
+    return im.crop((c, c, fg.width - c, fg.width - c)).convert('RGB').resize((size, size), Image.LANCZOS)
+
+for k, s in {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}.items():
+    out = os.path.join(res, f'mipmap-{k}'); os.makedirs(out, exist_ok=True); canvas = (round(108 * s),) * 2; icon = round(48 * s)
+    def save(im, name, q=90): im.save(os.path.join(out, name + '.webp'), 'WEBP', quality=q, method=6)
+    save(fg.resize(canvas, Image.LANCZOS), 'ic_launcher_foreground')
+    save(bg.resize(canvas, Image.LANCZOS), 'ic_launcher_background', 95)  # a slow gradient: lower qualities show its blocks
+    # launchers that ignore adaptive icons
+    save(masked(whole(icon), 'square'), 'ic_launcher'); save(masked(whole(icon), 'round'), 'ic_launcher_round')
+shutil.copyfile(os.path.join(here, 'monochrome.xml'), os.path.join(res, 'drawable/ic_launcher_monochrome.xml'))
+
+# the drop alone, for the start page and the welcome sheet
+r = int(max(abs(x - mid).max(), abs(y - mid).max()) + dp); drop = fg.crop((round(mid) - r, round(mid) - r, round(mid) + r, round(mid) + r))
+drop.resize((288, 288), Image.LANCZOS).save(os.path.join(main, 'assets/brand/logo.webp'), 'WEBP', quality=90, method=6)
+# README and store picture
+masked(whole(512), 'square').save(os.path.join(root, 'docs/logo.png'), optimize=True)
+print(f'ok, the drop reaches {far:.1f} dp of 33')

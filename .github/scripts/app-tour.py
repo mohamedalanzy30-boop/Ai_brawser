@@ -993,6 +993,16 @@ def menu(item, **kw):
     return tap(item, scroll_to=True, **kw)
 
 
+def in_menu(desc):
+    """whether the ✨ menu offers a button of this TalkBack name; the menu is closed again"""
+    bar("القائمة")
+    if not wait_for("الإعدادات", 6, exact=True):
+        raise Fail("the ✨ menu did not open")
+    there = bool(visible(desc, desc_only=True, exact=True))
+    home()
+    return there
+
+
 def settings(row=None, **kw):
     menu("الإعدادات", exact=True)
     if not wait_for("تفعيل التحسين على كل المواقع", 6):
@@ -1118,7 +1128,7 @@ def link_back_forward():
     if not wait_got("pageshow", t, 10, lambda v: v.startswith("home")):
         raise Fail("Back did not show the first page again")
     t = time.time()
-    bar("تقدّم")
+    menu("تقدّم", exact=True)
     if not wait_got("pageshow", t, 10, lambda v: v.startswith("two")):
         raise Fail("Forward did not show the second page again")
     shot("after forward")
@@ -1149,8 +1159,8 @@ def find_in_page():
 @check("Bookmark with the star, its snackbar and the bookmarks sheet")
 def bookmark_star():
     home()
-    # the snackbar lasts 4 s: the star, one look at the screen, then its button
-    tap("إضافة إلى الإشارات المرجعية", exact=True, desc_only=True, after=0.5)
+    # the snackbar lasts 4 s: the star in the ✨ menu, one look at the screen, then its button
+    menu("إضافة إلى الإشارات المرجعية", exact=True, desc_only=True, after=0.5)
     nodes = dump()
     snack = find("أُضيفت إلى الإشارات المرجعية", nodes)
     show = find("عرض", nodes, exact=True)
@@ -1167,7 +1177,7 @@ def bookmark_star():
     ok = wait_for("AIB Tour Home", 4)
     shot("bookmarks sheet")
     home()
-    st = visible("إزالة من الإشارات المرجعية", desc_only=True, exact=True)
+    st = in_menu("إزالة من الإشارات المرجعية")
     if ok and st:
         return "PASS", "star filled, the page is in the bookmarks sheet"
     raise Fail("the bookmarks sheet does not list the page" if not ok else "the star is not filled after bookmarking")
@@ -1175,7 +1185,7 @@ def bookmark_star():
 
 @check("History sheet")
 def history_sheet():
-    bar("السجل")
+    menu("السجل", exact=True)
     if not wait_for("السجل", 6, exact=True):
         raise Fail("the history sheet did not open")
     a, b = wait_for("AIB Tour Home", 4), wait_for("AIB Tour Two", 2)
@@ -1292,7 +1302,7 @@ def reading_mode():
     if not again:
         raise Fail("Back from the reading page did not show the article page again")
     # a reading page is not a visit: the history lists the article page by its title, and nothing by the article's own heading
-    bar("السجل")
+    menu("السجل", exact=True)
     if not wait_for("السجل", 6, exact=True):
         raise Fail("the history sheet did not open")
     listed, as_reader = wait_for("AIB Tour Article", 4), visible("The tour bridge opens")
@@ -1934,10 +1944,10 @@ def export_import():
     # remove the bookmark of the first page
     open_url(f"{BASE}/p/home", "/p/home")
     time.sleep(1)
-    if visible("إزالة من الإشارات المرجعية", desc_only=True, exact=True):
-        bar("إزالة من الإشارات المرجعية")
+    if in_menu("إزالة من الإشارات المرجعية"):
+        menu("إزالة من الإشارات المرجعية", exact=True, desc_only=True)
     time.sleep(1)
-    gone = bool(visible("إضافة إلى الإشارات المرجعية", desc_only=True, exact=True))
+    gone = in_menu("إضافة إلى الإشارات المرجعية")
     settings("استيراد بياناتك من ملف", exact=True)
     time.sleep(3)
     nodes = dump()
@@ -1959,7 +1969,7 @@ def export_import():
     shot("import done")
     open_url(f"{BASE}/p/home", "/p/home")
     time.sleep(1)
-    back_again = bool(visible("إزالة من الإشارات المرجعية", desc_only=True, exact=True))
+    back_again = in_menu("إزالة من الإشارات المرجعية")
     if gone and back_again:
         return "PASS", "exported, the bookmark removed, imported: the bookmark is back"
     raise Fail(f"bookmark removed before import: {gone}; back after import: {back_again}")
@@ -1982,7 +1992,7 @@ def clear_on_exit():
     left = PKG not in resumed()
     adb("shell", f"am start -n {PKG}/.MainActivity")
     time.sleep(4)
-    bar("السجل")
+    menu("السجل", exact=True)
     time.sleep(1.5)
     nodes = dump()
     shot("history after leaving")

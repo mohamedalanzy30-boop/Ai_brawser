@@ -76,6 +76,42 @@ class HistoryTest {
         assertTrue(h.suggest("   ", 5).isEmpty())
     }
 
+    /** Arabic is written in more than one way: hamza, taa marbuta, harakat, the article, Arabic digits, %D8 addresses */
+    @Test fun arabicPagesAreFoundHoweverTheyAreTyped() {
+        val h = saved(Saved("https://ar.example.org/wiki/%D8%B7%D9%82%D8%B3", "ar.example.org", 60), Saved("https://a.example/1", "الأخبارُ العاجلة", 50),
+            Saved("https://b.example/2", "تقويم ٢٠٢٦", 40), Saved("https://c.example/3", "مستشفى المدينة", 30))
+        fun found(q: String) = h.suggest(q, 9).map { it.url } to h.pages(q).map { it.url }
+        for ((q, u) in listOf("اخبار" to "https://a.example/1", "أخبار" to "https://a.example/1", "الاخبار عاجله" to "https://a.example/1", "2026" to "https://b.example/2",
+                "مستشفي" to "https://c.example/3", "طقس" to "https://ar.example.org/wiki/%D8%B7%D9%82%D8%B3", "الطقس" to "https://ar.example.org/wiki/%D8%B7%D9%82%D8%B3"))
+            assertEquals(q, listOf(u) to listOf(u), found(q))
+        assertEquals("letters of a percent code are not words of the page", emptyList<String>() to emptyList<String>(), found("D8"))
+    }
+
+    @Test fun suggestionsPreferTheStartOfAWordThenThePageVisitedOftenAndLately() {
+        val day = 24 * 60L
+        val h = saved(Saved("https://a.example/", "Carton boxes", 200 * day, visits = 30), Saved("https://b.example/", "Art today", 120 * day, visits = 5),
+            Saved("https://c.example/", "Art school", 2 * day, visits = 2), Saved("https://art.example/", "Museum", 300 * day))
+        assertEquals(listOf("https://art.example/", "https://c.example/", "https://b.example/", "https://a.example/"), h.suggest("art", 9).map { it.url })
+    }
+
+    @Test fun onePageIsSuggestedOnceWhateverItsAddressForm() {
+        val h = saved(Saved("http://www.shop.example/deal/", "Deal", 90, visits = 3), Saved("https://shop.example/deal?utm_source=mail", "Deal", 60, visits = 3),
+            Saved("https://other.example/deal", "Deal", 30, visits = 5), Saved("https://shop.example/deal", "Deal", 20))
+        // the newest address stands for it, and the visits by the other addresses count
+        assertEquals(listOf("https://shop.example/deal", "https://other.example/deal"), h.suggest("deal", 9).map { it.url })
+        assertEquals("the history list still shows every address", 4, h.pages("deal").size)
+    }
+
+    @Test fun suggestionsFollowEveryChange() {
+        val h = saved(Saved("https://a.example/", "Cats", 60))
+        assertEquals(1, h.suggest("cats", 9).size)
+        h.record("https://b.example/", "More cats", noAds); assertEquals(2, h.suggest("cats", 9).size)
+        h.record("https://b.example/", "Dogs", noAds); assertEquals(1, h.suggest("cats", 9).size); assertEquals(1, h.suggest("dogs", 9).size)
+        h.remove("https://a.example/"); assertTrue(h.suggest("cats", 9).isEmpty())
+        h.add(listOf(com.aib.browser.Backup.Visit("https://c.example/", "Cats again", 5_000, 1))); assertEquals(1, h.suggest("cats", 9).size)
+        h.clear(); assertTrue(h.suggest("cats", 9).isEmpty() && h.pages().isEmpty())
+    }
+
     /** the start page's shortcuts: visits of every page of a site add up; a site last seen over 30 days ago is left out */
     @Test fun startPageShortcutsCountEveryPageOfASiteFromTheLast30Days() {
         val day = 24 * 60L
@@ -105,6 +141,15 @@ class HistoryTest {
         val f = File(tmp.root, "history.json"); val until = System.currentTimeMillis() + 5_000
         while (System.currentTimeMillis() < until && !(f.exists() && f.readText().contains("a.example"))) Thread.sleep(10)
         assertEquals(listOf("https://a.example/"), urls(History(tmp.root) { }))
+    }
+
+    /** whoever reads the file while it is written (the next start after the app was killed) finds a whole list */
+    @Test fun theFileIsWholeAtEveryMoment() {
+        val h = saved(*Array(1400) { Saved("https://e.example/$it", "A page with a title long enough to fill the file", 2000L - it) })
+        val f = File(tmp.root, "history.json"); var written = 0; val until = System.currentTimeMillis() + 20_000
+        for (i in 0 until 60) h.record("https://new.example/$i", "New", noAds)
+        while (written < 1460 && System.currentTimeMillis() < until) written = JSONArray(f.readText()).length() // (throws on half a list)
+        assertEquals(1460, written)
     }
 
     @Test fun aPagePictureIsNamedAfterThePageNotItsFragment() {

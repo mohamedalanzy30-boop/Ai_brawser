@@ -258,14 +258,14 @@ class ProxyUiTest {
     @Test fun theIndicatorShowsWhileAProxyIsWantedAndTurnsRedWhenItIsNotWorking() {
         stored(active = 1)
         val a = App.start(scripts = true).get(); val tag = a.proxyTag!!
-        assertEquals(View.VISIBLE, tag.visibility); assertEquals("وسيط 1", tag.text.toString()); assertEquals(Ui.AI, tag.currentTextColor)
+        assertEquals(View.VISIBLE, tag.visibility); assertEquals("وسيط 1", tag.text.toString()); assertEquals(Ui.GLASS_AI, tag.currentTextColor)
         assertTrue(tag.contentDescription.toString().contains("يعمل"))
         val lp = tag.layoutParams as android.widget.LinearLayout.LayoutParams
         assertTrue("start/end margins: the order follows the screen direction", lp.marginEnd > 0 && lp.marginStart == 0)
         assertTrue("before the lock and the address", (tag.parent as ViewGroup).indexOfChild(tag) == 0)
         WebViewFeature.supported.remove(WebViewFeature.PROXY_OVERRIDE)
         a.proxy.activate(ProxyNet.store(app()).slot(2).config!!); ShadowLooper.idleMainLooper()
-        assertEquals("وسيط 2", tag.text.toString()); assertEquals(Ui.RED, tag.currentTextColor)
+        assertEquals("وسيط 2", tag.text.toString()); assertEquals(Ui.GLASS_RED, tag.currentTextColor)
         assertTrue(tag.contentDescription.toString().contains("لا يعمل"))
         assertTrue("a tap on it opens the proxy sheet", tag.isClickable)
         tag.performClick(); ShadowLooper.idleMainLooper()

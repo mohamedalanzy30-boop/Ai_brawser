@@ -32,6 +32,8 @@ object Ui {
     /** Opaque raised surface on BG (pop-up windows, the pull-to-refresh disc). */
     const val SURFACE = 0xFF182035.toInt()
     const val SHEET = 0xF2141B2E.toInt()         // 95%: frosted navy, a busy page behind never shows through the text
+    /** Sheets and dialogs: over a white page dimmed behind them white text keeps 9:1 and more (the page is blurred too, not needed for that). */
+    const val PANE = 0xEB141B2E.toInt()
     /** Glass bars: dark navy tint that keeps white text readable on white pages (about 6.5:1 over white). */
     const val GLASS = 0xB8141B2E.toInt()
     const val CARD = 0x1AFFFFFF
@@ -39,6 +41,17 @@ object Ui {
     const val SEPARATOR = 0x24FFFFFF
     const val LABEL = 0xFFFFFFFF.toInt()
     const val SECONDARY = 0xFFAEAEB2.toInt()     // 4.8:1 on CARD
+    /** quieter writing on clear glass, which has less behind it than a card */
+    const val GLASS_SECONDARY = 0xFFDDE0E8.toInt()
+    /** writing on light glass (the bar over a white page) */
+    const val INK = BG
+    const val INK2 = 0xFF3E4760.toInt()
+    /** violet writing (private tabs, the proxy) on dark and on light glass */
+    const val GLASS_AI = 0xFFE9DFFF.toInt()
+    const val INK_AI = 0xFF5527BE.toInt()
+    /** the proxy is down: red writing on dark and on light glass */
+    const val GLASS_RED = 0xFFFFDAD6.toInt()
+    const val INK_RED = 0xFF8C1D18.toInt()
     const val CHEVRON = 0xFF98989D.toInt()       // graphics need 3:1
     const val LINK = 0xFF6CB4FF.toInt()          // 4.9:1 on CARD
     /** Logo cyan-blue: accents, progress, the selected tab. */
@@ -50,6 +63,8 @@ object Ui {
     const val AI = 0xFFA27BF5.toInt()            // logo violet, used for the AI features
     /** The logo's sweep, cyan to violet (progress line, start page, highlights). */
     val BRAND = intArrayOf(0xFF4FC3F7.toInt(), 0xFF5B7CF0.toInt(), 0xFF9B6BF2.toInt())
+    /** a main button: light enough for dark writing ([INK], 7:1 and more), as on the app's pages (PageLook) */
+    val BRAND_LIGHT = intArrayOf(0xFF7FDCFF.toInt(), 0xFF5DB9F8.toInt(), 0xFFB79BFF.toInt())
     val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
     fun dp(a: Activity, v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), a.resources.displayMetrics).toInt()
@@ -58,13 +73,16 @@ object Ui {
     }
 
     /**
-     * Liquid glass surface, drawn once into the view's display list (no live blur: blurring the page behind a bar
-     * would re-render every video frame and fight the upscaler for the GPU). The look comes from four cheap layers:
+     * Liquid glass surface, drawn once into the view's display list (no live blur: only the browser's bar has that, and only
+     * while no film plays, see GlassStage). Android 13+: the shader of the bar as a still pane. Before: four cheap layers,
      * a dark tint, a vertical sheen with a brighter lower lip (light bending through a thick edge), a soft glint in
      * the top corner on the start side, and a rim that is bright where light hits (top, start) and fades on the
      * sides, with a 1px dark outline so the glass still separates from white pages.
      */
-    class GlassDrawable(private val density: Float, private val tint: Int, private val radii: FloatArray, private val rtl: Boolean = false) : android.graphics.drawable.Drawable() {
+    class GlassDrawable(private val density: Float, private var tint: Int, private val radii: FloatArray, private val rtl: Boolean = false) : android.graphics.drawable.Drawable() {
+        /** for a drop that moves (GlassLayer): its box and radius of this frame */
+        fun shape(l: Int, t: Int, r: Int, b: Int, radius: Float) { radii.fill(radius); if (bounds.left == l && bounds.top == t && bounds.right == r && bounds.bottom == b) onBoundsChange(bounds) else setBounds(l, t, r, b) }
+        fun tint(c: Int) { tint = c; fill.color = c }
         private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = tint }
         private val sheen = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         private val glint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
@@ -85,6 +103,11 @@ object Ui {
             rim.shader = android.graphics.LinearGradient(x0, r.top, x1, r.bottom, intArrayOf(0x8CFFFFFF.toInt(), 0x1AFFFFFF, 0x14FFFFFF, 0x4DFFFFFF), floatArrayOf(0f, 0.35f, 0.65f, 1f), clamp)
         }
         override fun draw(c: android.graphics.Canvas) {
+            if (Build.VERSION.SDK_INT >= 33 && GlassShader.usable && c.isHardwareAccelerated) { // the real thing: rim and lens edge from the shader (LiquidGlass.kt)
+                val box = android.graphics.RectF(bounds)
+                if (radii[4] == 0f) box.bottom += radii[0] // round at the top only: the lower corners are out of the picture
+                GlassShader.pane(c, bounds, box, radii[0], fill.color, density); return
+            }
             c.drawPath(body, fill); c.drawPath(body, sheen); c.drawPath(body, glint); c.drawPath(edgePath, edge); c.drawPath(rimPath, rim)
         }
         override fun getOutline(o: android.graphics.Outline) { o.setRoundRect(bounds, radii[0]); o.alpha = 0f }
@@ -96,13 +119,28 @@ object Ui {
     fun glass(a: Activity, r: Int, tint: Int = GLASS) =
         GlassDrawable(a.resources.displayMetrics.density, tint, FloatArray(8) { dp(a, r).toFloat() }, a.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
 
+    private val touch = android.graphics.PointF(); private var touchAt = 0L
+    /** the last place a finger touched (screen px): a sheet pours out of it. Fed by the browser window and by every sheet. */
+    fun touched(e: android.view.MotionEvent) { if (e.actionMasked != android.view.MotionEvent.ACTION_MOVE) { touch.set(e.rawX, e.rawY); touchAt = android.os.SystemClock.uptimeMillis() } }
+    fun lastTouch() = touch.takeIf { touchAt > 0 && android.os.SystemClock.uptimeMillis() - touchAt < 1_500 }
+
+    /** A message or a choice in the middle of the screen, on glass (Android's own dialog, dressed). */
+    class Alert(private val a: Activity) : android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert) {
+        override fun create(): android.app.AlertDialog = super.create().also { d ->
+            d.window?.apply {
+                setBackgroundDrawable(android.graphics.drawable.InsetDrawable(glass(a, 28, PANE), dp(a, 16)))
+                if (Build.VERSION.SDK_INT >= 31) { addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND); attributes = attributes.also { it.blurBehindRadius = dp(a, 14) } }
+            }
+        }
+    }
+
     /** Glass press: the control swells a little with a springy overshoot and settles back, like a drop of liquid. */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     fun liquidPress(v: View) {
         v.setOnTouchListener { view, e ->
             when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> view.animate().scaleX(1.14f).scaleY(1.14f).setDuration(140).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> view.animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+                android.view.MotionEvent.ACTION_DOWN -> view.animate().scaleX(1.09f).scaleY(1.09f).setDuration(120).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> view.animate().scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(Spring.interpolator(0.45f)).start()
             }
             false // the click still happens
         }
@@ -282,8 +320,8 @@ object Ui {
         }
     }
 
-    /** One button of [actionGrid]: icon, short label, [on] = a switch that is on (filled in brand blue). */
-    class Action(val icon: Int, val label: String, val on: Boolean = false, val onClick: () -> Unit)
+    /** One button of [actionGrid]: icon, short label, [on] = a switch that is on (filled in brand blue), [desc] = what TalkBack reads. */
+    class Action(val icon: Int, val label: String, val on: Boolean = false, val desc: String = label + if (on) "، مفعّل" else "", val onClick: () -> Unit)
 
     /**
      * Page actions as a grid of round glass buttons (4 per row) with their names underneath, like the share sheets of
@@ -296,7 +334,7 @@ object Ui {
             for (it in rowItems) {
                 val cell = LinearLayout(a).apply {
                     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(a, 6), 0, dp(a, 6))
-                    contentDescription = it.label + if (it.on) "، مفعّل" else ""; isClickable = true
+                    contentDescription = it.desc; isClickable = true
                     setOnClickListener { _ -> ActionLog.run(it.label) { it.onClick() } }
                     background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(RIPPLE), null, round(a, Color.WHITE, 16))
                 }
@@ -344,7 +382,7 @@ object Ui {
         host.findViewWithTag<View>("aib-snack")?.let { host.removeView(it) }
         val bar = LinearLayout(a).apply {
             tag = "aib-snack"; orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = glass(a, 22, 0xE6141B2E.toInt()); setPaddingRelative(dp(a, 18), 0, dp(a, if (action != null) 6 else 18), 0)
+            background = glass(a, 24, 0xE6141B2E.toInt()); setPaddingRelative(dp(a, 18), 0, dp(a, if (action != null) 6 else 18), 0)
             minimumHeight = dp(a, 48); elevation = dp(a, 6).toFloat(); isClickable = true
         }
         // a polite live region: TalkBack reads the message when its text is set, after the bar is on screen
@@ -358,10 +396,15 @@ object Ui {
             setOnClickListener { bar.removeCallbacks(hide); hide.run(); ActionLog.run(label2) { go() } }
         }, LinearLayout.LayoutParams(-2, dp(a, 44)))
         host.addView(bar, android.widget.FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(a, 16), 0, dp(a, 16), bottomPx + dp(a, 12)) })
-        bar.alpha = 0f; bar.translationY = dp(a, 24).toFloat()
-        bar.animate().alpha(1f).translationY(0f).setDuration(260).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        rise(bar, dp(a, 24).toFloat())
         label.text = msg
         bar.postDelayed(hide, ms)
+    }
+
+    /** [v] comes up out of the glass below it ([by] px, negative: down from the top) and settles like a drop. */
+    fun rise(v: View, by: Float) {
+        v.alpha = 0f; v.translationY = by; v.scaleX = 0.94f; v.scaleY = 0.94f
+        v.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(420).setInterpolator(Spring.interpolator()).start()
     }
 
     /** Empty-list message, centred in the sheet (instead of an empty card). */
@@ -369,13 +412,27 @@ object Ui {
         parent.addView(text(a, message, 15f, SECONDARY).apply { gravity = Gravity.CENTER; setPadding(dp(a, 24), dp(a, 32), dp(a, 24), dp(a, 32)) }, LinearLayout.LayoutParams(-1, -2))
     }
 
-    fun segmentedControl(a: Activity, labels: Array<String>, selected: Int, onPick: (Int) -> Unit): LinearLayout {
-        // glass: a recessed capsule track; the chosen option is a raised glass lens
-        val bar = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; background = round(a, 0x33000000, 18); setPadding(dp(a, 2), dp(a, 2), dp(a, 2), dp(a, 2)) }
-        val views = ArrayList<TextView>()
-        fun paint(sel: Int) = views.forEachIndexed { i, v ->
-            v.background = if (i == sel) glass(a, 16, 0x38FFFFFF) else null; v.typeface = if (i == sel) MEDIUM else Typeface.DEFAULT; v.isSelected = i == sel
+    private class Segments(a: Activity) : LinearLayout(a) {
+        private val lens = GlassDrawable(a.resources.displayMetrics.density, 0x38FFFFFF, FloatArray(8), false)
+        private val x = Spring(0f, 300f, 0.7f); private val w = Spring(0f, 300f, 0.7f)
+        private var chosen: View? = null; private var last = 0L
+        private val step = Runnable { step() }
+        init { orientation = HORIZONTAL; setWillNotDraw(false) }
+        fun choose(v: View?) { chosen = v; aim(); last = 0L; removeCallbacks(step); postOnAnimation(step) }
+        private fun aim() { val v = chosen ?: return; if (v.width == 0) return
+            if (w.t == 0f || !android.animation.ValueAnimator.areAnimatorsEnabled()) { x.set(v.left.toFloat()); w.set(v.width.toFloat()) } else { x.t = v.left.toFloat(); w.t = v.width.toFloat() } }
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) { super.onLayout(changed, l, t, r, b); if (changed) w.t = 0f; aim() } // a new width: in place at once
+        private fun step() {
+            val now = android.view.animation.AnimationUtils.currentAnimationTimeMillis(); val dt = if (last == 0L) 1 / 60f else minOf((now - last) / 1000f, 0.05f); last = now
+            val m = x.step(dt) or w.step(dt); invalidate(); if (m) postOnAnimation(step)
         }
+        override fun onDraw(c: android.graphics.Canvas) { if (chosen == null || w.v < 1f) return; lens.shape(x.v.toInt(), paddingTop, (x.v + w.v).toInt(), height - paddingBottom, (height - paddingTop - paddingBottom) / 2f); lens.draw(c) }
+    }
+    fun segmentedControl(a: Activity, labels: Array<String>, selected: Int, onPick: (Int) -> Unit): LinearLayout {
+        // glass: a recessed capsule track; the chosen option lies under a raised glass lens that slides to the next one
+        val bar = Segments(a).apply { background = round(a, 0x33000000, 18); setPadding(dp(a, 2), dp(a, 2), dp(a, 2), dp(a, 2)) }
+        val views = ArrayList<TextView>()
+        fun paint(sel: Int) { views.forEachIndexed { i, v -> v.typeface = if (i == sel) MEDIUM else Typeface.DEFAULT; v.isSelected = i == sel }; bar.choose(views.getOrNull(sel)) }
         labels.forEachIndexed { i, l ->
             val v = text(a, l, 13f).apply {
                 gravity = Gravity.CENTER; setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END
@@ -415,7 +472,7 @@ object Ui {
     fun sheet(a: Activity, title: String, full: Boolean = false, build: (LinearLayout, Dialog) -> Unit): Sheet {
         val dlg = Dialog(a)
         dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
-        val outer = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 24)) }
+        val outer = Pour(a, PANE, dp(a, 32).toFloat()).apply { setPadding(dp(a, 16), dp(a, 8), dp(a, 16), dp(a, 24)) }
         outer.addView(View(a).apply { background = round(a, 0x59FFFFFF, 3); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
             LinearLayout.LayoutParams(dp(a, 36), dp(a, 5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(a, 8) })
         // title stays centred: same-width boxes on both sides ("Done" on the end side, as in iOS)
@@ -436,22 +493,16 @@ object Ui {
         outer.addView(MaxScroll(a, maxH - dp(a, 93)).apply { addView(col); isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(dp(a, 28)) }, // a cut list fades out instead of ending on a hard line
             LinearLayout.LayoutParams(-1, if (full) 0 else -2, if (full) 1f else 0f))
-        val corner = dp(a, 28).toFloat()
-        val radii = FloatArray(8) { i -> if (i < 4) corner else 0f }
-        // glass: the rim and sheen sit on the content; the window keeps a plain rounded shape so the system blur follows its corners
-        val blur = Build.VERSION.SDK_INT >= 31 && a.windowManager.isCrossWindowBlurEnabled
-        outer.background = GlassDrawable(a.resources.displayMetrics.density, Color.TRANSPARENT, radii, a.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
         dlg.setContentView(outer)
         dlg.window?.apply {
-            // without system blur (battery saver, older Android) the glass is nearly opaque so text stays readable
-            setBackgroundDrawable(GradientDrawable().apply { setColor(if (!blur) 0xF5141B2E.toInt() else SHEET); cornerRadii = radii })
-            setGravity(Gravity.BOTTOM)
-            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, if (full) maxH else ViewGroup.LayoutParams.WRAP_CONTENT)
-            setWindowAnimations(android.R.style.Animation_InputMethod)
-            setDimAmount(0.45f)
+            // the pane is the sheet's own (Pour): the window is see-through and floats clear of the edges, no wider than a phone
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            setLayout(minOf(a.resources.displayMetrics.widthPixels - dp(a, 16), dp(a, 600)), if (full) maxH else ViewGroup.LayoutParams.WRAP_CONTENT)
+            attributes = attributes.also { it.y = dp(a, 8) }
+            setWindowAnimations(R.style.AibSheet)
+            setDimAmount(0.4f)
             if (Build.VERSION.SDK_INT >= 31) { addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND); attributes = attributes.also { it.blurBehindRadius = dp(a, 18) } }
-            // frosted sheet: the system compositor blurs what is under the sheet itself (only while a sheet is open)
-            if (blur) setBackgroundBlurRadius(dp(a, 40))
         }
         return Sheet(dlg, col, build)
     }

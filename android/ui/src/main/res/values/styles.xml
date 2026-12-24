@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AibSheet">
+        <item name="android:windowEnterAnimation">@anim/aib_sheet_in</item>
+        <item name="android:windowExitAnimation">@anim/aib_sheet_out</item>
+    </style>
+</resources>

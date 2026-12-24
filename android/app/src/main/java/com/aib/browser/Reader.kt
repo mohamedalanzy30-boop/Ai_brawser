@@ -156,23 +156,30 @@ internal object Reader {
     private fun safePage(s: String) = safeUrl(s, 4_000) != null
 
     /* ---------------- the page ---------------- */
-    private const val STYLE = ":root{--fs:18px;--bg:#0F1525;--fg:#E8ECF4;--sec:#9AA6BF;--rim:rgba(255,255,255,.16);--link:#3DA5F0;--card:rgba(255,255,255,.07)}" +
-        ":root[data-t=l]{--bg:#FFFFFF;--fg:#1B1F2A;--sec:#566073;--rim:rgba(0,0,0,.16);--link:#0A6CD6;--card:rgba(0,0,0,.05)}" +
-        ":root[data-t=s]{--bg:#F4ECD8;--fg:#3A3226;--sec:#74664F;--rim:rgba(58,50,38,.22);--link:#8A4B12;--card:rgba(58,50,38,.07)}" +
+    // --glass, --hi and --lo: the bar's drop, its lit rim and its far edge; [data-t=s] is the paper and ink of the PDF app's reading sheet
+    private const val STYLE = ":root{--fs:18px;--bg:#0F1525;--fg:#E8ECF4;--sec:#9AA6BF;--rim:rgba(255,255,255,.16);--link:#7CC4FF;--card:rgba(255,255,255,.07);--glass:rgba(24,33,58,.72);--hi:rgba(255,255,255,.75);--lo:rgba(255,255,255,.3)}" +
+        ":root[data-t=l]{--bg:#FFFFFF;--fg:#1B1F2A;--sec:#566073;--rim:rgba(0,0,0,.16);--link:#0A5CB8;--card:rgba(0,0,0,.05);--glass:rgba(238,242,250,.76);--hi:#FFFFFF;--lo:rgba(40,60,110,.3)}" +
+        ":root[data-t=s]{--bg:#F4ECDB;--fg:#2B2723;--sec:#625540;--rim:rgba(58,50,38,.22);--link:#8A4B12;--card:rgba(58,50,38,.07);--glass:rgba(251,245,232,.76);--hi:#FFFFFF;--lo:rgba(90,66,30,.36)}" +
         "*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}" +
         "body{margin:0;background:var(--bg);color:var(--fg);font:var(--fs)/1.9 system-ui,'Noto Naskh Arabic',sans-serif}" +
-        ".bar{position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:center;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--rim);font:15px/1.2 system-ui,sans-serif}" +
-        ".bar a,.bar button{min-width:48px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;padding:0 14px;border-radius:14px;border:1px solid var(--rim);" +
-        "background:var(--card);color:var(--fg);font:inherit;text-decoration:none}.bar a{margin-inline-end:auto;color:var(--link)}" +
+        "body::before{content:'';position:fixed;inset:0 0 auto;height:36px;z-index:1;pointer-events:none;background:linear-gradient(var(--bg) 25%,transparent)}" + // no slivers of text above the bar
+        ".bar{position:sticky;top:8px;z-index:2;max-width:40rem;margin:8px auto 0;width:calc(100% - 20px);display:flex;gap:4px;align-items:center;padding:5px;border-radius:30px;font:15px/1.2 system-ui,sans-serif;" +
+        "background:var(--glass);-webkit-backdrop-filter:blur(12px) saturate(1.35);backdrop-filter:blur(12px) saturate(1.35);box-shadow:0 10px 24px -12px rgba(0,0,0,.5),inset 2px 2px 4px -3px rgba(61,165,240,.7),inset -2px -2px 4px -3px rgba(155,107,242,.8)}" +
+        ".bar::before{content:'';position:absolute;inset:0;padding:1.2px;border-radius:inherit;pointer-events:none;background:linear-gradient(140deg,var(--hi),transparent 34%,transparent 64%,var(--lo));" +
+        "-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}" +
+        ".bar a,.bar button{min-width:52px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;padding:0 14px;border-radius:25px;border:0;" +
+        "background:none;color:var(--fg);font:inherit;font-weight:600;text-decoration:none;-webkit-tap-highlight-color:transparent;transition:transform .5s cubic-bezier(.2,.9,.3,1.25),background-color .3s}" +
+        ".bar a:active,.bar button:active{transform:scale(1.08);background:var(--rim);transition-duration:.08s}.bar a{margin-inline-end:auto;color:var(--link)}.bar button{direction:ltr}.bar svg{width:22px;height:22px}" +
+        ":focus-visible{outline:3px solid var(--link);outline-offset:2px}@media (prefers-reduced-motion:reduce){.bar a,.bar button{transition:none}}" +
         "main{max-width:40rem;margin:0 auto;padding:12px 18px 96px}h1{font-size:1.5em;line-height:1.45;margin:.7em 0 .15em}" +
         ".site{color:var(--sec);font-size:.8em;margin-bottom:1.4em}p{margin:0 0 1em;overflow-wrap:anywhere}" +
         "h2,h3,h4{line-height:1.5;margin:1.5em 0 .5em}h2{font-size:1.3em}h3{font-size:1.15em}h4{font-size:1em}" +
         "blockquote{margin:1em 0;padding:.1em 1em;border-inline-start:3px solid var(--link);color:var(--sec)}blockquote p{margin:.5em 0}" +
-        "pre{overflow-x:auto;background:var(--card);padding:12px;border-radius:10px;font:.8em/1.5 ui-monospace,monospace;text-align:left;margin:1em 0}" +
-        "img{max-width:100%;height:auto;display:block;margin:1em auto;border-radius:8px}.cap{color:var(--sec);font-size:.8em;text-align:center;margin:-.4em 0 1.2em;line-height:1.6}" +
+        "pre{overflow-x:auto;background:var(--card);padding:14px;border-radius:16px;font:.8em/1.5 ui-monospace,monospace;text-align:left;margin:1em 0}" +
+        "img{max-width:100%;height:auto;display:block;margin:1em auto;border-radius:16px}.cap{color:var(--sec);font-size:.8em;text-align:center;margin:-.4em 0 1.2em;line-height:1.6}" +
         "ul,ol{padding-inline-start:1.5em;margin:0 0 1em}li{margin:.3em 0;overflow-wrap:anywhere}.tw{overflow-x:auto;margin:1em 0}" +
         "table{border-collapse:collapse;font-size:.9em;line-height:1.6}td{border:1px solid var(--rim);padding:6px 10px;vertical-align:top}tr:first-child td{font-weight:600;background:var(--card)}" +
-        ".gone{padding:48px 20px;text-align:center;color:var(--sec)}"
+        ".gone{width:calc(100% - 36px);max-width:26rem;margin:12vh auto 0;padding:32px 24px;text-align:center;color:var(--fg);border-radius:28px;border:1px solid var(--rim);background:var(--card)}"
 
     private const val SCRIPT = "(function(){var r=document.documentElement,k='aibReader',z=18,t='d',s=null;" +
         "try{s=localStorage;z=+s.getItem(k+'Size')||18;t=s.getItem(k+'Theme')||'d'}catch(e){}" +
@@ -196,7 +203,7 @@ internal object Reader {
         sb.append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${esc(a.title)}</title><style>$STYLE</style><script>$SCRIPT</script></head><body>")
         sb.append("<div class=\"bar\" lang=\"ar\" dir=\"rtl\"><a href=\"${esc(a.origin)}\" rel=\"noreferrer\">الصفحة الأصلية</a>")
         sb.append("<button type=\"button\" data-act=\"-\" aria-label=\"تصغير الخط\">A−</button><button type=\"button\" data-act=\"+\" aria-label=\"تكبير الخط\">A+</button>")
-        sb.append("<button type=\"button\" data-act=\"t\" aria-label=\"تغيير المظهر: داكن أو فاتح أو ورقي\">◐</button></div><main>")
+        sb.append("<button type=\"button\" data-act=\"t\" aria-label=\"تغيير المظهر: داكن أو فاتح أو ورقي\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"8.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><path d=\"M12 3.5a8.5 8.5 0 0 1 0 17Z\" fill=\"currentColor\"/></svg></button></div><main>")
         sb.append("<h1 dir=\"auto\">${esc(a.title)}</h1><div class=\"site\" dir=\"ltr\">${esc(Uri.parse(a.origin).host?.removePrefix("www.") ?: "")}</div>")
         for (b in a.blocks) when (b) {
             is Block.Text -> when (b.kind) {

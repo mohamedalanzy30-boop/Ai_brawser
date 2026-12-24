@@ -58,16 +58,25 @@ class MainActivity : Activity() {
     internal lateinit var web: WebView
     internal lateinit var tabs: TabManager
     internal lateinit var tabBtn: TextView
-    internal lateinit var starBtn: ImageView
+    internal lateinit var tabsBox: FrameLayout
     /** the bar's buttons exist (only this class can ask a lateinit property: TabActions) */
     internal val tabBtnReady get() = ::tabBtn.isInitialized
-    internal val starBtnReady get() = ::starBtn.isInitialized
     internal lateinit var siteBtn: ImageView
     internal lateinit var refresher: SwipeRefreshLayout
     internal lateinit var content: FrameLayout
     internal lateinit var bottomBar: LinearLayout
     internal lateinit var column: LinearLayout
-    /** Glass look only: the small floating address capsule shown while the bar is tucked away. */
+    /** the page under the bar, the glass over it, and the bar's drops (AddressBar.kt) */
+    internal lateinit var stage: GlassStage
+    internal lateinit var glass: GlassLayer
+    internal lateinit var pillDrop: Drop
+    internal lateinit var aiDrop: Drop
+    internal var sideDrops = emptyList<Drop>()
+    /** the page behind the bar is light: light glass, dark writing */
+    internal var barLite = false
+    internal val pageLook = Runnable { readPageBehindBar() }
+    internal val barGone = Runnable { if (barCollapsed) bottomBar.visibility = View.INVISIBLE }
+    /** the small address capsule shown while the bar is tucked away */
     internal var miniBar: TextView? = null
     internal var barCollapsed = false
     internal var insetBottom = 0
@@ -85,7 +94,7 @@ class MainActivity : Activity() {
     internal lateinit var urlEdit: EditText
     internal lateinit var progress: ProgressBar
     internal lateinit var backBtn: ImageView
-    internal lateinit var fwdBtn: ImageView
+    internal lateinit var reloadBtn: ImageView
     internal lateinit var aiBtn: ImageView
     internal lateinit var clearBtn: ImageView
     internal var customView: View? = null
@@ -127,7 +136,7 @@ class MainActivity : Activity() {
         "enabled" to true, "neural" to true, "tone" to true, "images" to true,
         "autoNative" to true, "gestures" to false, "brightness" to false,
         "adblock" to true, "popups" to true, "blockNotice" to false, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
-        "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false,
+        "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false, "liveGlass" to true,
         "clearHistoryOnExit" to false, "clearTabsOnExit" to false, "clearResumeOnExit" to false, // «مسح عند الخروج» (ExitClear.kt; clearOnExit: site data)
         "updateCheck" to true // once a day: is a newer `latest` build published? (UpdateCheck.kt; Settings > حول)
     )
@@ -300,7 +309,10 @@ class MainActivity : Activity() {
     internal fun touchedWithin(ms: Long) = android.os.SystemClock.uptimeMillis() - lastTouchAt <= ms
     /** The finger touched the screen at or after [t] (uptime ms). */
     internal fun touchedSince(t: Long) = lastTouchAt >= t
+    /** turned round: the bar has more room or less for the address */
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); if (urlEdit.visibility != View.VISIBLE) showAddress(web.url) }
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        Ui.touched(ev)
         if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN || ev.actionMasked == android.view.MotionEvent.ACTION_UP) lastTouchAt = android.os.SystemClock.uptimeMillis()
         return super.dispatchTouchEvent(ev)
     }
@@ -337,8 +349,9 @@ class MainActivity : Activity() {
     override fun onUserLeaveHint() { super.onUserLeaveHint(); if (android.os.Build.VERSION.SDK_INT < 31 && videoPlaying) enterPip() }
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, newConfig)
-        bottomBar.visibility = if (inPip || barCollapsed) View.GONE else View.VISIBLE
-        miniBar?.visibility = if (!inPip && barCollapsed) View.VISIBLE else View.GONE
+        bottomBar.visibility = if (inPip || barCollapsed) View.INVISIBLE else View.VISIBLE
+        miniBar?.visibility = if (!inPip && barCollapsed) View.VISIBLE else View.INVISIBLE
+        glass.visibility = if (inPip) View.INVISIBLE else View.VISIBLE; updateGlass()
         if (inPip) content.setPadding(0, 0, 0, 0) else content.requestApplyInsets()
         web.evaluateJavascript("window.__aibPip&&window.__aibPip($inPip)", null)
     }
@@ -517,7 +530,8 @@ class MainActivity : Activity() {
             setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 || customView != null || !pullOk }
         }
         column.addView(refresher, LinearLayout.LayoutParams(-1, 0, 1f))
-        content.addView(column, FrameLayout.LayoutParams(-1, -1))
+        stage = GlassStage(this).apply { addView(column, FrameLayout.LayoutParams(-1, -1)) }
+        content.addView(stage, FrameLayout.LayoutParams(-1, -1))
         bottomBar = buildBottomBar()
         attachBar()
         proxy.updateIndicator()
@@ -657,6 +671,7 @@ class MainActivity : Activity() {
         var run = 0
         w.setOnScrollChangeListener { _, _, y, _, oy ->
             if (miniBar == null || w !== web) return@setOnScrollChangeListener
+            lookAtPage()
             val dy = y - oy
             run = if ((dy > 0) == (run > 0)) run + dy else dy
             if (y <= 0 || run < -dp(40)) setBarCollapsed(false) else if (run > dp(56) && y > dp(120)) setBarCollapsed(true)
@@ -778,6 +793,7 @@ class MainActivity : Activity() {
         customView?.let { content.removeView(it) }
         customView = null
         customCallback?.onCustomViewHidden(); customCallback = null
+        updateGlass()
         Ui.immersive(window, false)
         window.attributes = window.attributes.also { it.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -915,7 +931,7 @@ class MainActivity : Activity() {
         val line = "trim level $level: free ${mi.availMem shr 20} of ${mi.totalMem shr 20} MB (low=${mi.lowMemory}), live pages $before -> ${tabs.liveViews().size}, ${if (resumed) "on screen" else "in background"}"
         addLog("[AIB] $line"); ExitReport.noteMemory(line)
     }
-    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this; playerOpen() } // (playerOpen: a film closed without a result frees the player here) // (two browser screens: the one in front)
+    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this; playerOpen(); updateGlass(); lookAtPage() } // (playerOpen: a film closed without a result frees the player here) // (two browser screens: the one in front)
     override fun onPause() { resumed = false; pausedAt = android.os.SystemClock.elapsedRealtime(); ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { ui.removeCallbacks(updateTask); saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
          if (exitClearOn() && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
