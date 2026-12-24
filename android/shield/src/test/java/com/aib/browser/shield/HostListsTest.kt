@@ -90,6 +90,24 @@ class HostListsTest {
         assertTrue(HostLists.updateIsComplete(3, 20001, 40000))
     }
 
+    /** the set the lists are kept in answers exactly as a HashSet does, also when it grows and with names that are not hosts */
+    @Test fun theStoredSetAnswersLikeAHashSet() {
+        val r = java.util.Random(7)
+        fun name() = buildString { repeat(1 + r.nextInt(3)) { repeat(1 + r.nextInt(6)) { append("abcdefghijklmnopqrstuvwxyz0123456789-é ".random(kotlin.random.Random(r.nextLong()))) }; append('.') } }.dropLast(1)
+        val names = List(60_000) { name() }.filter { it.isNotBlank() }
+        val expected = names.toHashSet(); val set = HostLists.hostSet(names.asSequence())
+        assertEquals(expected.size, set.size); assertEquals(expected, set.toHashSet()); assertTrue(expected == set && set == expected)
+        for (n in names) assertTrue(n, n in set)
+        repeat(60_000) { val n = name(); assertEquals(n, n in expected, n in set) }
+        // a piece of a name, two names together, nothing
+        val two = HostLists.hostSet(sequenceOf("ads.example.com", "b.com"))
+        for (n in listOf("ads.example", "example.com", "s.example.com", "ads.example.com\nb.com", "ads.example.com\n", "", "b.co", "b.comm")) assertFalse(n, n in two)
+        assertEquals(listOf("ads.example.com", "b.com"), two.toList())
+        val none = HostLists.hostSet(emptySequence())
+        assertTrue(none.isEmpty() && none.toList().isEmpty()); assertFalse("a.com" in none); assertFalse("" in none)
+        assertFalse(HostLists.inList(none, "a.com"))
+    }
+
     /** plan 5.6: a list source over 30 MB, or one that would take the hosts past the limit, is left out whole */
     @Test fun aSourceOverTheLimitsIsLeftOutWhole() {
         fun src(s: String) = s.byteInputStream()

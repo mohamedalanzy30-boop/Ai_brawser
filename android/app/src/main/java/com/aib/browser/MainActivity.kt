@@ -777,16 +777,11 @@ class MainActivity : Activity() {
     }
 
     internal fun go(input: String) {
-        val t = input.trim()
+        val t = AddressText.clean(input)
         if (t.isEmpty()) return
-        val url = when {
-            t.startsWith("http://") || t.startsWith("https://") -> t
-            // typed without a scheme ("neverssl.com", "192.168.1.1"): with protection on it is upgraded in load() like any http
-            // address, so a site without working https still opens (http fallback); without it, https as before
-            t.contains(".") && !t.contains(" ") -> if (on("protect")) "http://$t" else "https://$t"
-            else -> engineSearch[engine()] + java.net.URLEncoder.encode(t, "UTF-8")
-        }
-        load(url)
+        // typed without a scheme ("neverssl.com", "192.168.1.1"): with protection on it is upgraded in load() like any http
+        // address, so a site without working https still opens (http fallback); without it, https as before
+        load(AddressText.address(t, if (on("protect")) "http" else "https") ?: (engineSearch[engine()] + java.net.URLEncoder.encode(t, "UTF-8")))
     }
 
     internal fun exitFullscreen() {

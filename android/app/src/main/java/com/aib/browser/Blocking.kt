@@ -59,7 +59,7 @@ internal fun MainActivity.updateLists(manual: Boolean) {
             val tmp = java.io.File(filesDir, "adhosts.tmp")
             tmp.bufferedWriter().use { w -> for (d in set) { w.write(d); w.write("\n") } }
             tmp.renameTo(updatedList)
-            adHosts = set; prefs.edit().putLong("listsAt", System.currentTimeMillis()).apply()
+            adHosts = HostLists.hostSet(set.asSequence()); prefs.edit().putLong("listsAt", System.currentTimeMillis()).apply()
         } catch (e: Exception) { addLog("[AIB] list save failed: $e") }
         addLog("[AIB] block lists ${if (good) "updated" else "not updated"}: ${set.size} hosts from $ok/${listSources.size} sources")
         updating = false

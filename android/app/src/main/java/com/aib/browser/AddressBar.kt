@@ -302,7 +302,7 @@ internal fun MainActivity.placeSuggestions() {
  * contain every typed word (most visited first). Untouched address of a page: copy or share it. All on the phone.
  */
 internal fun MainActivity.updateSuggestions(typed: String) {
-    val q = typed.trim()
+    val q = AddressText.clean(typed)
     val page = web.url?.takeIf { isWebPage(it) }
     if (q.isEmpty() && page == null) { hideSuggestions(); return }
     val box = suggestBox ?: LinearLayout(this).apply {
@@ -341,22 +341,20 @@ internal fun MainActivity.updateSuggestions(typed: String) {
         r.addView(Ui.icon(this, R.drawable.ic_share, Ui.ACTION, "مشاركة الرابط") { endEdit(); shareText(web.title ?: host, p) }, LinearLayout.LayoutParams(dp(44), dp(44)))
         return
     }
-    val looksUrl = (q.contains(".") || q.startsWith("localhost")) && !q.contains(" ")
-    if (looksUrl) {
-        val host = Uri.parse(if (q.contains("://")) q else "https://$q").host ?: q
+    val address = AddressText.address(q, "https") // the same decision as go()
+    if (address != null) {
+        val host = Uri.parse(address).host ?: q
         row(Ui.badge(this, host), q, "فتح الموقع", "فتح $q") { go(q); endEdit() }
     } else row(glyph(R.drawable.ic_find, Ui.LABEL), q, "بحث في ${engineLabels[engine()]}", "بحث عن $q") { go(q); endEdit() }
-    val words = q.lowercase().split(' ').filter { it.isNotBlank() }
     val seen = HashSet<String>()
-    val marks = Bookmarks.load(this).items.filter { b -> words.all { b.url.lowercase().contains(it) || b.title.lowercase().contains(it) } }.take(2)
-    for (b in marks) {
-        if (box.childCount >= maxRows || !seen.add(hist.pageKey(b.url))) continue
+    for (b in Bookmarks.load(this).suggest(q, 2)) {
+        if (box.childCount >= maxRows || !seen.add(hist.suggestKey(b.url))) continue
         val host = Uri.parse(b.url).host?.removePrefix("www.") ?: ""
         row(glyph(R.drawable.ic_star_fill, Ui.LINK), b.title.ifBlank { host }, host, "إشارة مرجعية: ${b.title.ifBlank { host }}") { load(b.url); endEdit() }
     }
     for (p in hist.suggest(q, 6)) {
         if (box.childCount >= maxRows) break
-        if (!seen.add(hist.pageKey(p.url))) continue
+        if (!seen.add(hist.suggestKey(p.url))) continue
         row(Ui.badge(this, p.host), p.title, p.host, "من السجل: ${p.title}") { load(p.url); endEdit() }
     }
 }

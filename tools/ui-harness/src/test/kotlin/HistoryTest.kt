@@ -147,7 +147,7 @@ class HistoryTest {
     @Test fun theFileIsWholeAtEveryMoment() {
         val h = saved(*Array(1400) { Saved("https://e.example/$it", "A page with a title long enough to fill the file", 2000L - it) })
         val f = File(tmp.root, "history.json"); var written = 0; val until = System.currentTimeMillis() + 20_000
-        for (i in 0 until 60) h.record("https://new.example/$i", "New", noAds)
+        for (i in 0 until 60) h.record("https://new.example/$i", "New $i", noAds)
         while (written < 1460 && System.currentTimeMillis() < until) written = JSONArray(f.readText()).length() // (throws on half a list)
         assertEquals(1460, written)
     }
