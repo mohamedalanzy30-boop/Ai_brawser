@@ -55,15 +55,11 @@ internal fun MainActivity.buildBottomBar(): LinearLayout {
         inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
         setOnEditorActionListener { _, _, _ -> ActionLog.run("فتح العنوان") { go(text.toString()); endEdit() }; true }
         setOnFocusChangeListener { _, f -> if (!f) endEdit() }
-        addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(e: android.text.Editable?) {
-                if (visibility != View.VISIBLE) return
-                clearBtn.visibility = if (e.isNullOrEmpty()) View.GONE else View.VISIBLE
-                updateSuggestions(e?.toString() ?: "")
-            }
-            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
-            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
-        })
+        Ui.onText(this) { t ->
+            if (visibility != View.VISIBLE) return@onText
+            clearBtn.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
+            updateSuggestions(t)
+        }
     }
     clearBtn = Ui.icon(this, R.drawable.ic_clear, barInk2, "مسح النص") { urlEdit.setText("") }.apply { visibility = View.GONE }
     progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -367,11 +363,7 @@ internal fun MainActivity.showFind() {
         setSingleLine(); hint = "بحث في الصفحة"; setHintTextColor(Ui.SECONDARY); setTextColor(Ui.LABEL); textSize = 16f; background = null
         textDirection = View.TEXT_DIRECTION_FIRST_STRONG; imeOptions = EditorInfo.IME_ACTION_SEARCH
         setOnEditorActionListener { _, _, _ -> web.findNext(true); true }
-        addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(e: android.text.Editable?) { val t = e?.toString() ?: ""; if (t.isEmpty()) { web.clearMatches(); count.text = "" } else web.findAllAsync(t) }
-            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
-            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
-        })
+        Ui.onText(this) { t -> if (t.isEmpty()) { web.clearMatches(); count.text = "" } else web.findAllAsync(t) }
     }
     web.setFindListener { active, total, done -> if (done) { count.text = if (total == 0) "0/0" else "${active + 1}/$total"; count.contentDescription = if (total == 0) "لا نتائج" else "${active + 1} من $total" } }
     val bar = LinearLayout(this).apply {

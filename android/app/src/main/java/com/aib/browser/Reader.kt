@@ -3,7 +3,6 @@ package com.aib.browser
 import android.net.Uri
 import android.text.TextUtils
 import android.webkit.WebResourceResponse
-import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.security.MessageDigest
