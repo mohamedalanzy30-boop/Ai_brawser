@@ -665,6 +665,22 @@ expect(not s3[1] and len(s3[2]) == 1, "an ANR while the emulator was dying is to
 expect(len(scan((FILL + ANR, FILL + ANR, False))[1]) == 1, "the log read twice gives one ANR, not two")
 expect(scan(("", "", True), (FILL, "", False)) is None, "an emulator without a log: «could not be read», not «no crash»")
 
+# a crash in native code writes no «FATAL EXCEPTION»: libc's line and the tombstone of crash_dump
+SIGNAL = f"12-20 04:00:03.000 F/libc    (77): Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid 80 (RenderThread), pid 77 ({t.PKG})\n"
+TOMB = ("12-20 04:00:03.100 F/DEBUG   (90): *** *** *** ***\n"
+        f"12-20 04:00:03.100 F/DEBUG   (90): pid: 77, tid: 80, name: RenderThread  >>> {t.PKG} <<<\n"
+        "12-20 04:00:03.100 F/DEBUG   (90): backtrace:\n"
+        "12-20 04:00:03.100 F/DEBUG   (90):       #00 pc 0000 /system/lib64/libhwui.so (boom)\n")
+scan((FILL, SIGNAL + FILL + TOMB, False))
+n = t.native_crashes()
+expect(len(n) == 1 and "RenderThread" in n[0] and "libhwui.so (boom)" in n[0], "a native crash of the app is found, with its thread and backtrace")
+scan((FILL, SIGNAL.replace(t.PKG, "com.other.app") + TOMB.replace(t.PKG, "com.other.app"), False))
+expect(t.native_crashes() == [], "another app's native crash is not ours")
+scan((FILL, SIGNAL, False))
+expect(len(t.native_crashes()) == 1, "without a tombstone, libc's line alone still reports it")
+scan((SIGNAL + TOMB, SIGNAL + TOMB, False))
+expect(len(t.native_crashes()) == 1, "the log read twice gives one native crash, not two")
+
 
 print("ALL OK" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

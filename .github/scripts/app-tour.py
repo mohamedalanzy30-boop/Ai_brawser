@@ -2260,6 +2260,23 @@ def crash_scan():
         aside += re.findall(pat, after)
     return tuple(list(dict.fromkeys(x)) for x in (mine, anr, aside))
 
+def native_crashes():
+    """The app's crashes in native code, from the same logs: they write no «FATAL EXCEPTION», only libc's «Fatal signal» line and
+    crash_dump's tombstone (tag DEBUG)."""
+    found = {}
+    for i, entry in enumerate(LOGS):
+        with open(entry["path"], "rb") as f:
+            lines = f.read().decode("utf-8", "replace").splitlines()
+        for n, line in enumerate(lines):
+            m = re.search(r"Fatal signal .* pid (\d+) \(%s\)" % re.escape(PKG), line)
+            if m:
+                found.setdefault((i, m[1]), {"signal": line, "tomb": []})["signal"] = line
+            m = re.search(r"pid: (\d+), tid: .*>>> %s <<<" % re.escape(PKG), line)
+            if m:
+                crash = found.setdefault((i, m[1]), {"signal": "", "tomb": []})
+                crash["tomb"] = crash["tomb"] or [x for x in lines[n:n + 120] if "DEBUG" in x][:60]
+    return ["\n".join(([c["signal"]] if c["signal"] else []) + c["tomb"]) for c in found.values()]
+
 # ----------------------------------------------------------------------------------------------------------------- main
 
 
@@ -2426,6 +2443,14 @@ def report(gone):
             RESULTS.append(("No crash and no freeze in the whole tour", "PASS", "no FATAL EXCEPTION or ANR for the app in logcat", 0))
         for c in mine:
             log("----- crash -----\n" + c)
+        natives = native_crashes()
+        if natives:
+            # reported, not failed: every tour since run 163 at least has one, on main too, and failing would hold back releases
+            what = [x for x in natives[0].splitlines() if "Fatal signal" in x or ">>>" in x or "#00 pc" in x]
+            RESULTS.append(("A crash of the app in native code", "INFO", f"{len(natives)}: " + " / ".join(x[-130:] for x in what[:3]), 0))
+            log(f"::warning::App tour: {len(natives)} crash(es) of the app in native code")
+        for c in natives:
+            log("----- native crash -----\n" + c)
 
     lines = ["| | Check | Result |", "|---|---|---|"]
     for r in RESULTS:
