@@ -184,8 +184,13 @@ class PlayerActivity : Activity() {
     }
     /** the status line's latest words; written on the view only while the buttons are up (the pipeline says them twice a second) */
     private var said = ""
+    /** why a film is silent: its own line, or the pipeline's next words would replace it half a second later */
+    private var soundNote = ""
     private fun say(s: String) { said = s; if (controls.visibility == View.VISIBLE) showStatus() }
-    private fun showStatus() { setIfNew(status, said); status.visibility = if (said.isEmpty()) View.GONE else View.VISIBLE; glow(com.aib.media.SrPolicy.neural(said)) }
+    private fun showStatus() {
+        val line = listOf(soundNote, said).filter { it.isNotEmpty() }.joinToString("\n")
+        setIfNew(status, line); status.visibility = if (line.isEmpty()) View.GONE else View.VISIBLE; glow(com.aib.media.SrPolicy.neural(said))
+    }
     /** the AI button in the logo's colours only while a model draws the film */
     private fun glow(on: Boolean) {
         if (on == (aiBtn.background != null)) return
@@ -481,10 +486,11 @@ class PlayerActivity : Activity() {
                 audioBtn.visibility = if (choices.size >= 2) View.VISIBLE else View.GONE
                 choices.firstOrNull { it.playing }?.let { audioBtn.text = it.short; audioBtn.contentDescription = "مسار الصوت: ${it.name}" }
                 if (choices.size >= 2) addLog("[player] audio choices ${choices.size}: ${choices.joinToString { (it.language ?: "?") + if (it.playing) "*" else "" }}")
-                if (audio.isNotEmpty() && audio.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) {
-                    val mime = audio.first().getTrackFormat(0).sampleMimeType?.substringAfter('/') ?: "?"
-                    say("صوت هذا الفيلم ($mime) غير مدعوم في هذا الهاتف: يعمل بلا صوت")
-                    ActionLog.problem(ActionLog.Kind.FAIL, "صوت", "لا يوجد مفكّك صوت لـ $mime في هذا الهاتف")
+                val mime = if (audio.isNotEmpty() && audio.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) audio.first().getTrackFormat(0).sampleMimeType?.substringAfter('/') ?: "?" else null
+                val note = mime?.let { "صوت هذا الفيلم ($it) غير مدعوم في هذا الهاتف: يعمل بلا صوت" } ?: ""
+                if (note != soundNote) {
+                    soundNote = note; if (controls.visibility == View.VISIBLE) showStatus()
+                    if (mime != null) ActionLog.problem(ActionLog.Kind.FAIL, "صوت", "لا يوجد مفكّك صوت لـ $mime في هذا الهاتف")
                 }
             }
             // the page's time in a live stream means nothing here: past this player's window it waited for that second until it gave up

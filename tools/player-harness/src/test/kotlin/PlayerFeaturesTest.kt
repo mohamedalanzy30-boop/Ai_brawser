@@ -114,6 +114,16 @@ class PlayerFeaturesTest {
         assertTrue("it stayed", Player.until(8000) { pictures == 0 })
     }
 
+    /** A film whose sound this phone cannot decode plays silent: the line that says why stays under the pipeline's own words. */
+    @Test fun theSilentFilmKeepsItsReason() {
+        c = Player.open(url = File(javaClass.getResource("/ac3-film.mp4")!!.toURI()).toURI().toString())
+        assertTrue("the film did not play", Player.until { player.isPlaying })
+        val status = button("status")
+        assertTrue("never said: ${status.text}", Player.until(8000) { "غير مدعوم" in status.text })
+        Player.call(a, "say", "640×360  AI مطفأ") // what the pipeline says twice a second
+        assertTrue("${status.text}", "غير مدعوم" in status.text && "AI مطفأ" in status.text)
+    }
+
     @Test fun theSmallWindowHasAButton() {
         play(); named("نافذة مصغّرة").performClick()
         assertTrue(a.isInPictureInPictureMode)
