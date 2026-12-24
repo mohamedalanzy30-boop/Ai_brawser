@@ -565,7 +565,7 @@ class MainActivity : Activity() {
             val l = link ?: early
             when {
                 webTest != 0 -> go(webTestUrl)
-                restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks the start page)
+                restore != null -> openAddress(restore) // (a saved page opens as its file) renderer crash: reload that page (crash-loop guard picks the start page)
                 l != null -> openLinkAtStart(l)
                 safe -> openLinkAtStart(StartPage.URL)
                 !restoreSession() -> go(StartPage.URL)

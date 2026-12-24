@@ -91,4 +91,13 @@ class SessionTest {
         assertEquals("https://b.example/", tabs(again).list.cur()!!.url)
         assertEquals("https://b.example/", shown(App.web(again)))
     }
+
+    /** the page engine died on a saved page: it opens again as that file, not as words searched for */
+    @Test fun aSavedPageComesBackAsItsFileAfterARendererCrash() {
+        val f = File(app.filesDir, "saved/page.mht").apply { parentFile!!.mkdirs(); writeText("x") }
+        val url = android.net.Uri.fromFile(f).toString()
+        prefs.edit().putString("restoreUrl", url).commit()
+        val a = App.start(scripts = true).get()
+        assertEquals(url, shadowOf(App.web(a)).lastLoadedUrl)
+    }
 }
