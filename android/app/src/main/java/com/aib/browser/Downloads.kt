@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.webkit.CookieManager
+import android.webkit.WebView
 import android.widget.Toast
 import org.json.JSONObject
 
@@ -13,9 +14,13 @@ import org.json.JSONObject
 internal fun MainActivity.download(url: String, ua: String, disposition: String?, mime: String?) = download(url, ua, disposition, mime, isPrivate(web))
 
 /** [private]: from a private tab: its own cookies go with the request (none if it has none), never the browser's. */
-internal fun MainActivity.download(url: String, ua: String, disposition: String?, mime: String?, private: Boolean) {
+internal fun MainActivity.download(url: String, ua: String, disposition: String?, mime: String?, private: Boolean) = download(url, ua, disposition, mime, private, web)
+
+/** [from]: the page that started it, not always the one on screen (a tab left while its countdown ran): the file it made is
+ *  read there, and it is the one named as Referer. */
+internal fun MainActivity.download(url: String, ua: String, disposition: String?, mime: String?, private: Boolean, from: WebView) {
     if (url.startsWith("data:")) { saveDataUrl(url, disposition); return }
-    if (url.startsWith("blob:")) { saveBlob(url, disposition, mime); return }
+    if (url.startsWith("blob:")) { saveBlob(url, disposition, mime, from); return }
     if (!url.startsWith("http")) { ActionLog.problem(ActionLog.Kind.NOOP, "تحميل", "رابط لا يمكن تحميله: ${url.substringBefore(':')}:"); snack("لا يمكن تحميل هذا الملف"); return }
     // Android's DownloadManager fetches in a system process that cannot use the person's proxy: it would show the real address,
     // so with a proxy wanted it is not used (the page's own blob: / data: files above are written locally and still work)
@@ -23,14 +28,14 @@ internal fun MainActivity.download(url: String, ua: String, disposition: String?
     // Android 8-9: DownloadManager writes into the public Downloads folder only with the storage permission (every download
     // failed there); it is asked once and the download goes on when it is granted
     if (android.os.Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-        pendingDownload = { download(url, ua, disposition, mime, private) }
+        pendingDownload = { download(url, ua, disposition, mime, private, from) }
         requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), STORAGE_REQ); return
     }
     try {
         val name = android.webkit.URLUtil.guessFileName(url, disposition, mime)
         val r = android.app.DownloadManager.Request(Uri.parse(url))
             .addRequestHeader("User-Agent", ua).addRequestHeader("Cookie", (if (private) privateTabs.cookies() else CookieManager.getInstance())?.getCookie(url) ?: "")
-            .addRequestHeader("Referer", originOf(web.url) ?: "") // the page's origin, not its full address
+            .addRequestHeader("Referer", originOf(from.url) ?: "") // the page's origin, not its full address
             .setMimeType(mime).setTitle(name)
             .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name)
@@ -68,14 +73,14 @@ internal fun MainActivity.saveDataUrl(url: String, disposition: String?) = Threa
 /** blob: lives only inside the page: the page reads it and hands it over in pieces through the bridge, tied to a one-time key. */
 internal class BlobJob(val name: String, val mime: String) { var target: Saver.Target? = null; var bytes = 0L }
 
-internal fun MainActivity.saveBlob(url: String, disposition: String?, mime: String?) {
+internal fun MainActivity.saveBlob(url: String, disposition: String?, mime: String?, from: WebView) {
     val key = java.util.UUID.randomUUID().toString()
     blobJobs[key] = BlobJob(android.webkit.URLUtil.guessFileName(url, disposition, mime), mime ?: "")
     val js = "(async function(){var N=window.AIBNative,K=${JSONObject.quote(key)};try{var b=await (await fetch(${JSONObject.quote(url)})).blob();" +
         "N.blobStart(K,b.size,b.type||'');for(var o=0;o<b.size;o+=1572864){var d=await new Promise(function(ok,no){var f=new FileReader();" +
         "f.onload=function(){ok(f.result)};f.onerror=no;f.readAsDataURL(b.slice(o,o+1572864))});N.blobChunk(K,d.substring(d.indexOf(',')+1))}N.blobEnd(K,true)}" +
         "catch(e){N.blobEnd(K,false)}})()"
-    web.evaluateJavascript(js, null)
+    from.evaluateJavascript(js, null)
     ui.postDelayed({ blobJobs.remove(key)?.let { j -> j.target?.let { Saver.finish(this, it, false) }; if (j.target == null) downloadFailed(null) } }, 10 * 60_000L)
 }
 

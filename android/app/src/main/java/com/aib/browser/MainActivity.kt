@@ -722,7 +722,7 @@ class MainActivity : Activity() {
         applySite(w, null)
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         w.addJavascriptInterface(Bridge(this, w), "AIBNative")
-        w.setDownloadListener { url, ua, disposition, mime, _ -> download(url, ua, disposition, mime, isPrivate(w)) }
+        w.setDownloadListener { url, ua, disposition, mime, _ -> download(url, ua, disposition, mime, isPrivate(w), w) }
         w.webChromeClient = PageChrome(this, w)
         w.webViewClient = PageClient(this)
     }
