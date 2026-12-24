@@ -1926,6 +1926,15 @@ def proxy_all():
     return "PASS", msg
 
 
+def exported_backup():
+    """Is there a complete backup among the files the picker saved (the newest, when the check ran twice)?"""
+    text = sh('cat "$(ls -t /sdcard/Download/ai-browser-*.json | head -1)"')
+    try:
+        return json.loads(text).get("format") == "aib-backup"
+    except (ValueError, AttributeError):
+        return False
+
+
 @check("Export your data to a file, remove a bookmark, import it back")
 def export_import():
     settings("تصدير بياناتك إلى ملف", exact=True)
@@ -1937,10 +1946,11 @@ def export_import():
     if not save:
         raise Fail("the system save screen has no Save button: " + " | ".join(labels(nodes)[:15]))
     tap_xy(save[0].cx, save[0].cy)
-    saved = wait_for("حُفظت بياناتك", 10)
+    said = wait_for("حُفظت بياناتك", 10)
     shot("export done")
-    if not saved:
-        raise Fail("no «حُفظت بياناتك في الملف» after saving")
+    # the message lasts 4 s, and one screen read of a slow emulator can take longer: the saved file itself decides
+    if not exported_backup():
+        raise Fail("no complete backup file in Downloads after saving" + ("" if said else ", and no «حُفظت بياناتك في الملف»"))
     # remove the bookmark of the first page
     open_url(f"{BASE}/p/home", "/p/home")
     time.sleep(1)
@@ -1971,7 +1981,7 @@ def export_import():
     time.sleep(1)
     back_again = in_menu("إزالة من الإشارات المرجعية")
     if gone and back_again:
-        return "PASS", "exported, the bookmark removed, imported: the bookmark is back"
+        return "PASS", "exported, the bookmark removed, imported: the bookmark is back" + ("" if said else " (the «saved» message was gone before the screen was read)")
     raise Fail(f"bookmark removed before import: {gone}; back after import: {back_again}")
 
 

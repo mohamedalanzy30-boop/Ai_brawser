@@ -682,5 +682,21 @@ scan((SIGNAL + TOMB, SIGNAL + TOMB, False))
 expect(len(t.native_crashes()) == 1, "the log read twice gives one native crash, not two")
 
 
+def with_download(text, fn):
+    """fn() with a phone whose Downloads folder answers [text] for the newest backup"""
+    asked, real = [], t.sh
+    t.sh = lambda cmd, timeout=60: asked.append(cmd) or text
+    try:
+        return fn(), asked
+    finally:
+        t.sh = real
+
+
+found, asked = with_download('{"format":"aib-backup","version":1}', t.exported_backup)
+expect(found and "/sdcard/Download/ai-browser-*.json" in asked[0], "a complete backup in Downloads is found")
+expect(not any(with_download(x, t.exported_backup)[0] for x in ("", "cat: no such file", '{"format":"aib-backup"', '{"format":"other"}', "[1]")),
+       "no file, half a file or another file is not a backup")
+
+
 print("ALL OK" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)
