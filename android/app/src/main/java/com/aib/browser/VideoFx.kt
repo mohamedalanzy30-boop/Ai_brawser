@@ -13,6 +13,7 @@ internal object VideoFx {
         "تدرّجات بلا أشرطة",
         "فك التداخل (بث التلفاز، تلقائي)",
         "إزالة وميض الإضاءة (تلقائي)",
+        "تباين محلي (تفاصيل الظل والضوء)",
     )
     /** those that repair the picture and leave its look alone; the others are a matter of taste, or cost more */
     const val DEFAULT = 0b1111
