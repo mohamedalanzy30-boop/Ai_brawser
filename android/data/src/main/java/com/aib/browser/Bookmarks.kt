@@ -12,6 +12,12 @@ data class Bookmark(val url: String, val title: String, val ts: Long, val folder
 class BookmarkList(items: List<Bookmark> = emptyList()) {
     val items: List<Bookmark> = items.toList()
     fun contains(url: String?): Boolean = url != null && items.any { key(it.url) == key(url) }
+    private val texts by lazy { items.map { SearchText.page(it.url, it.title) } }
+    /** Address bar: the bookmarks that hold every typed word, the best match first, then the newest. */
+    fun suggest(q: String, n: Int): List<Bookmark> {
+        val query = SearchText.Query(q)
+        return items.indices.map { it to query.rank(texts[it]) }.filter { it.second > 0 }.sortedByDescending { it.second }.take(n).map { items[it.first] }
+    }
     /** Adds (or moves to the top with the new title). */
     fun add(url: String, title: String, now: Long = System.currentTimeMillis(), folder: String = ""): BookmarkList =
         BookmarkList(listOf(Bookmark(url, title.ifBlank { url }, now, folderName(folder))) + items.filter { key(it.url) != key(url) })
@@ -60,7 +66,13 @@ class BookmarkList(items: List<Bookmark> = emptyList()) {
 /** Kept on the phone only (SharedPreferences "bookmarks"). */
 object Bookmarks {
     private fun prefs(c: Context) = c.getSharedPreferences("bookmarks", Context.MODE_PRIVATE)
-    fun load(c: Context): BookmarkList = BookmarkList.fromJson(prefs(c).getString("items", null))
+    /** The list last read and the text it was read from: preferences give the same String until something is saved, and the address bar asks at every key. */
+    @Volatile private var last: Pair<String, BookmarkList>? = null
+    fun load(c: Context): BookmarkList {
+        val s = prefs(c).getString("items", null) ?: return BookmarkList()
+        last?.let { if (it.first === s) return it.second }
+        return BookmarkList.fromJson(s).also { last = s to it }
+    }
     fun save(c: Context, l: BookmarkList) { prefs(c).edit().putString("items", l.toJson()).apply() }
     /** Star tapped: adds the page, or removes it if it was there. Returns true if the page is now bookmarked. */
     fun toggle(c: Context, url: String, title: String): Boolean {

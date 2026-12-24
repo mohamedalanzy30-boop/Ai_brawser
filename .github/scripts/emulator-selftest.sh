@@ -117,6 +117,8 @@ for f in $FRAMES; do
 done
 grep -qE "^page .* inj=tap\+rtc\$" "$G" || wfail "the injection itself did not run in the page: $(grep '^page ' "$G" || echo 'no line')"
 grep -qx "ad blocked" "$G" || wfail "the ad request was not blocked: $(grep '^ad ' "$G" || echo 'no line')"
+# the bar's liquid glass is drawn by a shader this Android has to accept (refused: the app paints plain glass; webtest-guards.png shows it)
+grep -q 'AIBGlass.*shader ready' "$OUT/webtest-guards-logcat.txt" || wfail "the liquid glass shader: $(grep 'AIBGlass' "$OUT/webtest-guards-logcat.txt" | head -n 3 || true)"
 # with the guards left out the same page must see them missing in every frame, or the lines above prove nothing
 for f in $FRAMES; do
   grep -qE "^$f tap=no rtc=no policy=all( |\$)" "$N" || wfail "with the guards left out, $f did not show them missing: $(grep "^$f " "$N" || echo 'no line')"

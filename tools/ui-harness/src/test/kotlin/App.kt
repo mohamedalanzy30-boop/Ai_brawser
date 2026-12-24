@@ -22,6 +22,9 @@ object App {
      * their lazy holders get stand-in text before onCreate ([engine]: the engine's).
      */
     fun start(intent: Intent? = null, scripts: Boolean = false, engine: String = "/* engine */"): ActivityController<MainActivity> = Robolectric.buildActivity(MainActivity::class.java, intent).also {
+        // Robolectric's own frames move the clock by themselves (the springs of the bar took 54 s of it, past the proxy's 8 s limit):
+        // without real frames (LiquidGlassTest) the app runs with Android's animations switched off
+        if (!org.robolectric.shadows.ShadowChoreographer.isPaused()) android.animation.ValueAnimator::class.java.getDeclaredMethod("setDurationScale", Float::class.javaPrimitiveType).invoke(null, 0f)
         val a = it.get(); a.setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
         if (scripts) {
             set(a, "cookieJs\$delegate", lazyOf("/* cookies */")); set(a, "bundle\$delegate", lazyOf(engine))
@@ -74,4 +77,6 @@ object App {
     /** every text on screen (snackbars are views over the page) */
     fun texts(v: View): List<String> =
         if (v is ViewGroup) (0 until v.childCount).flatMap { texts(v.getChildAt(it)) } else listOfNotNull((v as? TextView)?.text?.toString())
+    /** what TalkBack calls everything inside [v] */
+    fun names(v: View): List<String> = listOfNotNull(v.contentDescription?.toString()) + if (v is ViewGroup) (0 until v.childCount).flatMap { names(v.getChildAt(it)) } else emptyList()
 }

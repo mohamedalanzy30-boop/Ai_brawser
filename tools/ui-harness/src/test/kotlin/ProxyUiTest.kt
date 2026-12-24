@@ -258,14 +258,14 @@ class ProxyUiTest {
     @Test fun theIndicatorShowsWhileAProxyIsWantedAndTurnsRedWhenItIsNotWorking() {
         stored(active = 1)
         val a = App.start(scripts = true).get(); val tag = a.proxyTag!!
-        assertEquals(View.VISIBLE, tag.visibility); assertEquals("وسيط 1", tag.text.toString()); assertEquals(Ui.AI, tag.currentTextColor)
+        assertEquals(View.VISIBLE, tag.visibility); assertEquals("وسيط 1", tag.text.toString()); assertEquals(Ui.GLASS_AI, tag.currentTextColor)
         assertTrue(tag.contentDescription.toString().contains("يعمل"))
         val lp = tag.layoutParams as android.widget.LinearLayout.LayoutParams
         assertTrue("start/end margins: the order follows the screen direction", lp.marginEnd > 0 && lp.marginStart == 0)
         assertTrue("before the lock and the address", (tag.parent as ViewGroup).indexOfChild(tag) == 0)
         WebViewFeature.supported.remove(WebViewFeature.PROXY_OVERRIDE)
         a.proxy.activate(ProxyNet.store(app()).slot(2).config!!); ShadowLooper.idleMainLooper()
-        assertEquals("وسيط 2", tag.text.toString()); assertEquals(Ui.RED, tag.currentTextColor)
+        assertEquals("وسيط 2", tag.text.toString()); assertEquals(Ui.GLASS_RED, tag.currentTextColor)
         assertTrue(tag.contentDescription.toString().contains("لا يعمل"))
         assertTrue("a tap on it opens the proxy sheet", tag.isClickable)
         tag.performClick(); ShadowLooper.idleMainLooper()
@@ -419,6 +419,34 @@ class ProxyUiTest {
         assertEquals(503, shadowOf(pw).webViewClient.shouldInterceptRequest(pw, App.req("https://x.example/"))!!.statusCode)
         App.call(a, "showPopup", pw)
         assertEquals("the sign-in window is held back as well", 503, shadowOf(pw).webViewClient.shouldInterceptRequest(pw, App.req("https://accounts.example/"))!!.statusCode)
+    }
+
+    /** A guard left registered on a destroyed window crashed the app (native code) at the next proxy switch. */
+    @Test fun aClosedPopUpGivesUpItsGuardBeforeItIsDestroyed() {
+        WebViewFeature.supported.remove(WebViewFeature.PROXY_OVERRIDE); stored(active = 1)
+        val a = App.start(scripts = true).get(); val web = App.web(a)
+        fun popUp(): android.webkit.WebView {
+            val t = web.WebViewTransport()
+            val msg = android.os.Message.obtain(android.os.Handler(android.os.Looper.getMainLooper())).apply { obj = t }
+            assertTrue(shadowOf(web).webChromeClient.onCreateWindow(web, false, true, msg))
+            return t.webView!!.also { assertTrue(WebViewCompat.scripts[it].orEmpty().isNotEmpty()) }
+        }
+        fun assertGone(pw: android.webkit.WebView, how: String) {
+            assertTrue("$how: destroyed", shadowOf(pw).wasDestroyCalled())
+            assertTrue("$how: no script left on it", WebViewCompat.scripts[pw].orEmpty().isEmpty())
+        }
+        val empty = popUp() // never goes anywhere: closed after 15 s
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(16))
+        assertGone(empty, "empty pop-up")
+        val refused = popUp() // an address it may not open
+        shadowOf(refused).webViewClient.shouldOverrideUrlLoading(refused, App.req("mailto:x@y.example"))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertGone(refused, "refused pop-up")
+        val signIn = popUp()
+        App.call(a, "showPopup", signIn)
+        org.robolectric.shadows.ShadowDialog.getLatestDialog().dismiss()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertGone(signIn, "sign-in window")
     }
 
     @Test fun webViewAnswersOnlyThisProxysPasswordAndAtMostTwice() {

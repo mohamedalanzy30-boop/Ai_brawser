@@ -59,7 +59,7 @@ internal fun MainActivity.updateLists(manual: Boolean) {
             val tmp = java.io.File(filesDir, "adhosts.tmp")
             tmp.bufferedWriter().use { w -> for (d in set) { w.write(d); w.write("\n") } }
             tmp.renameTo(updatedList)
-            adHosts = set; prefs.edit().putLong("listsAt", System.currentTimeMillis()).apply()
+            adHosts = HostLists.hostSet(set.asSequence()); prefs.edit().putLong("listsAt", System.currentTimeMillis()).apply()
         } catch (e: Exception) { addLog("[AIB] list save failed: $e") }
         addLog("[AIB] block lists ${if (good) "updated" else "not updated"}: ${set.size} hosts from $ok/${listSources.size} sources")
         updating = false
@@ -90,9 +90,10 @@ internal fun MainActivity.fakeResponse(req: WebResourceRequest): WebResourceResp
 /** viewport meta: without it the page is laid out 980px wide and zoomed out (tiny text); the address bar shows the blocked host */
 internal fun MainActivity.blockedHtml(host: String?): String {
     val h = android.text.TextUtils.htmlEncode(host ?: "")
-    return "<!doctype html><html dir='rtl' lang='ar'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head>" +
-        "<body style='margin:0;background:#0F1525;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:90vh;text-align:center'>" +
-        "<div><div style='font-size:48px'>🛡️</div><p style='font-size:18px;margin:16px 0 8px'>هذا الموقع محجوب</p><p dir='ltr' style='color:#98989d;margin:0'>$h</p></div></body></html>"
+    return "<!doctype html><html dir='rtl' lang='ar'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><style>${PageLook.CSS}" +
+        "body{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px;text-align:center}main{width:100%;max-width:420px;padding:28px 20px}" +
+        "main .ic{width:40px;height:40px;color:var(--on)}h1{font-size:20px;line-height:1.45;margin:14px 0 6px}p{margin:0;color:var(--soft);overflow-wrap:anywhere}</style></head>" +
+        "<body>${PageLook.GROUND}<main class='g'>${PageLook.icon("shield")}<h1>هذا الموقع محجوب</h1><p dir='ltr'>$h</p></main></body></html>"
 }
 
 internal fun MainActivity.blockedPage(host: String?, w: WebView = web) =

@@ -45,7 +45,7 @@ object BrowseSheets {
             }
             row?.let { if (it.childCount == 1) it.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f)) }
             if (tabs.size > 1) Ui.Group(a, col, null).action("إغلاق كل علامات التبويب", Ui.RED) {
-                android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                Ui.Alert(a)
                     .setTitle("إغلاق كل علامات التبويب؟").setMessage(if (tabs.any { it.private }) "تبقى الصفحات في السجل. العلامات الخاصة تُمحى بكل ما حفظته المواقع فيها." else "تبقى الصفحات في السجل.")
                     .setNegativeButton("إلغاء", null).setPositiveButton("إغلاق") { _, _ -> dlg.dismiss(); onCloseAll() }.show()
             }
@@ -70,7 +70,7 @@ object BrowseSheets {
                     .setOnLongClickListener { folderMenu(a, f, load, change); true }
             }
             when {
-                list.items.isEmpty() -> Ui.empty(a, col, "اضغط ☆ في شريط العنوان لحفظ الصفحة هنا.")
+                list.items.isEmpty() -> Ui.empty(a, col, "افتح ✨ على أي صفحة واضغط «إشارة مرجعية» لتُحفظ هنا.")
                 items.isEmpty() -> if (folder.isNotEmpty()) Ui.empty(a, col, "لا شيء في هذا المجلد.")
                 else -> {
                     val g = Ui.Group(a, col, if (folders.isEmpty()) null else "بلا مجلد", "اضغط مطولاً لنقل الإشارة إلى مجلد أو إعادة تسميتها أو حذفها.")
@@ -89,7 +89,7 @@ object BrowseSheets {
         return sheet
     }
 
-    private fun alert(a: Activity) = android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+    private fun alert(a: Activity) = Ui.Alert(a)
 
     /** a list of choices; each is logged by its name */
     private fun choose(a: Activity, title: String, choices: List<Pair<String, () -> Unit>>) {

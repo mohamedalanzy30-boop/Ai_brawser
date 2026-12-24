@@ -1,6 +1,5 @@
 package com.aib.browser
 
-import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -46,7 +45,7 @@ internal fun MainActivity.backupText(): String {
 }
 
 internal fun MainActivity.exportData() {
-    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+    Ui.Alert(this)
         .setTitle("تصدير بياناتك")
         .setMessage("ملف واحد فيه الإشارات المرجعية والسجل وإعدادات المواقع و«أكمل المشاهدة» وإعدادات التطبيق، لتستوردها بعد إعادة تثبيت التطبيق أو في جوال آخر.\n\n" +
             "ليس فيه كلمات مرور ولا كوكيز ولا التبويبات المفتوحة ولا الوسيط. السجل فيه كل صفحة زرتها، فاحفظ الملف في مكان لا يصل إليه غيرك.")
@@ -102,7 +101,7 @@ private fun MainActivity.confirmBookmarks(r: BookmarksHtml.Read) {
     val already = pages.count { mine.contains(it.url) }
     val added = mine.addMissing(r.bookmarks, Backup.BOOKMARKS_MAX).items.size - mine.items.size
     if (added == 0 && already == pages.size) { snack("كل إشارات الملف موجودة عندك"); return }
-    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+    Ui.Alert(this)
         .setTitle("استيراد الإشارات المرجعية؟")
         .setMessage("• الإشارات في الملف: ${r.bookmarks.size}\n" +
             (if (r.folders > 0) "• المجلدات: ${r.folders}\n" else "") +
@@ -120,7 +119,7 @@ private fun MainActivity.confirmBookmarks(r: BookmarksHtml.Read) {
 internal fun MainActivity.addBookmarks(r: BookmarksHtml.Read) {
     val before = Bookmarks.load(this)
     val after = before.addMissing(r.bookmarks, Backup.BOOKMARKS_MAX)
-    Bookmarks.save(this, after); updateStar()
+    Bookmarks.save(this, after)
     val n = after.items.size - before.items.size
     addLog("[AIB] bookmarks import: $n added of ${r.bookmarks.size}, ${r.folders} folders, ${r.skipped} not web pages${if (r.tooBig) ", file cut" else ""}")
     snack("أُضيفت الإشارات: $n", "عرض") { showBookmarks() }
@@ -130,7 +129,7 @@ internal fun MainActivity.addBookmarks(r: BookmarksHtml.Read) {
 internal fun MainActivity.writeBackup(uri: Uri) = Thread({
     val ok = try {
         val text = backupText()
-        contentResolver.openOutputStream(uri, "w")?.use { it.write(text.toByteArray()) } != null
+        contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } != null
     } catch (e: Exception) { addLog("[AIB] export failed: $e"); false }
     runOnUiThread { snack(if (ok) "حُفظت بياناتك في الملف" else "لم يُحفظ الملف") }
 }, "aib-export").start()
@@ -162,7 +161,7 @@ private fun MainActivity.confirmImport(c: Backup.Contents) {
     if (isFinishing || isDestroyed) return
     val settings = Backup.settings(backupSettings(), c.settings).size
     val date = if (c.created > 0) java.text.SimpleDateFormat("d/M/yyyy", java.util.Locale.US).format(java.util.Date(c.created)) else "?"
-    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+    Ui.Alert(this)
         .setTitle("استيراد بياناتك؟")
         .setMessage("ملف من $date:\n" +
             "• الإشارات المرجعية: ${c.bookmarks.size}\n• صفحات السجل: ${c.history.size}\n• مواقع لها إعدادات خاصة: ${c.sites.size}\n" +
@@ -190,7 +189,7 @@ internal fun MainActivity.applyBackup(c: Backup.Contents) {
     if (adultOn && adultHosts.isEmpty()) Thread { adultHosts = loadList("adulthosts.txt") }.start()
     applyConfig() // page scripts: settings and site rules
     for (w in liveViews()) { applySafeBrowsing(w); w.settings.mediaPlaybackRequiresUserGesture = on("noAutoplay"); w.settings.textZoom = textZoomNow() }
-    applyDark()
+    applyDark(); updateGlass()
     addLog("[AIB] import: ${c.bookmarks.size} bookmarks, ${c.history.size} pages, ${c.sites.size} sites, ${c.resume.size} films, ${values.size} settings")
     snack("استُوردت بياناتك. بعض الإعدادات تسري من الصفحة التالية")
 }

@@ -38,7 +38,7 @@ internal fun MainActivity.oldWebViewNotice() {
 }
 
 internal fun MainActivity.showOldWebView() {
-    android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+    Ui.Alert(this)
         .setTitle("نسخة WebView قديمة")
         .setMessage("هذا لا يعمل مع «Android System WebView» المثبّت على هاتفك (${webViewVersion()}):\n" +
             webViewGaps().joinToString("\n") { "• $it" } + "\nحدّثه من المتجر ثم أعد فتح المتصفح.")

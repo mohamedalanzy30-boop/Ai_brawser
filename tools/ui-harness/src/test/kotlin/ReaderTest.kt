@@ -250,7 +250,11 @@ class ReaderTest {
         App.call(a, "showAddress", url)
         assertEquals("وضع القراءة · news.example", App.get<TextView>(a, "addressText").text.toString())
         assertFalse("no lock on the app's own page", App.get<View>(a, "lock").visibility == View.VISIBLE)
-        assertFalse("no star", App.get<View>(a, "starBtn").visibility == View.VISIBLE)
+        App.call(a, "showMenu")
+        org.robolectric.shadows.ShadowDialog.getLatestDialog().let { d ->
+            assertFalse("the menu offers no star for the app's own page", App.names(d.window!!.decorView).any { "الإشارات المرجعية" in it && "إضافة" in it })
+            d.dismiss()
+        }
         assertFalse("the reading page's menu has no reading mode", run { open(a, url); menuOn(a) })
     }
 

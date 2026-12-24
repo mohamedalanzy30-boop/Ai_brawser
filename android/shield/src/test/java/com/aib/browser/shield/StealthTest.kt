@@ -10,8 +10,10 @@ import org.junit.Test
 class StealthTest {
     @Test fun trackingParams() {
         for (n in listOf("utm_source", "utm_medium", "utm_", "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid",
-                "mc_eid", "mc_cid", "igshid", "_hsenc", "_hsmi", "ref_src")) assertTrue(n, UrlCleaner.isTrackingParam(n))
-        for (n in listOf("UTM_source", "Fbclid", "fbclid2", "xutm_source", "ref", "id", "q", "")) assertFalse(n, UrlCleaner.isTrackingParam(n))
+                "mc_eid", "mc_cid", "igshid", "_hsenc", "_hsmi", "ref_src",
+                "gad_source", "gad_campaignid", "srsltid", "igsh", "ttclid", "twclid", "li_fat_id", "__hssc", "__hstc", "__hsfp", "_openstat",
+                "oly_enc_id", "oly_anon_id", "vero_id", "ml_subscriber", "ml_subscriber_hash")) assertTrue(n, UrlCleaner.isTrackingParam(n))
+        for (n in listOf("UTM_source", "Fbclid", "fbclid2", "xutm_source", "ref", "id", "q", "", "si", "t", "ig", "gad", "vero", "subscriber")) assertFalse(n, UrlCleaner.isTrackingParam(n))
     }
 
     @Test fun surrogates() {

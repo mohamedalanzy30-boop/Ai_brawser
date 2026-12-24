@@ -53,7 +53,7 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit, p
     private var frameNo = 0 // moves the dither pattern every frame
     private fun nextSeed(): Float { frameNo = (frameNo + 1) and 255; return frameNo.toFloat() }
     private val content = FloatArray(4) // content rect inside the model input (u0,v0,u1,v1)
-    private val pixels: ByteBuffer = ByteBuffer.allocateDirect(MAX_IN_W * MAX_IN_H * 4).order(ByteOrder.nativeOrder())
+    private var pixels: ByteBuffer = ByteBuffer.allocateDirect(0) // the model input's pixels, made for the size in use
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0) }
 
     /**
@@ -113,10 +113,11 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit, p
         // video frame -> model input (aspect kept, black bars), rows top-first for the model
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo); GLES30.glViewport(0, 0, w, h)
         GLES30.glClearColor(0f, 0f, 0f, 1f); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        val fit = SrPolicy.fitRect(w, h, aspect)
-        content[0] = fit[0] / w; content[1] = fit[1] / h; content[2] = (fit[0] + fit[2]) / w; content[3] = (fit[1] + fit[3]) / h
-        GLES30.glViewport(fit[0].toInt(), fit[1].toInt(), fit[2].toInt(), fit[3].toInt())
+        val fit = SrPolicy.fitPixels(w, h, aspect)
+        content[0] = fit[0] / w.toFloat(); content[1] = fit[1] / h.toFloat(); content[2] = (fit[0] + fit[2]) / w.toFloat(); content[3] = (fit[1] + fit[3]) / h.toFloat()
+        GLES30.glViewport(fit[0], fit[1], fit[2], fit[3])
         drawOes(progOes, source, matrix, flipY = true)
+        if (pixels.capacity() != w * h * 4) pixels = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
         GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels.rewind())
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         pixels.rewind()
@@ -216,10 +217,13 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit, p
         drawQuad(progPlanes)
     }
 
+    override fun showAgain(aspect: Float) = showOut(aspect)
+
     override fun showDirect(source: FrameSource, aspect: Float, srcW: Int, srcH: Int, matrix: FloatArray) {
         screen(aspect)
         GLES30.glUseProgram(progDirect)
-        GLES30.glUniform2f(GLES30.glGetUniformLocation(progDirect, "texel"), 1f / Math.max(srcW, 1), 1f / Math.max(srcH, 1))
+        val texel = SrPolicy.texel(matrix, srcW, srcH)
+        GLES30.glUniform2f(GLES30.glGetUniformLocation(progDirect, "texel"), texel[0], texel[1])
         if (output10) GLES30.glUniform1f(GLES30.glGetUniformLocation(progDirect, "seed"), nextSeed())
         finishUniforms(progDirect, 1f)
         drawOes(progDirect, source, matrix, flipY = false)
@@ -236,8 +240,8 @@ class GlPresenter(private val out: Surface, private val log: (String) -> Unit, p
     private fun screen(aspect: Float) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, viewW, viewH); GLES30.glClearColor(0f, 0f, 0f, 1f); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        val f = SrPolicy.fitRect(viewW, viewH, aspect)
-        GLES30.glViewport(f[0].toInt(), f[1].toInt(), f[2].toInt(), f[3].toInt())
+        val f = SrPolicy.fitPixels(viewW, viewH, aspect)
+        GLES30.glViewport(f[0], f[1], f[2], f[3])
     }
 
     private fun drawOes(p: Int, source: FrameSource, matrix: FloatArray, flipY: Boolean) {

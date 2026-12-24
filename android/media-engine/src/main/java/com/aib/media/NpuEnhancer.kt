@@ -31,6 +31,7 @@ class NpuEnhancer(
     private val render: Handler,
     private val log: (String) -> Unit,
     private val modelBytes: (String) -> ByteArray? = { n -> Packs.modelBytes(ctx, n) }, // installed NPU pack, else the APK's assets
+    private val onLoaded: () -> Unit = {}, // the runtime is up, or a model is ready or given up: a paused film draws its frame again
 ) : Enhancer {
     companion object {
         const val NOTE_NO_NPU = "لا يوجد معالج عصبي مدعوم → تحسين GPU"
@@ -85,15 +86,15 @@ class NpuEnhancer(
      */
     @Volatile var gpuPlanes = false
     private var cur: Bucket? = null
-    private val maxIn = buckets.maxOf { it.width * it.height }
-    private val rgba = IntArray(maxIn)
-    private val planes = FloatArray(3 * maxIn)
+    // a frame's pixels and planes on their way in, made for the model that runs (640x360 needs a quarter of the 1280x720 one)
+    private var rgba = IntArray(0)
+    private var planes = FloatArray(0)
     private val LUT = FloatArray(256) { it / 255f }
     // model output packed to RGBA8 on 4 cores: 4x less to upload than 3 float planes (44 MB -> 15 MB a frame) and the GPU filters it itself
     private val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
     private val tmp by lazy { Array(4) { Array(3) { FloatArray(OUT_W * 16) } } }
     private val tmpB by lazy { Array(4) { Array(3) { ByteArray(OUT_W * 16) } } }
-    private val tmpI = Array(4) { IntArray(OUT_W * 16) }
+    private val tmpI by lazy { Array(4) { IntArray(OUT_W * 16) } }
     /** Milliseconds of the last [run]: copy of the input pixels, conversion to planes, NPU, conversion back to RGBA8. */
     val lastStages = DoubleArray(4)
 
@@ -107,7 +108,8 @@ class NpuEnhancer(
         (0 until 4).map { j -> pool.submit(Runnable { val lo = j * step; val hi = Math.min(n, lo + step); if (lo < hi) body(j, lo, hi) }) }.forEach { it.get() }
     }
 
-    override fun prepare() { loader.execute { initOrt() } }
+    override fun prepare() { loader.execute { initOrt(); loaded() } }
+    private fun loaded() { render.post { if (!closed) onLoaded() } }
 
     private fun initOrt() {
         try {
@@ -132,7 +134,7 @@ class NpuEnhancer(
     /** Render thread. Picks the model for this picture and starts loading it if needed. */
     override fun select(dw: Float, dh: Float): Bucket? {
         val b = if (env != null && !closed) SrPolicy.pick(SrPolicy.SIZES, buckets.map { it.state }, dw, dh).let { if (it < 0) null else buckets[it] } else null
-        if (b != null && b.state == State.IDLE) { b.state = State.LOADING; loader.execute { load(b) } }
+        if (b != null && b.state == State.IDLE) { b.state = State.LOADING; loader.execute { load(b); loaded() } }
         cur = b
         return b
     }
@@ -164,7 +166,9 @@ class NpuEnhancer(
             try {
                 // the few layers the NPU cannot run (seen on the phone: the float model) run on the CPU instead of failing the whole model
                 // first run compiles the graph for the NPU (slow) and saves it; later runs load the saved one
-                fun opts(dump: Boolean) = Npu.sessionOptions(be, contextFile = if (dump) ctxFile else null)
+                val room = android.os.StatFs(ctx.filesDir.path).availableBytes >= NpuCache.ROOM
+                if (!room) log("[player] SR ${b.width}x${b.height}: under ${NpuCache.ROOM shr 20} MB free on the phone, the compiled model is not saved")
+                fun opts(dump: Boolean) = Npu.sessionOptions(be, contextFile = if (dump && room) ctxFile else null)
                 var openMs = 0L
                 // one compile at a time in the app: a second player (surface recreated mid-compile: back to the app, PiP) or the frame
                 // bridge probe would compile the same model next to this one, delete its fresh file and fail to write the same one;
@@ -280,16 +284,17 @@ class NpuEnhancer(
     }
 
     /**
-     * Render thread. RGBA8 input (rows top-first) -> NCHW float planes -> NPU -> RGBA8 output in [out], or, for an 8-bit model when
+     * Render thread. RGBA8 input (rows top-first) -> NCHW float planes -> NPU -> RGBA8 output in [out]'s buffer, or, for an 8-bit model when
      * [gpuPlanes] is on, its planes as they came out (the presenter converts them; valid until the next run).
      */
-    override fun run(slot: Enhancer.Slot, rgba: ByteBuffer, out: ByteBuffer): Enhancer.Planes? {
+    override fun run(slot: Enhancer.Slot, rgba: ByteBuffer, out: () -> ByteBuffer): Enhancer.Planes? {
         val bk = slot as Bucket
         val s = bk.session!!
         bk.lastUsed = System.nanoTime()
         val t0 = System.nanoTime()
         // bulk copy into plain arrays first: per-pixel buffer calls cost ~10x more on every frame
         val inb = bk.inBuf!!; val px = bk.width * bk.height; rgba.rewind()
+        if (this.rgba.size != px) { this.rgba = IntArray(px); planes = FloatArray(3 * px) }
         rgba.asIntBuffer().get(this.rgba, 0, px); rgba.rewind()
         val src = this.rgba; val pl = planes; val little = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
         val t1 = System.nanoTime()
@@ -310,9 +315,9 @@ class NpuEnhancer(
         val t3 = System.nanoTime()
         var handed: Enhancer.Planes? = null
         when {
-            !u8 -> floatsToRgba(out)
+            !u8 -> floatsToRgba(out())
             gpuPlanes -> handed = Enhancer.Planes(planeBuf!!, bk.outScale, bk.outZero)
-            else -> bytesToRgba(planeBuf!!, bk.outLut!!, out)
+            else -> bytesToRgba(planeBuf!!, bk.outLut!!, out())
         }
         val t4 = System.nanoTime()
         lastStages[0] = (t1 - t0) / 1e6; lastStages[1] = (t2 - t1) / 1e6; lastStages[2] = (t3 - t2) / 1e6; lastStages[3] = (t4 - t3) / 1e6
