@@ -224,7 +224,7 @@ class SrPipeline(ctx: Context, private val out: Surface, private val log: (Strin
         if (toneNow) presenter.sampleTone(source, stMatrix, System.nanoTime() / 1_000_000, fxStaged)
         if (live && fxStaged && f.smooth && presenter.showBetween(source, aspect, vw, vh, stMatrix)) {
             showRate(rate.fps * 2); h.postDelayed(later, (500 / (rate.fps * rate.speed)).toLong())
-        } else presenter.showFiltered(source, aspect, vw, vh, stMatrix, fxStaged)
+        } else { if (live && smoothFps != 0.0 && !f.smooth) showRate(0.0); presenter.showFiltered(source, aspect, vw, vh, stMatrix, fxStaged) }
     }
     /**
      * Self-test: what each filter costs on this phone, on the clip's last frame blown up to 1920 x 1080 (the GPU is waited for). One line
@@ -254,10 +254,10 @@ class SrPipeline(ctx: Context, private val out: Surface, private val log: (Strin
         }
         log("[player] $line"); done(line.toString())
     }
-    /** Tells the screen how many pictures a second come, so a phone with a variable refresh rate can choose a multiple of it. */
+    /** Tells the screen how many pictures a second come, so a phone with a variable refresh rate can choose a multiple of it; 0: as the phone likes. */
     private fun showRate(fps: Double) {
         if (android.os.Build.VERSION.SDK_INT < 30 || Math.abs(fps - smoothFps) < 1) return
-        smoothFps = fps; try { out.setFrameRate(fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) } catch (e: Throwable) { log("[player] frame rate: ${e.message}") }
+        smoothFps = fps; try { out.setFrameRate(fps.toFloat(), if (fps > 0) Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE else Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) } catch (e: Throwable) { log("[player] frame rate: ${e.message}") }
     }
     private fun fxNote() = when { fx.stage && !fxStaged -> " · فلاتر لا يدعمها كرت الشاشة"; !fx.any -> if (filters.any) " · الفلاتر متوقفة: أثقل من الفيلم" else ""; fx.smooth && fxStaged -> " + فلاتر، ${Math.round(rate.fps * 2)} إطاراً"; else -> " + فلاتر" }
 
