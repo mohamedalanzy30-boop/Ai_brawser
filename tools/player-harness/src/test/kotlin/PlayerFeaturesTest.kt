@@ -110,6 +110,19 @@ class PlayerFeaturesTest {
         assertEquals("enhancement is off for this site", "AI ✗", button("aiBtn").text)
     }
 
+    /** Buttons that are down are not rewritten (each new text lays the whole window out again); up again, they are current. */
+    @Test fun hiddenButtonsAreNotRewritten() {
+        play(); button("playBtn").performClick(); assertTrue(Player.until { !player.isPlaying }); later(600)
+        Player.call(a, "say", "first"); val status = button("status"); val time = button("time")
+        assertEquals("first", status.text.toString())
+        Player.call(a, "bars", false); val was = time.text.toString()
+        player.seekTo(6000); later(1100); Player.call(a, "say", "second")
+        assertEquals("the hidden status line", "first", status.text.toString())
+        assertEquals("the hidden clock", was, time.text.toString())
+        Player.call(a, "showControls")
+        assertEquals("second", status.text.toString()); assertTrue("${time.text}", time.text.toString().startsWith("0:06"))
+    }
+
     @Test fun theFilmGoesOnWhereItWasLeft() {
         play { putExtra("pos", 4000L) }
         assertTrue("from ${player.currentPosition}", player.currentPosition >= 4000)

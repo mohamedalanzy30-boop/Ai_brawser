@@ -181,7 +181,10 @@ class PlayerActivity : Activity() {
             val p = android.graphics.Path().also(draw); ink.style = android.graphics.Paint.Style.STROKE; c.drawPath(p, ink); ink.style = android.graphics.Paint.Style.FILL_AND_STROKE
         }
     }
-    private fun say(s: String) { setIfNew(status, s); status.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE; glow(com.aib.media.SrPolicy.neural(s)) }
+    /** the status line's latest words; written on the view only while the buttons are up (the pipeline says them twice a second) */
+    private var said = ""
+    private fun say(s: String) { said = s; if (controls.visibility == View.VISIBLE) showStatus() }
+    private fun showStatus() { setIfNew(status, said); status.visibility = if (said.isEmpty()) View.GONE else View.VISIBLE; glow(com.aib.media.SrPolicy.neural(said)) }
     /** the AI button in the logo's colours only while a model draws the film */
     private fun glow(on: Boolean) {
         if (on == (aiBtn.background != null)) return
@@ -189,7 +192,7 @@ class PlayerActivity : Activity() {
         aiBtn.setPadding(dp(11), 0, dp(11), 0); aiBtn.setTextColor(if (on) Ui.INK else Ui.LABEL)
     }
     /** the buttons up or down; the subtitles make room for them */
-    private fun bars(on: Boolean) { controls.visibility = if (on) View.VISIBLE else View.GONE; subView.translationY = if (on) -dp(60).toFloat() else 0f }
+    private fun bars(on: Boolean) { controls.visibility = if (on) View.VISIBLE else View.GONE; subView.translationY = if (on) -dp(60).toFloat() else 0f; if (on) { showStatus(); showTimes() } }
     private fun stopped(why: String) { noticeText.text = why; showNotice() }
     private fun showNotice() { notice.visibility = if (player.playerError != null && !isInPictureInPictureMode) View.VISIBLE else View.GONE }
     /** a menu over the film: without the blur of other dialogs, which the phone would compute again for every frame of it */
@@ -577,8 +580,8 @@ class PlayerActivity : Activity() {
     private fun showControls() { if (selfTestDone || locked) return; bars(true); ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) }
     private fun fmt(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(java.util.Locale.US, s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(java.util.Locale.US, s / 60, s % 60) } // (an Arabic phone's own digits turned «now / all» round)
     private fun setIfNew(v: TextView, t: String) { if (!android.text.TextUtils.equals(v.text, t)) v.text = t }
-    private fun tickUi() {
-        if (isFinishing) return
+    /** the clock, the slider and the automatic quality's size, as they are now */
+    private fun showTimes() {
         val d = player.duration
         // labels are set only when they change: every setText tells TalkBack the content changed (twice a second, paused or not)
         if (d > 0 && !dragging) {
@@ -586,6 +589,10 @@ class PlayerActivity : Activity() {
             setIfNew(time, "${fmt(player.currentPosition)} / ${fmt(d)}")
         }
         if (autoQuality) { val h = player.videoSize.height; setIfNew(qualityBtn, if (dataSaver) "توفير الباقة 360p ✨" else if (h > 0) "تلقائي ${h}p" else "تلقائي") }
+    }
+    private fun tickUi() {
+        if (isFinishing) return
+        if (controls.visibility == View.VISIBLE) showTimes()
         // still nothing on screen after 30 s: this address does not work here, hand the video back to the page
         if (!everPlayed && !failed && player.playbackState == Player.STATE_BUFFERING && System.currentTimeMillis() - startedAt > 30_000) giveUp("timeout")
         if (autosave.due(android.os.SystemClock.elapsedRealtime(), player.isPlaying)) saveResume()
