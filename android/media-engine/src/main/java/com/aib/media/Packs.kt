@@ -26,7 +26,7 @@ object Packs {
     fun installed(ctx: Context, htp: Int): PackCatalog.Pack? = forHtp(htp)?.takeIf { PackInstaller.installed(dir(ctx, htp), it.sha256) }
 
     /** Pack for this phone (its HTP version from [DeviceProfiles]), or null. */
-    fun active(ctx: Context): PackCatalog.Pack? = if (!enabled) null else installed(ctx, DeviceProfiles.htp(ctx))
+    fun active(ctx: Context): PackCatalog.Pack? = if (!enabled) null else installed(ctx, DeviceProfiles.htp())
 
     /** Packs left from an older build (another list) take ~100 MB each: removed. */
     fun cleanStale(ctx: Context) {
