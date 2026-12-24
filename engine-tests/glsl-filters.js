@@ -3,26 +3,21 @@
 // colour at full size, two woven fields, haze, a frame between two (a moving scene with a disc that moves the other way), a scene cut,
 // noise over eight frames, film grain and the 8-bit dither. The motion search runs with FilterStage's sizes and order.
 // Run: npm test glsl-filters
-const { run, check, newPage } = require('./lib')
+const { run, check } = require('./lib')
+const { DIR, raw, texts, shader, webgl, glslPage } = require('./glsl-lib')
 const fs = require('fs'); const path = require('path')
-const DIR = path.resolve(__dirname, '../android/media-engine/src/main/java/com/aib/media')
-const S = {}; for (const m of fs.readFileSync(path.join(DIR, 'FilterShaders.kt'), 'utf8').matchAll(/const val (\w+) = """([\s\S]*?)"""/g)) S[m[1]] = m[2]
-const gp = fs.readFileSync(path.join(DIR, 'GlPresenter.kt'), 'utf8')
-const KC = {}; for (const m of gp.matchAll(/const val (\w+) = """([\s\S]*?)"""/g)) KC[m[1]] = m[2]
-const kt = (re) => gp.match(re)[1].replace(/\$([A-Za-z_]\w*)/g, (_, n) => KC[n])
-S.vsOes = kt(/val vsOes = """([\s\S]*?)"""/); const head = kt(/val directHead = """([\s\S]*?)"""/)
-S.plain = head + kt(/val direct8 = directHead \+ """([\s\S]*?)"""/); S.deband = head + kt(/val direct10 = directHead \+ """([\s\S]*?)"""/)
-const dither = gp.match(/DITHER_10 = "([^"]*)"; const val DITHER_8 = "([^"]*)"/)
+const S = texts(fs.readFileSync(path.join(DIR, 'FilterShaders.kt'), 'utf8'))
+S.vsOes = shader(/val vsOes = """([\s\S]*?)"""/); const head = shader(/val directHead = """([\s\S]*?)"""/)
+S.plain = head + shader(/val direct8 = directHead \+ """([\s\S]*?)"""/); S.deband = head + shader(/val direct10 = directHead \+ """([\s\S]*?)"""/)
+const dither = raw(/DITHER_10 = "([^"]*)"; const val DITHER_8 = "([^"]*)"/)
 check(S.deband.split(dither[1]).length === 2, 'the 10-bit dither is found once, to be made an 8-bit one')
 S.deband8 = S.deband.replace(dither[1], dither[2]); S.grain = S.plain.replace('void main(){', 'void picture(){') + S.GRAIN
-const webgl = (s) => s.replace('#extension GL_OES_EGL_image_external_essl3 : require\n', '').replace(/samplerExternalOES/g, 'sampler2D')
 for (const k in S) S[k] = webgl(S[k])
 
 const PAGE = ({ S }) => {
   const c = document.createElement('canvas'); const gl = c.getContext('webgl2', { antialias: false }); const out = { err: [] }
   if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('no float targets'); gl.getExtension('OES_texture_float_linear')
-  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o }
-  const P = {}; const prog = (k, vs, fs) => { try { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); P[k] = p } catch (e) { out.err.push(k + ': ' + String(e.message).slice(0, 300)) } }
+  const P = {}; const prog = (k, vs, fs) => { try { P[k] = glProgram(gl, vs, fs) } catch (e) { out.err.push(k + ': ' + String(e.message).slice(0, 300)) } }
   for (const k of ['PROBE', 'GRAB', 'LUMA', 'HALF', 'MEDIAN', 'FUSE']) prog(k, S.VS, S[k])
   prog('BETWEEN', S.VS_BETWEEN, S.BETWEEN)
   for (const [k, d] of [['first', '#define FIRST\n'], ['step', '#define ROUNDS 1\n'], ['fine', '#define ROUNDS 3\n']]) prog(k, S.VS, '#version 300 es\n' + d + S.SEARCH)
@@ -86,7 +81,7 @@ const PAGE = ({ S }) => {
 }
 
 run('Picture filters without AI (FilterShaders.kt)', async (browser) => {
-  const page = await newPage(browser, '<!doctype html><title>glsl</title>')
+  const page = await glslPage(browser)
   const r = await page.evaluate(PAGE, { S })
   check(!r.err.length, 'every filter shader compiles and links as GLSL ES 3.00', r.err.length ? r.err : undefined); if (r.err.length) return
   const b = r.between

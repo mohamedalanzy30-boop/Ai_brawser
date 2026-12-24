@@ -7,43 +7,31 @@
 //      (2.4 codes) + dither from the plain picture, also for detail below the gate (a 1-px dot and a 64-px line of +2 codes keep about
 //      half of their 8-bit amplitude) and for light film grain (not wiped out)
 //  (d) with the browser's denoise and a scene tone on: the bands still go (the tone comes after the deband) and black stays exactly 0
-// Run: npm test glsl   (GLPRESENTER=<file> tests another copy of GlPresenter.kt)
-const { run, check, newPage } = require('./lib')
-const fs = require('fs'); const path = require('path'); const crypto = require('crypto')
-const KT = process.env.GLPRESENTER || path.resolve(__dirname, '../android/media-engine/src/main/java/com/aib/media/GlPresenter.kt')
-const src = fs.readFileSync(KT, 'utf8')
-const raw = (re) => { const m = src.match(re); if (!m) throw new Error('GlPresenter.kt: no match for ' + re); return m }
+// Run: npm test glsl   (GLPRESENTER=<file>: see glsl-lib.js)
+const { run, check } = require('./lib')
+const { shader, webgl, glslPage } = require('./glsl-lib')
+const crypto = require('crypto')
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16)
-// Kotlin string templates ($NAME) expanded with the file's own constants, as the compiler does: this is the GLSL that runs.
-// A template that is not a constant of the file (or a ${...} expression) stops the test instead of being sent to GL as text
-const KC = {}
-for (const m of src.matchAll(/const val (\w+) = """([\s\S]*?)"""/g)) KC[m[1]] = m[2]
-for (const m of src.matchAll(/const val (\w+) = (-?\d[\d.]*)f?\b/g)) KC[m[1]] = m[2]
-const kt = (s) => s.replace(/\$([A-Za-z_]\w*|\{)/g, (_, n) => { if (!(n in KC)) throw new Error('GlPresenter.kt: template $' + n + ' is not a constant of the file'); return KC[n] })
-const vsOes = kt(raw(/val vsOes = """([\s\S]*?)"""/)[1])
-const oesFs = kt(raw(/progOes = program\(vsOes, """([\s\S]*?)"""\)/)[1])
-const head = kt(raw(/val directHead = """([\s\S]*?)"""/)[1])
-const main8 = kt(raw(/val direct8 = directHead \+ """([\s\S]*?)"""/)[1])
-const main10 = kt(raw(/val direct10 = directHead \+ """([\s\S]*?)"""/)[1])
-const vsPlanes = kt(raw(/val vsPlanes = """([\s\S]*?)"""/)[1])
-const planes10 = kt(raw(/val planes10Src = """([\s\S]*?)"""/)[1])
-const planes8 = kt(raw(/if \(!planes10\) progPlanes = program\(vsPlanes, """([\s\S]*?)"""\)/)[1])
-const vsTone = kt(raw(/vsTone = """([\s\S]*?)"""/)[1]), toneFs = kt(raw(/toneFs = """([\s\S]*?)"""/)[1])
+const vsOes = shader(/val vsOes = """([\s\S]*?)"""/)
+const oesFs = shader(/progOes = program\(vsOes, """([\s\S]*?)"""\)/)
+const head = shader(/val directHead = """([\s\S]*?)"""/)
+const main8 = shader(/val direct8 = directHead \+ """([\s\S]*?)"""/)
+const main10 = shader(/val direct10 = directHead \+ """([\s\S]*?)"""/)
+const vsPlanes = shader(/val vsPlanes = """([\s\S]*?)"""/)
+const planes10 = shader(/val planes10Src = """([\s\S]*?)"""/)
+const planes8 = shader(/if \(!planes10\) progPlanes = program\(vsPlanes, """([\s\S]*?)"""\)/)
+const vsTone = shader(/vsTone = """([\s\S]*?)"""/), toneFs = shader(/toneFs = """([\s\S]*?)"""/)
 // text hashes (templates expanded) of the shaders the 10-bit work must not touch. The 8-bit pair as the denoise + scene tone work left
 // them (git show 062b1e4:android/media-engine/.../GlPresenter.kt; before that work, at f5a092c: direct8 66d59d756d25db61, planes8 d29df5a6ae104b6d), then the roll-off of
 // bright tones in TONE_FN (2026-12-24; before it: direct8 ab90d0413810828a, planes8 518b6c3b4e8e05e9)
 const BEFORE = { vsOes: '7aa21c08277cdee9', oesFs: '001b48fc86721445', direct8: '42b46668925bd9c7', vsPlanes: '1b5412f83dc59284', planes8: '3a1266986cdb3db2' }
-const webgl = (s) => s.replace('#extension GL_OES_EGL_image_external_essl3 : require\n', '').replace(/samplerExternalOES/g, 'sampler2D')
 
 const PAGE = ({ S }) => {
   const c = document.createElement('canvas'); c.width = 4; c.height = 4
   const gl = c.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true }); const out = { err: [] }
-  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o }
-  const prog = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p)
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p }
   const P = {}
   for (const [k, vs, fs] of [['oes', S.vsOes, S.oesFs], ['direct8', S.vsOes, S.direct8], ['direct10', S.vsOes, S.direct10], ['planes8', S.vsPlanes, S.planes8], ['planes10', S.vsPlanes, S.planes10], ['tone', S.vsTone, S.toneFs]]) {
-    try { P[k] = prog(vs, fs); out[k + 'Linked'] = true } catch (e) { out[k + 'Linked'] = false; out.err.push(k + ': ' + String(e.message).slice(0, 300)) } }
+    try { P[k] = glProgram(gl, vs, fs); out[k + 'Linked'] = true } catch (e) { out[k + 'Linked'] = false; out.err.push(k + ': ' + String(e.message).slice(0, 300)) } }
   if (out.err.length) return out
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
   const I = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
@@ -160,7 +148,7 @@ const PAGE = ({ S }) => {
 }
 
 run('10-bit output shaders (GlPresenter.kt)', async (browser) => {
-  const page = await newPage(browser, '<!doctype html><title>glsl</title>')
+  const page = await glslPage(browser)
   const S = { vsOes, oesFs: webgl(oesFs), direct8: webgl(head + main8), direct10: webgl(head + main10), vsPlanes, planes8, planes10, vsTone, toneFs: webgl(toneFs) }
   check(sha(vsOes) === BEFORE.vsOes, 'vsOes is the shader of before', sha(vsOes))
   check(sha(oesFs) === BEFORE.oesFs, 'progOes fragment shader is the one of before', sha(oesFs))
