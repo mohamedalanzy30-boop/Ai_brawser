@@ -103,6 +103,21 @@ class SavedPageTest {
         link.delete(); outside.delete()
     }
 
+    /** the page engine died on a saved page: that page again, not a web search for the file's path */
+    @Test fun aSavedPageComesBackAfterThePageEngineCrashed() {
+        val url = fileUrl(saved())
+        prefs.edit().putString("restoreUrl", url).commit()
+        val w = App.web(App.start().get())
+        assertEquals(url, shadowOf(w).lastLoadedUrl); assertTrue(w.settings.allowFileAccess)
+    }
+    /** an address only its own page could open (blob:, data:) never goes to the search engine */
+    @Test fun anAddressThatIsGoneOpensTheStartPageNotASearch() {
+        for (u in listOf("blob:https://bank.example/6f1c", "data:text/html,<p>my statement</p>", "about:blank")) {
+            prefs.edit().putString("restoreUrl", u).commit()
+            assertEquals(u, StartPage.URL, shadowOf(App.web(App.start().get())).lastLoadedUrl)
+        }
+    }
+
     @Test fun aSavedPageComesBackWithTheSession() {
         val f = saved(); val url = fileUrl(f)
         prefs.edit().putString("sessUrl", url).commit() // Android closed the browser on a saved page; session.bin could not be read
