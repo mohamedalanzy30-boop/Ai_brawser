@@ -18,8 +18,9 @@ internal object VideoFx {
         "حبيبات الفيلم",
         "تنقية بدمج الإطارات (بدل إزالة الضوضاء)",
         "حركة أنعم (إطار بين كل إطارين)",
+        "تثبيت اهتزاز التصوير",
     )
-    /** those that repair the picture and leave its look alone; the others are a matter of taste, or cost more */
+    /** the four that repair the picture and leave its look alone; the others are a matter of taste, or cost more */
     const val DEFAULT = 0b1111
     fun mask(p: SharedPreferences) = p.getInt("videoFx", DEFAULT)
     fun has(p: SharedPreferences, i: Int) = mask(p) shr i and 1 == 1
