@@ -209,7 +209,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) a.injectFallback(view)
             return
         }
-        if (a.site(host) != a.site(a.pageHost)) { a.videoPlaying = false; a.media.clear(); a.subs.clear(); a.keepScreenOn(false) }
+        if (a.site(host) != a.site(a.pageHost)) { a.videoPlaying = false; a.media.clear(); a.subs.clear(); a.keepScreenOn(false); a.updateGlass() }
         a.pageHost = host; a.tabs.setHost(view, host)
         // a new document: until its address is known (doUpdateVisitedHistory / onPageFinished) no film position is saved under the old one
         if (url != a.pageUrl) a.pageUrl = null
