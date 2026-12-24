@@ -20,7 +20,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
-import java.io.File
 import java.net.Authenticator
 import java.net.ProxySelector
 import javax.crypto.KeyGenerator
@@ -45,7 +44,7 @@ class LinkAfterKillTest {
         ProxyNet.box = AesGcmBox { key }
         ProxyNet.guardLoader = { "/* guard */\nwindow.__aibGuard = 1;" }
         WebViewFeature.supported += listOf(WebViewFeature.PROXY_OVERRIDE, WebViewFeature.DOCUMENT_START_SCRIPT)
-        File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete(); File(app.filesDir, "tabs").deleteRecursively()
+        App.forgetTabs()
         app.getSharedPreferences("enhance", 0).edit().clear().putBoolean("welcomed", true).putString("sessUrl", "https://old.example/page").commit()
     }
     @After fun after() { clean(); ProxySelector.setDefault(selector0); Authenticator.setDefault(auth0) }

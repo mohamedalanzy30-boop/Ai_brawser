@@ -3,7 +3,6 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.view.View
-import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import com.aib.browser.BookmarkList
@@ -34,14 +33,12 @@ class BookmarkFoldersTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private fun idle() = ShadowLooper.idleMainLooper()
-    private fun all(v: View, p: (View) -> Boolean): List<View> =
-        (if (p(v)) listOf(v) else emptyList()) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it), p) } } ?: emptyList())
     /** the sheet or question on top (the last one still showing) */
     private fun top(): View = ShadowDialog.getShownDialogs().last { it.isShowing }.window!!.decorView
-    private fun title(): String = all(top()) { it is TextView && it !is EditText }.map { (it as TextView).text.toString() }.first { it.isNotBlank() && it != "تم" }
-    private fun shown(): List<String> = all(top()) { it is TextView && it !is EditText }.map { (it as TextView).text.toString() }
+    private fun title(): String = App.all(top()) { it is TextView && it !is EditText }.map { (it as TextView).text.toString() }.first { it.isNotBlank() && it != "تم" }
+    private fun shown(): List<String> = App.all(top()) { it is TextView && it !is EditText }.map { (it as TextView).text.toString() }
     private fun row(text: String): View {
-        var v: View = all(top()) { it is TextView && it !is EditText && it.text.toString() == text }.first()
+        var v: View = App.all(top()) { it is TextView && it !is EditText && it.text.toString() == text }.first()
         while (!v.isClickable) v = v.parent as View
         return v
     }
@@ -57,7 +54,7 @@ class BookmarkFoldersTest {
     /** types [text] into the question on top and answers with its main button */
     private fun answer(text: String) {
         val d = ShadowAlertDialog.getLatestAlertDialog()
-        (all(d.window!!.decorView) { it is EditText }.single() as EditText).setText(text)
+        (App.all(d.window!!.decorView) { it is EditText }.single() as EditText).setText(text)
         d.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); idle()
     }
     private fun folders(a: MainActivity) = Bookmarks.load(a).items.associate { it.title to it.folder }
@@ -91,7 +88,7 @@ class BookmarkFoldersTest {
         choose("مجلد جديد…"); answer("  قراءة \n ")
         assertEquals(mapOf("A" to "عمل", "B" to "عمل", "C" to "قراءة"), folders(a))
         // the sheet shows it at once: two folders, nothing outside them
-        App.call(a, "showBookmarks"); App.call(a, "showBookmarkFolder", "قراءة")
+        App.call(a, "showBookmarks"); tap("قراءة")
         assertTrue(shown().contains("C"))
         // C out of any folder again, from its folder's sheet
         press("C"); choose("نقل إلى مجلد")

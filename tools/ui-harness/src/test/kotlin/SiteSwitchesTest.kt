@@ -1,7 +1,3 @@
-import android.os.Bundle
-import android.view.View
-import android.view.ViewGroup
-import android.widget.TextView
 import com.aib.browser.MainActivity
 import com.aib.browser.StartPage
 import com.aib.browser.TabManager
@@ -21,7 +17,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
-import java.io.File
 
 /**
  * «إعدادات هذا الموقع»: «السماح بـJavaScript» and «إخفاء نوافذ الكوكيز» for one site (plan 4).
@@ -36,7 +31,7 @@ class SiteSwitchesTest {
 
     @Before fun clean() {
         val app = RuntimeEnvironment.getApplication()
-        File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete(); File(app.filesDir, "tabs").deleteRecursively()
+        App.forgetTabs()
     }
     @After fun forget() {
         val app = RuntimeEnvironment.getApplication()
@@ -63,10 +58,7 @@ class SiteSwitchesTest {
     private fun tapSwitch(a: MainActivity, label: String) {
         App.call(a, "showSiteSettings")
         val dlg = ShadowDialog.getLatestDialog()
-        fun find(v: View): View? = if (v is TextView && v.text.toString() == label) v
-            else (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
-        var row: View = find(dlg.window!!.decorView) ?: throw AssertionError("the site's sheet has no «$label»")
-        while (!row.isClickable) row = row.parent as View
+        val row = App.pressedBy(label) ?: throw AssertionError("the site's sheet has no «$label»")
         row.performClick(); ShadowLooper.idleMainLooper(); dlg.dismiss()
     }
 

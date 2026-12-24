@@ -3,7 +3,6 @@ package com.aib.browser
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.res.ColorStateList
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
@@ -50,7 +49,7 @@ internal fun MainActivity.showTab(t: TabInfo): Boolean {
     val host = Uri.parse(w.url ?: t.url).host
     if (restored) { applySite(w, host); fileAccessFor(w, w.url ?: t.url) } // a saved page loads again without shouldOverrideUrlLoading: its site's rules (JavaScript) before it commits
     pageHost = host; tabs.setHost(w, host); pageUrl = w.url; pageTitle = w.title ?: ""
-    videoPlaying = false; keepScreenOn(false); updatePipParams()
+    videoPlaying = false; keepScreenOn(false); updatePipParams(); updateGlass()
     // a private tab on screen: no picture of it in Recents (Android keeps the task's snapshot on disk) and no screenshots; an ordinary tab: as usual
     window.setFlags(if (t.private) android.view.WindowManager.LayoutParams.FLAG_SECURE else 0, android.view.WindowManager.LayoutParams.FLAG_SECURE)
     progress.visibility = View.GONE; refresher.isRefreshing = false
@@ -183,11 +182,8 @@ internal fun MainActivity.toggleBookmark() {
     if (added) snack("أُضيفت إلى الإشارات المرجعية", "عرض") { showBookmarks() } else snack("أُزيلت من الإشارات المرجعية")
 }
 
-internal fun MainActivity.showBookmarks() { bookmarkSheet("").show() }
-/** one folder's sheet on its own */
-internal fun MainActivity.showBookmarkFolder(folder: String) { bookmarkSheet(folder).show() }
-private fun MainActivity.bookmarkSheet(folder: String) = BrowseSheets.bookmarks(this, { Bookmarks.load(this) },
-    save = { Bookmarks.save(this, it) }, onOpen = { load(it) }, importFile = { importBookmarks() }, folder = folder)
+internal fun MainActivity.showBookmarks() = BrowseSheets.bookmarks(this, { Bookmarks.load(this) },
+    save = { Bookmarks.save(this, it) }, onOpen = { load(it) }, importFile = { importBookmarks() }).show()
 
 /* ======================= site settings and permissions ======================= */
 internal fun MainActivity.showSiteSettings() {

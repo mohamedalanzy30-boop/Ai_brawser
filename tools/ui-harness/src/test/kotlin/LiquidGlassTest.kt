@@ -117,6 +117,15 @@ class LiquidGlassTest {
         App.set(a, "videoPlaying", false); App.set(a, "customView", View(a)); App.call(a, "updateGlass"); assertFalse("not in full screen", s.live)
         App.set(a, "customView", null)
     }
+    /** the film's page is left: the glass over the next one is live again at once, not only after the browser was in the background */
+    @Test fun liveGlassComesBackWhenTheFilmsPageIsLeft() {
+        val a = App.start(scripts = true).get(); val s: GlassStage = App.get(a, "stage"); page(a)
+        fun film() { App.bridge(a).playing(true, 1920, 1080, a.tapNonce); pass(100); assertFalse("a film plays", s.live) }
+        film(); App.web(a).let { org.robolectric.Shadows.shadowOf(it).webViewClient.onPageStarted(it, "https://other.example/", null) }; pass(100)
+        assertTrue("another site", s.live)
+        film(); App.call(a, "newTab", null, true, false); pass(100)
+        assertTrue("another tab", s.live)
+    }
 
     /** a frame drawn for nothing is battery: at rest the glass asks for none */
     @Test fun atRestItDrawsNothing() {

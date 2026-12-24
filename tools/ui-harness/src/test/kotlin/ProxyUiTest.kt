@@ -77,18 +77,16 @@ class ProxyUiTest {
         val s = ProxyNet.store(app())
         s.save(ProxyConfig(1, ProxyType.HTTP, "proxy1.example", 8080, user, pw)); s.save(ProxyConfig(2, ProxyType.HTTP, "proxy2.example", 3128)); s.active = active
     }
-    private fun all(v: View, p: (View) -> Boolean): List<View> =
-        (if (p(v)) listOf(v) else emptyList()) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it), p) } } ?: emptyList())
     private fun isLabel(v: View) = v is TextView && v !is EditText
     /** the texts a person can read (typed values in fields do not count) */
-    private fun shown(root: View) = all(root) { isLabel(it) }.map { (it as TextView).text.toString() }
+    private fun shown(root: View) = App.all(root) { isLabel(it) }.map { (it as TextView).text.toString() }
     private fun tap(root: View, text: String, nth: Int = 0) {
-        var v: View = all(root) { isLabel(it) && (it as TextView).text.toString() == text }[nth]
+        var v: View = App.all(root) { isLabel(it) && (it as TextView).text.toString() == text }[nth]
         while (!v.isClickable) v = v.parent as View
         v.performClick(); ShadowLooper.idleMainLooper()
     }
     private fun top(): View = ShadowDialog.getLatestDialog().window!!.decorView
-    private fun field(root: View, name: String) = all(root) { it is EditText && it.contentDescription == name }.single() as EditText
+    private fun field(root: View, name: String) = App.all(root) { it is EditText && it.contentDescription == name }.single() as EditText
     private fun client(a: MainActivity) = shadowOf(App.web(a)).webViewClient
     private fun intercept(a: MainActivity, url: String, main: Boolean = true): WebResourceResponse? = client(a).shouldInterceptRequest(App.web(a), App.req(url, main))
     private fun body(r: WebResourceResponse?) = r!!.data.readBytes().toString(Charsets.UTF_8)
@@ -419,6 +417,25 @@ class ProxyUiTest {
         assertEquals(503, shadowOf(pw).webViewClient.shouldInterceptRequest(pw, App.req("https://x.example/"))!!.statusCode)
         App.call(a, "showPopup", pw)
         assertEquals("the sign-in window is held back as well", 503, shadowOf(pw).webViewClient.shouldInterceptRequest(pw, App.req("https://accounts.example/"))!!.statusCode)
+    }
+
+    /** the emulator's app tour: a pop-up opened and closed before, then the proxy turned on or off, and the whole app was gone */
+    @Test fun turningTheProxyOnAfterAPopUpClosedLeavesTheClosedWindowAlone() {
+        stored()
+        val a = App.start(scripts = true).get(); val web = App.web(a)
+        fun popUp(): android.webkit.WebView {
+            val t = web.WebViewTransport()
+            shadowOf(web).webChromeClient.onCreateWindow(web, false, true, android.os.Message.obtain(android.os.Handler(android.os.Looper.getMainLooper())).apply { obj = t })
+            return t.webView
+        }
+        val empty = popUp(); ShadowLooper.idleMainLooper(16, java.util.concurrent.TimeUnit.SECONDS) // it never went anywhere
+        val link = popUp(); shadowOf(link).webViewClient.shouldOverrideUrlLoading(link, App.req("https://other.example/")); ShadowLooper.idleMainLooper()
+        val signIn = popUp(); App.call(a, "showPopup", signIn); ShadowDialog.getLatestDialog().dismiss(); ShadowLooper.idleMainLooper()
+        for (w in listOf(empty, link, signIn)) assertTrue("closed", shadowOf(w).wasDestroyCalled())
+        a.proxy.activate(ProxyNet.store(app()).slot(1).config!!); ShadowLooper.idleMainLooper()
+        assertEquals(ProxyGate.Phase.READY, gate.phase)
+        a.proxy.deactivate(); ShadowLooper.idleMainLooper()
+        assertEquals(ProxyGate.Phase.OFF, gate.phase)
     }
 
     @Test fun webViewAnswersOnlyThisProxysPasswordAndAtMostTwice() {

@@ -1,6 +1,5 @@
 import android.content.Intent
 import android.view.View
-import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import com.aib.browser.ActionLog
@@ -67,7 +66,7 @@ class PhoneReportTest {
     @Test fun oneTapInSettingsSharesTheReport() {
         val a = App.start().get()
         App.call(a, "showSettings")
-        var v: View = all(ShadowDialog.getLatestDialog().window!!.decorView) { it is TextView && it !is EditText && it.text.toString() == "مشاركة تقرير الهاتف" }.single()
+        var v: View = App.all(ShadowDialog.getLatestDialog().window!!.decorView) { it is TextView && it !is EditText && it.text.toString() == "مشاركة تقرير الهاتف" }.single()
         while (!v.isClickable) v = v.parent as View
         v.performClick(); ShadowLooper.idleMainLooper()
         val chooser = shadowOf(a).nextStartedActivity
@@ -84,16 +83,14 @@ class PhoneReportTest {
         val a = App.start().get()
         App.call(a, "showSettings")
         val decor = ShadowDialog.getLatestDialog().window!!.decorView
-        var v: View = all(decor) { it is TextView && it.text.toString() == "البناء" }.single()
+        var v: View = App.all(decor) { it is TextView && it.text.toString() == "البناء" }.single()
         while (!v.isClickable) v = v.parent as View
-        assertTrue(all(v) { it is TextView && it.text.toString() == "1234 · ci · 0123456" }.size == 1)
+        assertTrue(App.all(v) { it is TextView && it.text.toString() == "1234 · ci · 0123456" }.size == 1)
         v.performClick(); ShadowLooper.idleMainLooper()
         val clip = (a.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip!!
         val copied = clip.getItemAt(0).text.toString()
         assertTrue(copied, copied.startsWith("AI Browser") && copied.endsWith("(ci 0123456789ab)"))
-        assertEquals(1, all(decor) { it is TextView && it.text.toString() == "نُسخ رقم البناء" }.size)
+        assertEquals(1, App.all(decor) { it is TextView && it.text.toString() == "نُسخ رقم البناء" }.size)
     }
 
-    private fun all(v: View, p: (View) -> Boolean): List<View> =
-        (if (p(v)) listOf(v) else emptyList()) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it), p) } } ?: emptyList())
 }

@@ -518,7 +518,10 @@ class MainActivity : Activity() {
         if (exitPending && on("clearTabsOnExit")) forgetTabs()
         tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private).also { fileAccessFor(it, t.url) } }, ::disposeWebView, ::addLog)
         tabs.limit = liveTabLimit()
-        tabs.load(prefs.getString("sessUrl", null))
+        val cur = if (tabs.load(prefs.getString("sessUrl", null))) tabs.list.cur() else null
+        // the saved session is another tab's page, or an older one than this tab's own
+        if (cur != null && tabs.settle(prefs.getLong("sessTab", cur.id), sessFile))
+            prefs.edit().putLong("sessTab", cur.id).putString("sessUrl", cur.url.ifEmpty { null }).remove("sessSeek").apply()
         web = tabs.open(tabs.list.cur()!!, restore = false).first
         // the pages sit in one frame inside the pull-to-refresh layout, so switching tabs swaps only the WebView in it
         pages = FrameLayout(this).apply { addView(web, FrameLayout.LayoutParams(-1, -1)) }
@@ -563,7 +566,7 @@ class MainActivity : Activity() {
             val l = link ?: early
             when {
                 webTest != 0 -> go(webTestUrl)
-                restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks the start page)
+                restore != null -> openAddress(restore) // renderer crash: reload that page (crash-loop guard picks the start page)
                 l != null -> openLinkAtStart(l)
                 safe -> openLinkAtStart(StartPage.URL)
                 !restoreSession() -> go(StartPage.URL)
@@ -873,7 +876,7 @@ class MainActivity : Activity() {
         try {
             val b = Bundle(); if (web.saveState(b) == null) return
             val p = android.os.Parcel.obtain(); try { b.writeToParcel(p, 0); sessFile.writeBytes(p.marshall()) } finally { p.recycle() }
-            val e = prefs.edit().putString("sessUrl", web.url)
+            val e = prefs.edit().putString("sessUrl", web.url).putLong("sessTab", tabs.list.cur()!!.id)
             if (sessPage != null && sessPage == web.url && sessPos > 0) e.putString("sessSeek", "${sessPos}|$sessPage") else e.remove("sessSeek")
             e.apply()
         } catch (x: Exception) { addLog("[AIB] session save failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "حفظ الجلسة", ActionLog.describe(x)) }

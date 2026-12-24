@@ -76,31 +76,25 @@ class SafetyTest {
         assertEquals(next, a.window.attributes.screenBrightness, 1e-4f)
     }
 
-    /** a finger on the screen: the bridge opens the player only after one (a frame's script cannot fake it) */
-    private fun tap(a: MainActivity) {
-        val e = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 1f, 1f, 0)
-        a.dispatchTouchEvent(e); e.recycle()
-    }
-
     @Test fun openNativeOnlyInFrontOnceAndNotTooOften() {
         val ctl = App.start(); val a = ctl.get(); val b = App.bridge(a)
-        ctl.pause(); tap(a)
+        ctl.pause(); App.touch(a)
         b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
         assertFalse(b.autoNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce))
         assertNull("not from the background", shadowOf(a).nextStartedActivityForResult)
-        ctl.resume(); tap(a)
+        ctl.resume(); App.touch(a)
         b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
         assertNotNull(shadowOf(a).nextStartedActivityForResult)
-        ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS); tap(a)
+        ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS); App.touch(a)
         b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
         assertFalse(b.autoNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce))
         assertNull("not on top of itself", shadowOf(a).nextStartedActivityForResult)
         App.call(a, "onActivityResult", 42, Activity.RESULT_OK, null) // the player closed
-        tap(a)
+        App.touch(a)
         b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
         assertNotNull(shadowOf(a).nextStartedActivityForResult)
         App.call(a, "onActivityResult", 42, Activity.RESULT_OK, null)
-        tap(a)
+        App.touch(a)
         b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
         assertNull("at most once every 2 s", shadowOf(a).nextStartedActivityForResult)
     }
@@ -111,11 +105,11 @@ class SafetyTest {
         b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
         assertFalse("without a recent tap not even the app's own script opens the player", b.autoNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce))
         assertNull(shadowOf(a).nextStartedActivityForResult)
-        ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS); tap(a); ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
+        ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS); App.touch(a); ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
         b.openNative("https://example.com/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper() // 5 s after the tap: too late for the button
         assertNull(shadowOf(a).nextStartedActivityForResult)
         // a tap, then a page of the internet names an address inside the phone's network: refused (and no cookie goes along)
-        tap(a); App.set(a, "pageUrl", "https://example.com/watch")
+        App.touch(a); App.set(a, "pageUrl", "https://example.com/watch")
         b.openNative("http://192.168.1.1/admin/film.mp4", 0.0, 0.0, a.tapNonce); ShadowLooper.idleMainLooper()
         assertNull("local address from an internet page", shadowOf(a).nextStartedActivityForResult)
     }
