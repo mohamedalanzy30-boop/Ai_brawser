@@ -29,7 +29,7 @@ import kotlin.math.pow
 class PlayerLookTest {
     private lateinit var c: ActivityController<PlayerActivity>
     private val a get() = c.get()
-    @Before fun codecs() = Player.decoders()
+    @Before fun codecs() { Player.decoders(); org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication().packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE, true) }
     @After fun close() { c.pause().stop().destroy() }
 
     private fun light(p: Int) = listOf(Color.red(p) to 0.2126, Color.green(p) to 0.7152, Color.blue(p) to 0.0722).sumOf { (v, k) -> k * (v / 255.0).let { if (it <= 0.04045) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) } }
@@ -58,6 +58,7 @@ class PlayerLookTest {
         Player.call(a, "say", "✨ 640×360 → 1440p عصبي (NPU 8bit 640×360)  25ms"); Player.get<TextView>(a, "qualityBtn").text = "تلقائي 360p"
         Player.get<TextView>(a, "audioBtn").apply { visibility = View.VISIBLE; text = "العربية" } // (a film in two languages: the fullest row)
         ShadowLooper.idleMainLooper()
+        assertTrue("CC is out of sight", Rect().let { r -> Player.get<View>(a, "ccBtn").let { it.getGlobalVisibleRect(r) && r.width() == it.width } })
         assertTrue(Regex("\\d:\\d\\d / 0:08").matches(Player.get<TextView>(a, "time").text)) // app-tour.py reads the film's place from it
         val all = Player.views(Player.content(a)).filter { it.isClickable && shown(it) }
         assertTrue(all.size >= 8)

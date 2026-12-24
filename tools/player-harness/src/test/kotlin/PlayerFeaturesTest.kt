@@ -1,0 +1,119 @@
+import android.app.PictureInPictureParams
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.view.MotionEvent
+import android.view.View
+import android.widget.TextView
+import androidx.media3.exoplayer.ExoPlayer
+import com.aib.browser.PlayerActivity
+import com.aib.browser.Resume
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowLooper
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/** Every button and gesture of the app's own player does its work in it, on a film that plays (not only over the site's player). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w892dp-h412dp-land-xxhdpi", manifest = Player.MANIFEST)
+class PlayerFeaturesTest {
+    private lateinit var c: ActivityController<PlayerActivity>
+    private val a get() = c.get()
+    private val player: ExoPlayer get() = Player.get(a, "player")
+    private val prefs get() = RuntimeEnvironment.getApplication().getSharedPreferences("enhance", Context.MODE_PRIVATE)
+    @Before fun codecs() { Player.decoders(); shadowOf(RuntimeEnvironment.getApplication().packageManager).setSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE, true) }
+    @After fun close() { c.pause().stop().destroy() }
+
+    private fun play(extras: Intent.() -> Unit = {}) { c = Player.open(extras = extras); assertTrue("the film did not play", Player.until { player.isPlaying }) }
+    private fun button(name: String): TextView = Player.get(a, name)
+    private fun named(d: String) = Player.views(Player.content(a)).first { it.contentDescription == d }
+    private val controls: View get() = Player.get(a, "controls")
+    private val root get() = Player.content(a).getChildAt(0)
+    private fun touch(e: Int, x: Float, y: Float) = root.dispatchTouchEvent(MotionEvent.obtain(0, 0, e, root.width * x, root.height * y, 0))
+    private fun tap(x: Float) { touch(MotionEvent.ACTION_DOWN, x, 0.45f); touch(MotionEvent.ACTION_UP, x, 0.45f) }
+    private fun swipeUp(x: Float) { touch(MotionEvent.ACTION_DOWN, x, 0.7f); for (y in listOf(0.6f, 0.5f, 0.4f)) touch(MotionEvent.ACTION_MOVE, x, y); touch(MotionEvent.ACTION_UP, x, 0.4f) }
+    private fun later(ms: Long) = ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS)
+
+    @Test fun speedSoundAndAiButtons() {
+        play()
+        button("speedBtn").performClick(); assertEquals(1.25f, player.playbackParameters.speed); assertEquals("1.25×", button("speedBtn").text)
+        val sound = button("eqBtn").text; button("eqBtn").performClick()
+        assertTrue(button("eqBtn").text != sound); assertEquals("kept for the next film", 1, prefs.getInt("sound", 0))
+        assertEquals("AI ✓", button("aiBtn").text); button("aiBtn").performClick()
+        assertEquals("AI ✗", button("aiBtn").text); assertFalse(Player.get(a, "aiWanted"))
+    }
+
+    @Test fun pauseAndPlay() {
+        play(); button("playBtn").performClick(); assertTrue(Player.until { !player.isPlaying }); assertEquals("▶", button("playBtn").text)
+        button("playBtn").performClick(); assertTrue(Player.until { player.isPlaying }); assertEquals("⏸", button("playBtn").text)
+    }
+
+    @Test fun doubleTapsAndSwipes() {
+        play(); button("playBtn").performClick(); assertTrue(Player.until { !player.isPlaying })
+        player.seekTo(3000); tap(0.9f); tap(0.9f); assertTrue("+10 s (to the end of a short clip): ${player.currentPosition}", player.currentPosition > 7000)
+        later(1000); tap(0.1f); tap(0.1f); assertEquals("-10 s", 0L, player.currentPosition)
+        later(1000)
+        val am = a.getSystemService(Context.AUDIO_SERVICE) as AudioManager; am.setStreamVolume(AudioManager.STREAM_MUSIC, 3, 0)
+        swipeUp(0.9f); assertTrue("volume ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}", am.getStreamVolume(AudioManager.STREAM_MUSIC) > 3)
+        assertTrue(a.window.attributes.screenBrightness < 0f)
+        swipeUp(0.1f); assertTrue("brightness ${a.window.attributes.screenBrightness}", a.window.attributes.screenBrightness > 0.6f)
+    }
+
+    @Test fun subtitlesOfThePageAreShown() {
+        val vtt = File.createTempFile("film", ".vtt").apply { writeText("WEBVTT\n\n00:00:00.000 --> 00:00:08.000\nمرحبا\n") }
+        play { putStringArrayListExtra("subs", arrayListOf(vtt.toURI().toString())) }
+        button("ccBtn").performClick(); ShadowLooper.idleMainLooper()
+        val menu = ShadowDialog.getLatestDialog() as android.app.AlertDialog
+        val rows = (0 until menu.listView.adapter.count).map { menu.listView.adapter.getItem(it).toString() }
+        assertEquals("بدون ترجمة", rows.first()); assertTrue("$rows", rows.any { it.startsWith("حجم الخط") } && rows.any { it.startsWith("الخلفية") } && rows.any { it.startsWith("التوقيت") })
+        menu.listView.performItemClick(null, 1, 1)
+        val sub: TextView = Player.get(a, "subView")
+        assertTrue("no line on the film", Player.until(8000) { sub.visibility == View.VISIBLE && sub.text.toString() == "مرحبا" })
+    }
+
+    @Test fun theSmallWindowHasAButton() {
+        play(); named("نافذة مصغّرة").performClick()
+        assertTrue(a.isInPictureInPictureMode)
+    }
+
+    @Test fun theLockKeepsTouchesAndBackFromTheFilm() {
+        play(); val at = { player.currentPosition }
+        named("قفل الشاشة").performClick(); later(100)
+        val unlock = button("unlockBtn")
+        assertEquals(View.GONE, controls.visibility); assertEquals(View.VISIBLE, unlock.visibility)
+        later(4000); assertEquals("it steps aside", View.GONE, unlock.visibility)
+        val v = a.window.attributes.screenBrightness; val p = at(); tap(0.1f); tap(0.1f); swipeUp(0.1f); later(1000)
+        assertTrue("sought", at() >= p); assertEquals(v, a.window.attributes.screenBrightness); assertEquals(View.GONE, controls.visibility)
+        @Suppress("DEPRECATION") a.onBackPressed()
+        assertFalse("Back left the film", a.isFinishing); assertEquals(View.VISIBLE, unlock.visibility); assertTrue(player.isPlaying)
+        unlock.performClick(); later(100)
+        assertEquals(View.VISIBLE, controls.visibility); assertEquals(View.GONE, Player.get<View>(a, "shield").visibility)
+    }
+
+    @Test fun theBrowsersSettingsReachTheFilm() {
+        prefs.edit().putBoolean("brightness", true).commit()
+        play { putExtra("enhance", false) }
+        assertEquals("«سطوع أعلى في ملء الشاشة»", 1f, a.window.attributes.screenBrightness)
+        assertEquals("enhancement is off for this site", "AI ✗", button("aiBtn").text)
+    }
+
+    @Test fun theFilmGoesOnWhereItWasLeft() {
+        play { putExtra("pos", 4000L) }
+        assertTrue("from ${player.currentPosition}", player.currentPosition >= 4000)
+        a.finish(); assertTrue("the page's player gets the place", shadowOf(a).resultIntent.getLongExtra("pos", 0) >= 4000)
+        Resume.save(a, "https://films.example/watch/1", "فيلم", 60_000, 600_000); assertEquals(60_000L, Resume.position(a, "https://films.example/watch/1"))
+    }
+}

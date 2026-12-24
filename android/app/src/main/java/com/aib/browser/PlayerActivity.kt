@@ -57,6 +57,8 @@ class PlayerActivity : Activity() {
         val log = ArrayDeque<String>()
         const val EXTRA_SELFTEST = "selftest"
         const val EXTRA_DATA_SAVER = "dataSaver"
+        /** false: enhancement is switched off for the film's site (or for all sites) in the browser; the AI button still turns it on */
+        const val EXTRA_ENHANCE = "enhance"
         /** a film from a private tab: no «أكمل المشاهدة» entry, its address not in the exit report (PrivateTabs) */
         const val EXTRA_PRIVATE = "private"
         /** which launch this player is ([OpenPlayers.launch]); its result carries it back */
@@ -108,6 +110,10 @@ class PlayerActivity : Activity() {
     /** the film stopped by an error: why, and the way on ([stopped]) */
     private lateinit var notice: LinearLayout
     private lateinit var noticeText: TextView
+    /** the screen lock: while it is on, a touch only brings up «فتح القفل» ([lock]) */
+    private lateinit var shield: FrameLayout
+    private lateinit var unlockBtn: TextView
+    private var locked = false
     private val ui = Handler(Looper.getMainLooper())
     private var renderer: SrPipeline? = null
     /** The film's own frame rate for the AI frame budget (every pipeline of this player shares it): fed from the decoder's frames on the playback thread. */
@@ -126,6 +132,7 @@ class PlayerActivity : Activity() {
     private var autoQuality = true
     /** Data saver (✨ > توفير الباقة): the browser sets it only when DeviceProfile says 360p is enhanced in real time on this phone. */
     private val dataSaver by lazy { intent.getBooleanExtra(EXTRA_DATA_SAVER, false) }
+    private val enhance by lazy { intent.getBooleanExtra(EXTRA_ENHANCE, true) }
     private val privateFilm by lazy { intent.getBooleanExtra(EXTRA_PRIVATE, false) }
     private lateinit var spinner: android.widget.ProgressBar
     private lateinit var directView: SurfaceView
@@ -154,16 +161,24 @@ class PlayerActivity : Activity() {
         minWidth = dp(48); minHeight = dp(48); setPadding(dp(11), 0, dp(11), 0)
         setOnClickListener { ActionLog.run("المشغّل: $text") { f() }; showControls() }; Ui.liquidPress(this)
     }
-    /** ⏸ and ▶ drawn as shapes, white like the rest (Android's own are orange tiles); the text stays what TalkBack and the tests read */
-    private class PlayButton(c: Context) : TextView(c) {
+    /** ⏸ ▶ ⧉ 🔒 drawn as shapes, white like the rest (Android's own are orange tiles); the text stays what TalkBack and the tests read */
+    private class ShapeButton(c: Context) : TextView(c) {
         private val ink = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Ui.LABEL; style = android.graphics.Paint.Style.FILL_AND_STROKE; strokeJoin = android.graphics.Paint.Join.ROUND }
         private val shape = android.graphics.Path()
         override fun onDraw(c: android.graphics.Canvas) {
             val u = resources.displayMetrics.density; val x = width / 2f; val y = height / 2f
             ink.strokeWidth = 2 * u; shape.rewind()
-            if (text.toString() == "▶") { shape.moveTo(x - 6 * u, y - 9 * u); shape.lineTo(x + 9 * u, y); shape.lineTo(x - 6 * u, y + 9 * u); shape.close() }
-            else for (s in intArrayOf(-1, 1)) shape.addRect(x + (s * 5.5f - 1.5f) * u, y - 8 * u, x + (s * 5.5f + 1.5f) * u, y + 8 * u, android.graphics.Path.Direction.CW)
+            fun box(l: Float, t: Float, r: Float, b: Float) = shape.addRect(x + l * u, y + t * u, x + r * u, y + b * u, android.graphics.Path.Direction.CW)
+            when (text.toString()) {
+                "▶" -> { shape.moveTo(x - 6 * u, y - 9 * u); shape.lineTo(x + 9 * u, y); shape.lineTo(x - 6 * u, y + 9 * u); shape.close() }
+                "⧉" -> { box(1.5f, 0.5f, 6.5f, 4f); outline(c) { it.addRoundRect(x - 10 * u, y - 7.5f * u, x + 10 * u, y + 7.5f * u, 2.5f * u, 2.5f * u, android.graphics.Path.Direction.CW) } }
+                "🔒" -> { box(-6f, -1f, 6f, 7f); outline(c) { it.moveTo(x - 4 * u, y - 2 * u); it.lineTo(x - 4 * u, y - 5 * u); it.arcTo(x - 4 * u, y - 9 * u, x + 4 * u, y - 1 * u, 180f, 180f, false); it.lineTo(x + 4 * u, y - 2 * u) } }
+                else -> { box(-7f, -8f, -4f, 8f); box(4f, -8f, 7f, 8f) }
+            }
             c.drawPath(shape, ink)
+        }
+        private fun outline(c: android.graphics.Canvas, draw: (android.graphics.Path) -> Unit) {
+            val p = android.graphics.Path().also(draw); ink.style = android.graphics.Paint.Style.STROKE; c.drawPath(p, ink); ink.style = android.graphics.Paint.Style.FILL_AND_STROKE
         }
     }
     private fun say(s: String) { setIfNew(status, s); status.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE; glow(com.aib.media.SrPolicy.neural(s)) }
@@ -192,6 +207,8 @@ class PlayerActivity : Activity() {
         Ui.immersive(window, true, layoutBehind = true)
         if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.also { it.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // Settings > المشغّل > «سطوع أعلى في ملء الشاشة», as for the site's own player (PageChrome); the swipe on the left changes it
+        if (getSharedPreferences("enhance", Context.MODE_PRIVATE).getBoolean("brightness", false)) window.attributes = window.attributes.also { it.screenBrightness = 1f }
 
         selfTest = intent.getBooleanExtra(EXTRA_SELFTEST, false)
         playTest = BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PLAYTEST, false)
@@ -225,14 +242,14 @@ class PlayerActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, dp(16), 0); background = Ui.glass(this@PlayerActivity, 24)
             text = if (selfTest) "اختبار الذكاء الاصطناعي" else intent.getStringExtra("title") ?: Uri.parse(url).host
         }
-        playBtn = btn("⏸", PlayButton(this)) { play(toggled()) }
+        playBtn = btn("⏸", ShapeButton(this)) { play(toggled()) }
         val SPEEDS = floatArrayOf(1f, 1.25f, 1.5f, 2f, 0.75f)
         speedBtn = btn("1×") { val i = (SPEEDS.indexOfFirst { it == player.playbackParameters.speed } + 1) % SPEEDS.size; player.setPlaybackSpeed(SPEEDS[i]); speedBtn.text = "${SPEEDS[i]}×" }.apply { textDirection = View.TEXT_DIRECTION_LTR }
         qualityBtn = btn("تلقائي") { pickQuality() }
         ccBtn = btn("CC") { pickSubtitles() }
         audioBtn = btn("الصوت") { pickAudio() }.apply { visibility = View.GONE; contentDescription = "مسار الصوت" }
         eqBtn = btn(SOUND_LABELS[0]) { setSound((soundMode + 1) % SOUND_LABELS.size) }
-        aiWanted = selfTest || getSharedPreferences("enhance", Context.MODE_PRIVATE).getBoolean("neural", true)
+        aiWanted = selfTest || enhance && getSharedPreferences("enhance", Context.MODE_PRIVATE).getBoolean("neural", true)
         aiBtn = btn(if (aiWanted) "AI ✓" else "AI ✗") { aiWanted = !aiWanted; renderer?.aiWanted = aiWanted; aiBtn.text = if (aiWanted) "AI ✓" else "AI ✗" }
         seek = SeekBar(this).apply {
             max = 1000; contentDescription = "موضع الفيلم"
@@ -249,8 +266,13 @@ class PlayerActivity : Activity() {
 
         // the film's buttons together on one pane; on a narrow window (split screen) it goes under the title and scrolls
         val group = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), 0, dp(4), 0) }
-        for (b in listOf(ccBtn, audioBtn, qualityBtn, eqBtn, aiBtn, speedBtn)) group.addView(b, LinearLayout.LayoutParams(-2, dp(48)))
+        val pipBtn = btn("⧉", ShapeButton(this)) { if (!smallWindow()) flash("النافذة المصغّرة غير متاحة") }.apply { contentDescription = "نافذة مصغّرة" }
+        if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) pipBtn.visibility = View.GONE
+        val lockBtn = btn("🔒", ShapeButton(this)) { lock(true) }.apply { contentDescription = "قفل الشاشة" }
+        for (b in listOf(ccBtn, audioBtn, qualityBtn, eqBtn, aiBtn, speedBtn, pipBtn, lockBtn)) group.addView(b, LinearLayout.LayoutParams(-2, dp(48)))
         val tools = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(dp(24)); background = Ui.glass(this@PlayerActivity, 24); clipToOutline = true; addView(group) }
+        // in Arabic the row starts at its right end: a button that comes later (a second sound track) must not push CC out of sight
+        group.addOnLayoutChangeListener { v, l, _, r, _, oldL, _, oldR, _ -> if (oldR > oldL && v.layoutDirection == View.LAYOUT_DIRECTION_RTL) tools.scrollBy((r - l) - (oldR - oldL), 0) }
         val head = LinearLayout(this).apply { isBaselineAligned = false }
         head.addView(btn("‹") { finish() }.apply { textSize = 24f; contentDescription = "رجوع للصفحة"; background = Ui.glass(this@PlayerActivity, 24); setPadding(0, 0, 0, dp(3)) }, LinearLayout.LayoutParams(dp(48), dp(48)))
         head.addView(title, LinearLayout.LayoutParams(-2, dp(48)).apply { marginStart = dp(8) })
@@ -293,6 +315,10 @@ class PlayerActivity : Activity() {
         }
         styleSubtitles()
         root.addView(subView, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(28); marginStart = dp(40); marginEnd = dp(40) })
+        unlockBtn = btn("فتح القفل") { lock(false) }.apply { background = Ui.glass(this@PlayerActivity, 24); setPadding(dp(22), 0, dp(22), 0) }
+        shield = FrameLayout(this).apply { contentDescription = "الشاشة مقفلة"; visibility = View.GONE; setOnClickListener { offerUnlock() } }
+        shield.addView(unlockBtn, FrameLayout.LayoutParams(-2, dp(48), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(48) })
+        root.addView(shield, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
 
         val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setDefaultRequestProperties(headers).setAllowCrossProtocolRedirects(true)
@@ -426,6 +452,7 @@ class PlayerActivity : Activity() {
                 else {
                     val msg = (if (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || c == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) "انتهت صلاحية رابط الفيديو، ارجع للصفحة وشغّله من جديد" else "خطأ في التشغيل: ${error.errorCodeName}") +
                         (http?.let { " (HTTP ${it.responseCode})" } ?: "")
+                    if (locked) lock(false) // the way on must be in reach
                     stopped(msg)
                 }
             }
@@ -475,7 +502,7 @@ class PlayerActivity : Activity() {
                     val films = java.io.File(filesDir, "films.txt"); val tag = if (selfTest) "selftest " else ""
                     r.onRunEnd = { line -> try { com.aib.media.FilmStats.append(films, tag + line) } catch (e: Exception) { } }
                     // the browser's settings: denoise and per-scene tone, which the page used to apply to videos itself
-                    r.finish = com.aib.media.Finish(prefs.getFloat("denoise", 0.35f).coerceIn(0f, 0.6f), prefs.getBoolean("tone", true))
+                    if (enhance) r.finish = com.aib.media.Finish(prefs.getFloat("denoise", 0.35f).coerceIn(0f, 0.6f), prefs.getBoolean("tone", true))
                     r.aiWanted = aiWanted; r.pip = isInPictureInPictureMode && !selfTest
                     if (selfTest) startSelfTest(r)
                     // only while this pipeline is still the current one: a surface destroyed meanwhile released the decoder's surface
@@ -535,8 +562,19 @@ class PlayerActivity : Activity() {
     }
     /** paused by the viewer (the ⏸ button, a media key): the buttons stay up, so a paused picture can be left, seeked or its menus opened without a tap to bring them back */
     private fun viewerPaused() = ::player.isInitialized && !player.playWhenReady
+    /** the film goes on and touches do nothing (a child, a pocket), Back included, until «فتح القفل» */
+    private fun lock(on: Boolean) {
+        locked = on; shield.visibility = if (on) View.VISIBLE else View.GONE
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.let { if (on) it.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, lockedBack) else it.unregisterOnBackInvokedCallback(lockedBack) }
+        if (on) { ui.removeCallbacks(hideControls); bars(false); offerUnlock() } else showControls()
+    }
+    private val lockedBack by lazy { android.window.OnBackInvokedCallback { offerUnlock() } } // (made on Android 13+ only)
+    @android.annotation.SuppressLint("GestureBackNavigation") // Android 12 and older; newer ones ask lockedBack
+    @Deprecated("Deprecated in Java") override fun onBackPressed() { if (locked) offerUnlock() else super.onBackPressed() }
+    private fun offerUnlock() { unlockBtn.visibility = View.VISIBLE; ui.removeCallbacks(hideUnlock); ui.postDelayed(hideUnlock, 3500) }
+    private val hideUnlock = Runnable { unlockBtn.visibility = View.GONE }
     private val hideControls = Runnable { if (!viewerPaused()) bars(false) }
-    private fun showControls() { if (selfTestDone) return; bars(true); ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) }
+    private fun showControls() { if (selfTestDone || locked) return; bars(true); ui.removeCallbacks(hideControls); ui.postDelayed(hideControls, 3500) }
     private fun fmt(ms: Long): String { val s = ms / 1000; return if (s >= 3600) "%d:%02d:%02d".format(java.util.Locale.US, s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(java.util.Locale.US, s / 60, s % 60) } // (an Arabic phone's own digits turned «now / all» round)
     private fun setIfNew(v: TextView, t: String) { if (!android.text.TextUtils.equals(v.text, t)) v.text = t }
     private fun tickUi() {
@@ -788,18 +826,17 @@ class PlayerActivity : Activity() {
             loud?.let { it.setTargetGain(when (soundMode) { 1 -> 400; 2 -> 900; else -> 0 }); it.setEnabled(soundMode != 0) }
         } catch (e: Throwable) { addLog("[player] sound mode failed: ${e.message}") }
     }
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (player.isPlaying) try {
-            val vs = player.videoSize
-            val r = if (vs.width > 0 && vs.height > 0) (vs.width * vs.pixelWidthHeightRatio / vs.height).coerceIn(0.42f, 2.39f) else 16f / 9f
-            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational((r * 1000).toInt(), 1000)).build())
-        } catch (e: Exception) { }
-    }
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); if (player.isPlaying) smallWindow() }
+    /** the film goes on in Android's small window; false = this phone or its settings do not allow it */
+    private fun smallWindow(): Boolean = try {
+        val vs = player.videoSize
+        val r = if (vs.width > 0 && vs.height > 0) (vs.width * vs.pixelWidthHeightRatio / vs.height).coerceIn(0.42f, 2.39f) else 16f / 9f
+        enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational((r * 1000).toInt(), 1000)).build())
+    } catch (e: Exception) { false }
     override fun onPictureInPictureModeChanged(inPip: Boolean, c: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, c)
         // back to full screen: the buttons come up and go down again by themselves (they stayed until a tap)
-        if (inPip) bars(false) else showControls()
+        if (inPip) { bars(false); unlockBtn.visibility = View.GONE } else if (locked) offerUnlock() else showControls()
         showNotice()
         renderer?.pip = inPip && !selfTest // GPU path in the small window; the self-test keeps measuring the paths as they are
         if (pipClose.modeChanged(inPip)) closedSmallWindow()

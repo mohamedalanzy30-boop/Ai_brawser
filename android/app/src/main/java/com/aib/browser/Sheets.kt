@@ -143,9 +143,9 @@ internal fun MainActivity.showSettings() {
             toggle("HDR ديناميكي لكل مشهد في المشغّل (فكرة HDR10+)", on("tone")) { set("tone", it); applyConfig() }
             toggle("تحسين الصور", on("images")) { set("images", it); applyConfig() }
         }
-        Ui.Group(this, col, "الدقة المستهدفة").segmented(targetLabels, targets.indexOf(prefs.getInt("target", 0)).coerceAtLeast(0)) { i -> prefs.edit().putInt("target", targets[i]).apply(); applyConfig() }
+        Ui.Group(this, col, "الدقة المستهدفة (للصور)").segmented(targetLabels, targets.indexOf(prefs.getInt("target", 0)).coerceAtLeast(0)) { i -> prefs.edit().putInt("target", targets[i]).apply(); applyConfig() }
         Ui.Group(this, col, "إزالة الضوضاء وتكسّر الضغط (في المشغّل)").segmented(denoiseLabels, denoise.indexOfFirst { it == prefs.getFloat("denoise", 0.35f) }.let { if (it < 0) 2 else it }) { i -> prefs.edit().putFloat("denoise", denoise[i]).apply(); applyConfig() }
-        Ui.Group(this, col, "المشغّل", "المشغّل الأصلي يرفع الدقة على المعالج العصبي في جوالك.").apply {
+        Ui.Group(this, col, "المشغّل", "المشغّل الأصلي يرفع الدقة على المعالج العصبي في جوالك، وفيه دائماً السرعة والقفل والنافذة المصغّرة والإيماءات.").apply {
             toggle("فتح الأفلام تلقائياً في المشغّل الأصلي", on("autoNative")) { set("autoNative", it); applyConfig() }
             toggle("أدوات إضافية فوق مشغّل الموقع (سرعة، قفل، إيماءات)", on("gestures")) { set("gestures", it); applyConfig() }
             toggle("سطوع أعلى في ملء الشاشة", on("brightness")) { set("brightness", it) }

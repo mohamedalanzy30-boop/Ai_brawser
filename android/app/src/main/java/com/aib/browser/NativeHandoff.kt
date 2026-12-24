@@ -149,7 +149,7 @@ internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
         .putExtra("url", m.url).putExtra("hls", m.hls).putExtra("dash", m.dash).putExtra("referer", m.referer ?: originOf(page) ?: "")
         .putExtra("ua", web.settings.userAgentString)
         .putExtra("pos", pos).putExtra("title", web.title ?: "").putExtra("page", page)
-        .putExtra(PlayerActivity.EXTRA_PRIVATE, isPrivate(web))
+        .putExtra(PlayerActivity.EXTRA_PRIVATE, isPrivate(web)).putExtra(PlayerActivity.EXTRA_ENHANCE, enhanceFor(pageHost))
         .putExtra(PlayerActivity.EXTRA_LAUNCH, OpenPlayers.launch(android.os.SystemClock.elapsedRealtime()))
         .putExtra(PlayerActivity.EXTRA_DATA_SAVER, on("dataSaver") && MediaGlue.realtime360(this)), PLAYER_REQ, growFromTouch())
 }
