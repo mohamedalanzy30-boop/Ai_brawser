@@ -30,8 +30,9 @@ const planes10 = kt(raw(/val planes10Src = """([\s\S]*?)"""/)[1])
 const planes8 = kt(raw(/if \(!planes10\) progPlanes = program\(vsPlanes, """([\s\S]*?)"""\)/)[1])
 const [vsTone, toneFs] = raw(/progTone = program\("""([\s\S]*?)""", """([\s\S]*?)"""\)/).slice(1).map(kt)
 // text hashes (templates expanded) of the shaders the 10-bit work must not touch. The 8-bit pair as the denoise + scene tone work left
-// them (git show 062b1e4:android/media-engine/.../GlPresenter.kt; before that work, at f5a092c: direct8 66d59d756d25db61, planes8 d29df5a6ae104b6d)
-const BEFORE = { vsOes: '7aa21c08277cdee9', oesFs: '001b48fc86721445', direct8: 'ab90d0413810828a', vsPlanes: '1b5412f83dc59284', planes8: '518b6c3b4e8e05e9' }
+// them (git show 062b1e4:android/media-engine/.../GlPresenter.kt; before that work, at f5a092c: direct8 66d59d756d25db61, planes8 d29df5a6ae104b6d), then the roll-off of
+// bright tones in TONE_FN (2026-12-24; before it: direct8 ab90d0413810828a, planes8 518b6c3b4e8e05e9)
+const BEFORE = { vsOes: '7aa21c08277cdee9', oesFs: '001b48fc86721445', direct8: '42b46668925bd9c7', vsPlanes: '1b5412f83dc59284', planes8: '3a1266986cdb3db2' }
 const webgl = (s) => s.replace('#extension GL_OES_EGL_image_external_essl3 : require\n', '').replace(/samplerExternalOES/g, 'sampler2D')
 
 const PAGE = ({ S }) => {
@@ -138,6 +139,9 @@ const PAGE = ({ S }) => {
   // The truth is the true gradient through the same tone curve (grey pictures: the saturation changes nothing) ----
   { const TN = [0.04, 0.80, 0.22, 1.1, 0.9]
     const tm = (v) => { let r = Math.min(1, Math.max(0, (v - TN[0]) / (TN[1] - TN[0]))); r = Math.pow(r, TN[4]); return r + (r * r * (3 - 2 * r) - r) * TN[2] }
+    // tones above the white point (0.80): a ramp 0.80 -> 1 used to come out as one flat white
+    for (const k of ['direct8', 'direct10', 'planes8', 'planes10']) { const W = 512, H = 16; const R = draw(P[k], tex8(W, H, mk(W, H, (x) => 0.80 + 0.2 * (x + 0.5) / W)), W, H, { texW: W, texH: H, seed: 3, tone: TN })
+      const at = (x) => { let s = 0; for (let i = 0; i < 16; i++) s += R[8 * W + x + i]; return s / 16 }; (out.bright = out.bright || {})[k] = [at(8), at(130), at(250), at(370), at(488)] }
     const zeros = (img) => { let nz = 0; for (let i = 0; i < img.length; i++) if (img[i] !== 0) nz++; return nz }
     { const W = 1280, H = 96; const g = (x) => 0.30 + 0.0588 * (x + 0.5) / W; const o = { texW: W, texH: H, seed: 3, dn: 0.35, tone: TN }
       const T = tex8(W, H, mk(W, H, (x) => q8(g(x))))
@@ -190,6 +194,7 @@ run('10-bit output shaders (GlPresenter.kt)', async (browser) => {
   check(Object.values(r.npuGrain).every(v => v >= 0.6), 'NPU pass: light grain (0.5 to 2 codes) is not wiped out (rms error against the true gradient, 10-bit / 8-bit pass)', r.npuGrain)
   const gf = r.gpuFinishRamp, nf = r.npuFinishRamp
   check(gf.neu.step < 0.45 && gf.neu.step < gf.old.step / 2.5 && gf.neu.rms < gf.old.rms * 0.8, 'GPU path, denoise + scene tone on: band step still at least 2.5x smaller than the 8-bit shader with the same finish, and closer to the toned gradient (rms)', gf)
+  for (const [k, v] of Object.entries(r.bright)) check(v.every((x, i) => !i || x - v[i - 1] > 0.008) && v[4] > 0.97, k + ', scene tone on: tones above the white point keep their steps up to white', v)
   check(r.gpuFinishBlack === 0, 'GPU path, denoise + scene tone on: pure black stays exactly 0', r.gpuFinishBlack)
   check(nf.neu.step < 0.7 && nf.neu.step < nf.old.step / 2.5 && nf.neu.rms < nf.old.rms * 0.7, 'NPU pass, denoise + scene tone on: band step still at least 2.5x smaller than the 8-bit pass with the same finish, and closer to the toned gradient (rms)', nf)
   check(r.npuFinishBlack === 0, 'NPU pass, denoise + scene tone on: pure black stays exactly 0', r.npuFinishBlack)

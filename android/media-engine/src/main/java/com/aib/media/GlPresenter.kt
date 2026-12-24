@@ -504,14 +504,22 @@ void main(){ vec3 c=texture(img, uv).rgb;
         const val NN_DENOISE = 0.3f
         /** The planes check's encodings: the QAT model's output (tools/srq/models/x4v3-w8a8-qat-64.onnx) and plain q / 255. */
         val CHECK_ENCODINGS = listOf(0.006354895886033773f to 38, (1f / 255f) to 0)
-        /** Adaptive tone (SDR -> HDR-like), the page's math: black/white point, gamma, contrast curve, saturation. hi <= lo = off. */
+        /**
+         * Adaptive tone (SDR -> HDR-like): black/white point, gamma, contrast curve, saturation. hi <= lo = off. What is brighter than
+         * the white point (a cloud, a lamp, skin in the sun) used to be cut to flat white; now it is rolled off: straight up to 0.75, then
+         * a curve that leaves the line with the same slope and takes full white, and only that, to 1. The extra saturation cannot push a
+         * channel over 1 either (that changed the colour of bright things).
+         */
         const val TONE_FN = """
 uniform vec4 tone; uniform float gammaV;
 vec3 toneMap(vec3 r){
   if(tone.y>tone.x){
-    r=clamp((r-tone.x)/(tone.y-tone.x),0.,1.); r=pow(r,vec3(gammaV));
+    float w=1./(tone.y-tone.x); r=max(r-tone.x,0.)*w;
+    float m=max((1.-tone.x)*w,1.), k=.75; vec3 t=max(r-k,0.)/(m-k); float s=(m-k)/(1.-k);
+    r=pow(min(r,k)+(1.-k)*s*t/(1.+(s-1.)*t),vec3(gammaV));
     r=mix(r, r*r*(3.0-2.0*r), tone.z);
-    float l=dot(r,vec3(.2126,.7152,.0722)); r=mix(vec3(l),r,tone.w); }
+    float l=dot(r,vec3(.2126,.7152,.0722)); r=mix(vec3(l),r,tone.w);
+    float top=max(r.r,max(r.g,r.b)); if(top>1.) r=mix(vec3(l),r,clamp((1.-l)/max(top-l,1e-4),0.,1.)); }
   return r; }
 float dw(vec3 a, vec3 c, float k){ vec3 d=a-c; return exp(-k*dot(d,d)*8.0); }"""
         /** Edge-preserving denoise / deblock of c from its four neighbours n s e w: pulls towards the ones that look like the centre. */
