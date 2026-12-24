@@ -1,0 +1,148 @@
+import ai.onnxruntime.OrtSession
+import android.graphics.SurfaceTexture
+import android.os.SystemClock
+import android.view.Surface
+import com.aib.media.Npu
+import com.aib.media.NpuWarm
+import com.aib.media.Packs
+import com.aib.media.SrPipeline
+import com.aib.media.SrPolicy
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowStatFs
+import org.robolectric.util.ReflectionHelpers
+import java.io.File
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+
+/** the NPU's place taken by the desktop CPU */
+@Implements(Npu::class) class CpuNpu {
+    companion object { @Volatile var saved: File? = null; @Volatile var full = false; val opened = AtomicInteger() }
+    @Implementation fun prepare(ctx: android.content.Context) {}
+    @Implementation fun hasLibs(ctx: android.content.Context) = true
+    @Implementation fun sessionOptions(b: Npu.Backend, contextFile: File?, allowCpuFallback: Boolean, cpuThreads: Int, backendPath: String): OrtSession.SessionOptions {
+        saved = contextFile; opened.incrementAndGet()
+        // ONNX Runtime refuses the model when it cannot write the compiled copy (tried with the QNN build on a full disk: INVALID_PROTOBUF)
+        return OrtSession.SessionOptions().apply { if (full && contextFile != null) addConfigEntry("session.load_model_format", "ORT") }
+    }
+}
+@Implements(Packs::class) class TinyPack {
+    companion object { @Volatile var model: ((String) -> ByteArray?) = { null } }
+    @Implementation fun modelBytes(ctx: android.content.Context, name: String): ByteArray? = model(name)
+}
+
+/** SrPipeline and NpuEnhancer as the player runs them, on their own threads: loading, hand-over, paused redraws, the kept model. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Player.MANIFEST, shadows = [Screen::class, CpuNpu::class, TinyPack::class], instrumentedPackages = ["com.aib.media"])
+class PipelineTest {
+    private val log = Collections.synchronizedList(ArrayList<String>()); private val status = Collections.synchronizedList(ArrayList<String>())
+    private val runs = Collections.synchronizedList(ArrayList<String>())
+    private lateinit var p: SrPipeline
+    private fun bytes(n: String) = javaClass.getResource("/$n")!!.readBytes()
+
+    @Before fun chip() {
+        ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MODEL", "SM8750"); ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MANUFACTURER", "QTI")
+        for ((n, c) in listOf("EGL_NO_DISPLAY" to android.opengl.EGLDisplay::class.java, "EGL_NO_CONTEXT" to android.opengl.EGLContext::class.java, "EGL_NO_SURFACE" to android.opengl.EGLSurface::class.java)) // (made by native code on a phone)
+            ReflectionHelpers.setStaticField(android.opengl.EGL14::class.java, n, ReflectionHelpers.callConstructor(c, ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 0L)))
+        Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; storage(true)
+        TinyPack.model = { if (it == "realesr-x4v3-640x360-w8a8qat.onnx") bytes("tiny-u8.onnx") else null }
+    }
+    private fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
+    @After fun end() { if (::p.isInitialized) p.stop(); NpuWarm.drop("test over"); println(log.joinToString("\n")) }
+
+    private fun open(): SrPipeline {
+        p = SrPipeline(RuntimeEnvironment.getApplication(), Surface(SurfaceTexture(1)), { log.add(it) }, out10 = false) { status.add(it) }
+        p.governorOn = false; p.onRunEnd = { runs.add(it) }
+        val ready = AtomicInteger(); p.start { ready.set(1) }
+        assertTrue("render thread did not start", until { ready.get() == 1 }); return p
+    }
+    /** a frame from the decoder: SurfaceTexture tells its listener */
+    private fun frame() {
+        val st = ReflectionHelpers.getField<SurfaceTexture>(ReflectionHelpers.getField(p, "source"), "st")
+        ReflectionHelpers.callStaticMethod<Any>(SurfaceTexture::class.java, "postEventFromNative", ReflectionHelpers.ClassParameter.from(java.lang.ref.WeakReference::class.java, java.lang.ref.WeakReference(st)))
+    }
+    /** [ms] of the pipeline's clock (Robolectric's), with real time for its threads to work in between */
+    private fun pass(ms: Int) { for (i in 0 until ms / 10) { SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 10); ShadowLooper.idleMainLooper(); Thread.sleep(2) }; Thread.sleep(20) }
+    /** waits for the pipeline's threads; its clock runs at a fifth of the real one, so a slow test machine does not make a slow model */
+    private fun until(done: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + 30_000
+        while (System.currentTimeMillis() < end) { SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 1); ShadowLooper.idleMainLooper(); if (done()) return true; Thread.sleep(5) }
+        return done()
+    }
+    /** a film: the next frame comes 40 ms after the last one was drawn */
+    private fun play(frames: Int, each: (Int) -> Unit = {}) { for (i in 0 until frames) { each(i); val n = Screen.swaps.get(); frame(); until { Screen.swaps.get() > n }; pass(40) } }
+    private fun swapsAfter(ms: Int = 400, f: () -> Unit): Int { pass(200); val n = Screen.swaps.get(); f(); pass(ms); return Screen.swaps.get() - n }
+    private fun model() = p.enhancer.buckets[0]
+
+    @Test fun aFilmIsDrawnAndItsModelTakesOver() {
+        open(); p.setViewSize(2400, 1080); p.setVideoSize(640, 360, 1f)
+        frame(); assertTrue(until { Screen.swaps.get() == 1 })
+        assertTrue("the model did not load: $log", until { model().ready })
+        play(40)
+        assertTrue("$status", "NPU 8bit" in status.last())
+        assertEquals("NPU 8bit", model().label)
+        p.stop(); assertTrue(until { runs.size == 1 }); println(runs[0]); assertTrue(runs[0], "640x360 NPU 8bit x4v3" in runs[0])
+    }
+
+    /** paused: no frame comes from the decoder, so every change has to draw the last one again */
+    @Test fun aPausedFilmIsDrawnAgainWhenSomethingChanges() {
+        open(); p.setViewSize(600, 338); p.setVideoSize(640, 360, 1f); p.aiWanted = false
+        frame(); assertTrue(until { Screen.swaps.get() == 1 })
+        assertEquals("nothing changed", 0, swapsAfter { })
+        assertEquals("back from the small window: the picture stayed stretched to its shape", 1, swapsAfter { p.setViewSize(2400, 1080) })
+        assertTrue("$status", status.last().isNotEmpty())
+        // the AI switch: the model loads and the paused picture gets it, without a frame from the decoder
+        p.aiWanted = true
+        assertTrue("the model did not load: $log", until { model().ready })
+        assertTrue("the paused picture never got the model: $status", until { "NPU 8bit" in status.last() })
+        assertEquals("a second look at the same frame does not run the model again", 1, swapsAfter { p.setViewSize(2000, 1000) })
+    }
+
+    @Test fun aRunningFilmIsNotDrawnTwice() {
+        open(); p.aiWanted = false; p.setVideoSize(640, 360, 1f); frame(); until { Screen.swaps.get() == 1 }
+        assertEquals("frames and only frames", 20, swapsAfter(0) { play(20) { i -> if (i == 5) p.setViewSize(2000, 1000) } })
+    }
+
+    /** the size that arrives after the paused film's only frame */
+    @Test fun aSizeThatComesAfterTheFrameStillShowsIt() {
+        open(); p.aiWanted = false; frame(); pass(100); assertEquals(0, Screen.swaps.get())
+        assertEquals(1, swapsAfter { p.setVideoSize(640, 360, 1f) })
+    }
+
+    @Test fun theModelIsKeptForTheNextFilm() {
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready }); assertEquals(1, CpuNpu.opened.get())
+        val t = ReflectionHelpers.getField<Thread>(p, "thread"); p.stop(); assertTrue(until { !t.isAlive })
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready })
+        assertEquals("opened again: $log", 1, CpuNpu.opened.get()); assertTrue(log.any { "kept from the last film" in it })
+    }
+
+    @Test fun aFullPhoneStillGetsItsModel() {
+        storage(false); open(); p.setVideoSize(640, 360, 1f); frame()
+        assertTrue(until { model().ready || model().state == SrPolicy.State.FAILED })
+        assertTrue("no neural path on a full phone: $log", model().ready); assertEquals(null, CpuNpu.saved)
+    }
+
+    @Test fun aRefusedModelLeavesTheGpuPath() {
+        TinyPack.model = { n -> if (n.contains("640x360")) ByteArray(2000) { 7 } else null } // a corrupt file, for every kind tried
+        open(); p.setVideoSize(640, 360, 1f); frame()
+        assertTrue(until { model().state == SrPolicy.State.FAILED }); val n = Screen.swaps.get()
+        frame(); assertTrue(until { Screen.swaps.get() > n }); assertEquals("every file of that size", SrPolicy.modelFiles(640, 360).size, log.count { "SR 640x360 on " in it })
+    }
+
+    @Test fun theFloatModelRunsToo() {
+        TinyPack.model = { if (it == "realesr-x4v3-640x360.onnx") bytes("tiny-float.onnx") else null }
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().ready })
+        play(20)
+        assertEquals("NPU fp16", model().label); assertTrue("$log", log.none { "render error" in it || "NPU error" in it })
+    }
+}

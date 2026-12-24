@@ -36,9 +36,10 @@ interface Enhancer {
     fun select(dw: Float, dh: Float): Slot?
     /**
      * Runs one frame: [rgba] = slot.width x slot.height pixels. Returns null when the picture is in [out] (outWidth x outHeight RGBA8
-     * pixels), or the [Planes] holding it (a model with 8-bit output, handed over only when the presenter can show them).
+     * pixels), or the [Planes] holding it (a model with 8-bit output, handed over only when the presenter can show them: [out] is then
+     * not used, and asked for only when it is).
      */
-    fun run(slot: Slot, rgba: ByteBuffer, out: ByteBuffer): Planes?
+    fun run(slot: Slot, rgba: ByteBuffer, out: () -> ByteBuffer): Planes?
     /** The runtime safety net found this slot too slow for the video: never use it again in this session. */
     fun dropSlow(slot: Slot, emaMs: Double, budgetMs: Double)
     /** [run] threw (NPU driver reset, out of memory...): never use this slot again in this session, the GPU path takes over. */
@@ -78,6 +79,8 @@ interface Presenter {
     fun showEnhanced(pixels: ByteBuffer, aspect: Float)
     /** The same for a model's 8-bit planes: the GPU turns them into the pixels [showEnhanced] would get from the CPU. */
     fun showPlanes(planes: Enhancer.Planes, aspect: Float)
+    /** The picture of the last [showEnhanced] / [showPlanes] again: the film stands still, only the view changed. */
+    fun showAgain(aspect: Float)
     /** GPU path: the source frame upscaled and sharpened by a shader. */
     fun showDirect(source: FrameSource, aspect: Float, srcW: Int, srcH: Int, matrix: FloatArray)
     /** Waits until the GPU finished (only for measurements). */

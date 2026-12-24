@@ -69,6 +69,45 @@ object SrPolicy {
         return floatArrayOf((w - cw) / 2f, (hh - ch) / 2f, cw, ch)
     }
 
+    /** [fitRect] in whole pixels, for a viewport and for a crop of what was drawn there: cutting the fractions off instead left up to
+     *  1.5 undrawn (black) rows inside the crop, a dark line of 5 pixels under a 720x300 or 400x224 film. */
+    fun fitPixels(w: Int, hh: Int, aspect: Float): IntArray {
+        val f = fitRect(w, hh, aspect); val cw = Math.round(f[2]).coerceIn(0, w); val ch = Math.round(f[3]).coerceIn(0, hh)
+        return intArrayOf((w - cw) / 2, (hh - ch) / 2, cw, ch)
+    }
+
+    /**
+     * One texel (x, y) of the decoder's buffer in texture coordinates, from SurfaceTexture's transform [m] and the picture's size. The
+     * buffer is often larger than the picture (360 rows in 368, 1080 in 1088, a width rounded up): 1 / picture size is then not its
+     * grid, and a film stored on its side (phone video) runs its height along the buffer's width.
+     */
+    fun texel(m: FloatArray, w: Int, h: Int): FloatArray {
+        val turned = Math.abs(m[4]) > Math.abs(m[0])
+        return floatArrayOf(texel(Math.abs(m[0]) + Math.abs(m[4]), if (turned) h else w), texel(Math.abs(m[1]) + Math.abs(m[5]), if (turned) w else h))
+    }
+    /** [part] of the buffer holds [n] texels. In a larger buffer SurfaceTexture leaves out one texel at each end (half of one for RGB). */
+    private fun texel(part: Float, n: Int): Float {
+        if (n <= 0 || part <= 0f) return 1f
+        if (part < 0.9999f) for (left in 2 downTo 1) {
+            val size = (n - left) / part
+            if (size > n && Math.abs(size - 2 * Math.round(size / 2)) < 0.02f) return 0.5f / Math.round(size / 2) // (a video buffer is even)
+        }
+        return part / n
+    }
+
+    /** [m] without the texels SurfaceTexture leaves out at the ends of a picture in a larger buffer: a model input of the picture's own
+     *  size then gets the decoded pixels themselves instead of a blend of two neighbours. The same matrix when nothing is left out. */
+    fun exact(m: FloatArray, w: Int, h: Int, to: FloatArray) {
+        System.arraycopy(m, 0, to, 0, 16)
+        val t = texel(m, w, h); val turned = Math.abs(m[4]) > Math.abs(m[0])
+        for (axis in 0..1) {
+            val part = Math.abs(m[axis]) + Math.abs(m[4 + axis]); val all = t[axis] * (if ((axis == 0) == turned) h else w)
+            if (part <= 0f || part >= 0.9999f) continue
+            val k = all / part; val middle = (m[axis] + m[4 + axis]) / 2 + m[12 + axis]
+            to[axis] = m[axis] * k; to[4 + axis] = m[4 + axis] * k; to[12 + axis] = middle - (to[axis] + to[4 + axis]) / 2
+        }
+    }
+
     /**
      * Frame rate from frame timestamps: the median of the last [WINDOW] intervals between 5 and 200 ms (the mean of their middle
      * half where the median sits between two paces), so a frame dropped now and then, a pulldown pattern or a variable frame rate
@@ -183,6 +222,8 @@ object SrPolicy {
     fun initialStates(sizes: List<Pair<Int, Int>>, profile: DeviceProfile?, skipKnownSlow: Boolean = SKIP_KNOWN_SLOW): List<String> =
         sizes.map { (w, h) -> if (skipKnownSlow && profile?.knownSlow(w, h) == true) State.SLOW else State.IDLE }
 
+    /** [statusText] says a model is drawing the film right now (READY and chosen for this size) */
+    fun neural(status: String) = status.startsWith("✨")
     /**
      * Status line shown in the player (Arabic, as before).
      * @param note why the neural path is not used right now (heat / battery governor, no NPU, no pack), or null

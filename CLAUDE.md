@@ -43,6 +43,11 @@ Reply to Basil in Arabic. **لا تبنِ ولا تنشر التطبيق (releas
 - المشغّل: `Finish(denoise, tone)` (media-engine) من pref `denoise`/`tone` نفسها في الإعدادات؛ `GlPresenter` يطبّق إزالة الضوضاء (حافة محفوظة) وHDR لكل مشهد (`SceneTone`، نفس أرقام `analyseTone` في مسار الصفحة المحذوف، عيّنة 32×18 كل 3 إطارات) على مساري GPU وNPU. على ناتج NPU: ضوضاء ×0.3 كالصفحة، **بلا شحذ إضافي** (قرار حذر من المربعات 4×4؛ الصفحة كانت تشحذ 0.18). الافتراضي `Finish()` لا يغيّر شيئاً (SR Bench). pref `neural` صارت تحدّد حالة زر AI في المشغّل عند فتحه.
 - التكلفة الجديدة على الإطار داخل الميزانية 1000/fps: يجب قياسها على الهاتف.
 
+## إصلاحات المشغّل وزجاجه (2026-12-24، #44؛ لم تُجرَّب على هاتف)
+- **اختبار المشغّل الحقيقي مع Media3:** `android/gradlew -p tools/player-harness test` (الصور في مجلد `SHOTS=`؛ لا يعمل في CI بعد). لا يشغّل `SrPipeline` من الشاشة، و`PipelineTest` فيه يختبره وحده بشاشة ومعالج عصبي بديلين.
+- شبكة بكسلات المفكك من `SrPolicy.texel/exact` والمقاسات من `fitPixels`؛ لا تستعمل 1/عرض الصورة ولا تقصّ الكسور (`SourceGridTest`). أي تغيير يخص فيلماً موقوفاً يستدعي `SrPipeline.refresh()`.
+- زجاج المشغّل ثابت فقط (`Ui.glass`)، والقوائم فوق الفيلم بـ`overFilm()` بلا ضبابية؛ نصوص ⏸ ▶ CC AI تقرؤها `app-tour.py`.
+
 ## الوسيط وحماية WebRTC (2026-12-08؛ لم يُجرَّب على هاتف)
 - وسيطان يُدخلهما المستخدم فقط (HTTP/HTTPS/SOCKS5)، مطفآن افتراضياً، بلا خادم لنا وبلا ترويسات مزيّفة (X-Forwarded-For مرفوض، قرار باسل). كلمة المرور مشفّرة بـKeystore (AES-GCM) ولا تُسجَّل. الكود: shield (`ProxyConfig/ProxyGate/ProxyStore/ProxyProbe`) وapp (`ProxyNet/ProxyRuntime/ProxySheet`).
 - الصفحات: `ProxyController.setProxyOverride` (androidx.webkit 1.18) و**مغلق عند الفشل**: أي حالة غير READY ← 503 وصفحة شرح (`ErrorPage.proxy`)، ونافذة بلا حارس WebRTC لا تحمّل شيئاً. حركة التطبيق نفسه (قوائم، مشغّل، حزم) عبر ProxySelector/Authenticator عامَّين (HTTP فقط؛ مع SOCKS5 تتوقف). التنزيلات وروابط التطبيقات الأخرى (intent:/market:) وSafe Browsing متوقفة أثناء الوسيط؛ `aib:proxyoff` من زر صفحة الشرح فقط.

@@ -217,7 +217,7 @@ class FrameBridgeProbe(private val act: Activity, private val web: WebView, priv
             val b = slot; val e = npu; val out = npuOut
             if (b != null && e != null && out != null && fmt == 1 && w == b.width && h == b.height && b.ready) {
                 val n0 = now()
-                try { e.run(b, px, out); neural = now() - n0; shown = out; sw = e.outWidth; sh = e.outHeight } catch (t: Throwable) { neuralNa = "n/a (NPU run failed: ${t.message?.take(80)})"; slot = null }
+                try { e.run(b, px) { out }; neural = now() - n0; shown = out; sw = e.outWidth; sh = e.outHeight } catch (t: Throwable) { neuralNa = "n/a (NPU run failed: ${t.message?.take(80)})"; slot = null }
             } else if (b != null) neuralSkipped[0]++
             val g = gl
             val display = if (g != null) try { g.upload(shown, sw, sh, fmt) } catch (t: Throwable) { glError = "GL upload failed: ${t.message}"; null } else null
