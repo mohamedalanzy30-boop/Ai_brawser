@@ -25,7 +25,7 @@ internal fun MainActivity.liveTabLimit(): Int {
 internal fun MainActivity.openLinkAtStart(url: String) {
     val old = tabs.list.cur()!!
     if (tabs.list.size == 1 && old.url.isEmpty() && !sessFile.exists()) { go(url); return } // very first start
-    tabs.adoptState(old.id, sessFile)
+    if (sessionOf(old.id)) tabs.adoptState(old.id, sessFile) // (else it keeps the pages it was saved with)
     val t = tabs.list.add(url, select = false)
     tabs.list.select(t.id)
     showTab(t)

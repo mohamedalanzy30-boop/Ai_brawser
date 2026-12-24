@@ -877,21 +877,30 @@ class MainActivity : Activity() {
         try {
             val b = Bundle(); if (web.saveState(b) == null) return
             val p = android.os.Parcel.obtain(); try { b.writeToParcel(p, 0); sessFile.writeBytes(p.marshall()) } finally { p.recycle() }
-            val e = prefs.edit().putString("sessUrl", web.url)
+            val e = prefs.edit().putString("sessUrl", web.url).putLong("sessTab", tabs.list.cur()!!.id)
             if (sessPage != null && sessPage == web.url && sessPos > 0) e.putString("sessSeek", "${sessPos}|$sessPage") else e.remove("sessSeek")
             e.apply()
         } catch (x: Exception) { addLog("[AIB] session save failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "حفظ الجلسة", ActionLog.describe(x)) }
     }
+    /** session.bin holds the pages of the tab that was on screen when it was written: is that tab [id]? (Written by an earlier
+     *  version: it does not say, and is taken as the tab on screen's, as before.) */
+    internal fun sessionOf(id: Long) = prefs.getLong("sessTab", id) == id
     private fun restoreSession(): Boolean {
+        // another tab may be on screen now (a private one was, or the app died after a switch): that tab comes back from its
+        // own saved pages or its address, never with the pages of the tab session.bin is about
+        val cur = tabs.list.cur()!!
+        val mine = sessionOf(cur.id)
+        val saved = if (mine) sessFile else tabs.stateFile(cur.id)
+        val address = if (mine) prefs.getString("sessUrl", null) else cur.url.ifEmpty { null }
         val seek = prefs.getString("sessSeek", null)?.split("|", limit = 2)
         if (seek != null && seek.size == 2) seek[0].toDoubleOrNull()?.let { pendingSeek = seek[1] to it }
         try {
-            if (sessFile.exists()) {
-                val bytes = sessFile.readBytes(); val p = android.os.Parcel.obtain()
+            if (saved.exists()) {
+                val bytes = saved.readBytes(); val p = android.os.Parcel.obtain()
                 try {
                     p.unmarshall(bytes, 0, bytes.size); p.setDataPosition(0)
                     val b = Bundle.CREATOR.createFromParcel(p)
-                    fileAccessFor(web, prefs.getString("sessUrl", null)) // a saved page: WebView reads it as the state goes back
+                    fileAccessFor(web, address) // a saved page: WebView reads it as the state goes back
                     if (web.restoreState(b) != null && web.copyBackForwardList().size > 0) {
                         applySite(web, Uri.parse(web.url ?: "").host) // a restored page asks no shouldOverrideUrlLoading: its site's rules (JavaScript) before it commits
                         fileAccessFor(web, web.url)
@@ -900,8 +909,7 @@ class MainActivity : Activity() {
                 } finally { p.recycle() }
             }
         } catch (x: Exception) { addLog("[AIB] session restore failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "استعادة الجلسة", ActionLog.describe(x)) }
-        val u = prefs.getString("sessUrl", null) ?: return false
-        openAddress(u); return true
+        openAddress(address ?: return false); return true
     }
     /** once the restored page has loaded: put its film back where it was (paused; the page or the native player continues on play) */
     internal fun seekRestored(url: String) {

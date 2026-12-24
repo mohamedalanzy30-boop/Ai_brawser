@@ -100,7 +100,7 @@ class TabManager(private val dir: File, private val listFile: File, private val 
 
     fun destroyAll() { for (id in live.keys.toList()) release(id) }
 
-    private fun stateFile(id: Long) = File(dir, "$id.bin")
+    fun stateFile(id: Long) = File(dir, "$id.bin")
 
     companion object {
         fun bundleToBytes(b: Bundle): ByteArray { val p = Parcel.obtain(); try { b.writeToParcel(p, 0); return p.marshall() } finally { p.recycle() } }

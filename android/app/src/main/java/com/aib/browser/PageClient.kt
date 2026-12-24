@@ -162,8 +162,9 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         // the page engine died (out of memory or a crash): reopen the same page in a fresh screen instead of staying blank
         // a page that kills the renderer again right after a restore is not reopened (no endless crash loop)
         val again = System.currentTimeMillis() - a.prefs.getLong("restoreAt", 0) < 15_000
-        // (a private tab's page is not reopened: it would come back as an ordinary tab; the private tabs close with the old screen)
-        a.prefs.edit().putString("restoreUrl", if (again || a.isPrivate(view)) StartPage.URL else (view.url ?: StartPage.URL)).putLong("restoreAt", System.currentTimeMillis()).apply()
+        // (a private tab's page is not reopened: it would come back as an ordinary tab; the private tabs close with the old screen,
+        // and the ordinary tab that takes its place comes back as it was: nothing is loaded over it)
+        a.prefs.edit().apply { if (a.isPrivate(view)) remove("restoreUrl") else putString("restoreUrl", if (again) StartPage.URL else (view.url ?: StartPage.URL)) }.putLong("restoreAt", System.currentTimeMillis()).apply()
         a.ui.post { a.recreate() }
         return true
     }
