@@ -607,7 +607,11 @@ class MainActivity : Activity() {
     internal var tabsSheet: Ui.Sheet? = null
     /** [private]: a private tab's page (its own WebView profile, set before anything else is done with the WebView) */
     private fun newWebView(private: Boolean = false): WebView = WebView(this).also { if (private) privateTabs.attach(it) }.apply { setBackgroundColor(Ui.BG) }.also { setupWebView(it); proxy.registerGuard(it); registerScript(it) }
+    /** A pop-up's window ends here: its scripts come off first. Removing one from a destroyed WebView (the next proxy switch
+     *  did) crashes the app in native code, which no catch can stop. */
+    internal fun destroyPopup(w: WebView) { proxy.dropGuard(w); privateTabs.drop(w); w.destroy() }
     private fun disposeWebView(w: WebView) {
+        frameBridge?.takeIf { it.web === w }?.cancel() // (it has a script on this view too)
         proxy.dropGuard(w); privateTabs.drop(w)
         scriptHandlers.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
         mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); afterError.remove(w); mediaAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)

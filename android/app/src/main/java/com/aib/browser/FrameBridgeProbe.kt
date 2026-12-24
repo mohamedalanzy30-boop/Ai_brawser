@@ -43,7 +43,7 @@ import java.nio.ByteOrder
  *
  * Excluded from tools/ui-harness (needs ONNX Runtime through :media-engine): stand-in in tools/ui-harness/stubs/com/aib/browser/FrameBridgeStub.kt.
  */
-class FrameBridgeProbe(private val act: Activity, private val web: WebView, private val log: (String) -> Unit, private val load: (String) -> Unit) {
+class FrameBridgeProbe(private val act: Activity, val web: WebView, private val log: (String) -> Unit, private val load: (String) -> Unit) {
     companion object {
         const val TAG = "AIBFrameBridge"
         const val EXTRA = "aib_framebridge"
