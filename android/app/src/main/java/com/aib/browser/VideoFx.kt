@@ -11,9 +11,10 @@ internal object VideoFx {
     val NAMES = listOf(
         "ألوان بدقة الصورة كاملة",
         "تدرّجات بلا أشرطة",
+        "فك التداخل (بث التلفاز، تلقائي)",
     )
     /** those that repair the picture and leave its look alone; the others are a matter of taste, or cost more */
-    const val DEFAULT = 0b11
+    const val DEFAULT = 0b111
     fun mask(p: SharedPreferences) = p.getInt("videoFx", DEFAULT)
     fun has(p: SharedPreferences, i: Int) = mask(p) shr i and 1 == 1
     fun set(p: SharedPreferences, i: Int, on: Boolean) = p.edit().putInt("videoFx", if (on) mask(p) or (1 shl i) else mask(p) and (1 shl i).inv()).apply()
