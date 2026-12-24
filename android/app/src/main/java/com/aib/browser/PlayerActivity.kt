@@ -148,6 +148,7 @@ class PlayerActivity : Activity() {
     private var playTestSub = false
     private var playTestCue: String? = null
     private lateinit var subView: TextView
+    private lateinit var subPictures: CuePictures
     /** CC > «التوقيت»: + shows the subtitles earlier, - later; this film only */
     private var subShiftMs = 0
     private val shiftedText = ArrayList<ShiftedText>()
@@ -191,8 +192,14 @@ class PlayerActivity : Activity() {
         aiBtn.background = if (on) android.graphics.drawable.InsetDrawable(GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, Ui.BRAND_LIGHT).apply { cornerRadius = dp(18).toFloat() }, dp(2), dp(6), dp(2), dp(6)) else null
         aiBtn.setPadding(dp(11), 0, dp(11), 0); aiBtn.setTextColor(if (on) Ui.INK else Ui.LABEL)
     }
+    /** the picture's width over its height (the track's own size until a frame is out), 0 when unknown */
+    private fun filmAspect(): Float {
+        val v = player.videoSize; if (v.height > 0) return v.width * v.pixelWidthHeightRatio / v.height
+        val f = player.videoFormat?.takeIf { it.width > 0 && it.height > 0 } ?: return 0f
+        return f.width * f.pixelWidthHeightRatio / f.height
+    }
     /** the buttons up or down; the subtitles make room for them */
-    private fun bars(on: Boolean) { controls.visibility = if (on) View.VISIBLE else View.GONE; subView.translationY = if (on) -dp(60).toFloat() else 0f; if (on) { showStatus(); showTimes() } }
+    private fun bars(on: Boolean) { controls.visibility = if (on) View.VISIBLE else View.GONE; subView.translationY = if (on) -dp(60).toFloat() else 0f; subPictures.lift = if (on) dp(70) else 0; if (on) { showStatus(); showTimes() } }
     private fun stopped(why: String) { noticeText.text = why; showNotice() }
     private fun showNotice() { notice.visibility = if (player.playerError != null && !isInPictureInPictureMode) View.VISIBLE else View.GONE }
     /** a menu over the film: without the blur of other dialogs, which the phone would compute again for every frame of it */
@@ -312,6 +319,8 @@ class PlayerActivity : Activity() {
             addView(btn("رجوع للصفحة") { finish() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         })
         root.addView(notice, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { setMargins(dp(16), 0, dp(16), 0) })
+        subPictures = CuePictures(this, ::filmAspect)
+        root.addView(subPictures, FrameLayout.LayoutParams(-1, -1))
         subView = TextView(this).apply {
             setTextColor(Color.WHITE); gravity = Gravity.CENTER; setShadowLayer(6f, 0f, 2f, Color.BLACK)
             setPadding(dp(10), dp(3), dp(10), dp(3)); visibility = View.GONE
@@ -406,6 +415,7 @@ class PlayerActivity : Activity() {
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { playBtn.text = if (isPlaying) "⏸" else "▶"; if (isPlaying) { retries = 0; everPlayed = true } }
             override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                subPictures.cues = cueGroup.cues.filter { it.bitmap != null }
                 val t = cueGroup.cues.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
                 subView.text = t; subView.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
                 if (playTestSub && t != playTestCue) { playTestCue = t; addLog("[playtest] cue \"${t.replace('\n', ' ')}\" at ${player.currentPosition}ms") }
@@ -479,7 +489,7 @@ class PlayerActivity : Activity() {
             }
             // the page's time in a live stream means nothing here: past this player's window it waited for that second until it gave up
             override fun onTimelineChanged(timeline: Timeline, reason: Int) { if (!livePlaced && player.isCurrentMediaItemLive) { livePlaced = true; if (startPos > 0) player.seekToDefaultPosition() } }
-            override fun onVideoSizeChanged(size: VideoSize) { renderer?.setVideoSize(size.width, size.height, size.pixelWidthHeightRatio); if (hdrDirect) fitDirect() }
+            override fun onVideoSizeChanged(size: VideoSize) { renderer?.setVideoSize(size.width, size.height, size.pixelWidthHeightRatio); if (hdrDirect) fitDirect(); subPictures.invalidate() }
         })
 
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
@@ -971,5 +981,34 @@ private class ShiftedText(private val text: Renderer, private var shiftUs: Long)
         if (shiftUs >= 0 || lastUs == C.TIME_UNSET) return false
         val end = endUs()
         return end != C.TIME_UNSET && lastUs >= end
+    }
+}
+
+/**
+ * The subtitles that are pictures (PGS of Blu-ray rips, DVB, VobSub): they have no text for the subtitle view. Each cue says where its
+ * picture goes and how large it is, in parts of the film's width and height; [aspect] is the film's (0 = not known yet).
+ */
+private class CuePictures(c: Context, private val aspect: () -> Float) : View(c) {
+    private val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+    var cues: List<androidx.media3.common.text.Cue> = emptyList()
+        set(v) { if (field.isNotEmpty() || v.isNotEmpty()) invalidate(); field = v }
+    /** room the buttons take at the bottom: a line that would be under them goes up */
+    var lift = 0
+        set(v) { if (field != v && cues.isNotEmpty()) invalidate(); field = v }
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        if (cues.isEmpty()) return
+        val film = com.aib.media.SrPolicy.fitRect(width, height, aspect().takeIf { it > 0 } ?: (width.toFloat() / height))
+        val unset = androidx.media3.common.text.Cue.DIMEN_UNSET
+        fun back(anchor: Int, size: Float) = when (anchor) { androidx.media3.common.text.Cue.ANCHOR_TYPE_MIDDLE -> size / 2; androidx.media3.common.text.Cue.ANCHOR_TYPE_END -> size; else -> 0f }
+        for (q in cues) {
+            val b = q.bitmap ?: continue
+            if (q.size == unset || q.position == unset || q.line == unset) continue
+            val w = film[2] * q.size
+            val h = if (q.bitmapHeight != unset) film[3] * q.bitmapHeight else w * b.height / b.width
+            val x = film[0] + film[2] * q.position - back(q.positionAnchor, w)
+            var y = film[1] + film[3] * q.line - back(q.lineAnchor, h)
+            if (y + h > height - lift) y = Math.max(0f, height - lift - h)
+            canvas.drawBitmap(b, null, android.graphics.RectF(x, y, x + w, y + h), paint)
+        }
     }
 }

@@ -84,6 +84,36 @@ class PlayerFeaturesTest {
         assertTrue("no line on the film", Player.until(8000) { sub.visibility == View.VISIBLE && sub.text.toString() == "مرحبا" })
     }
 
+    /** PGS (Blu-ray rips; DVB and VobSub are pictures too) has no text: the line is a picture, and it was never drawn. */
+    @Test fun pictureSubtitlesAreDrawnInTheirPlace() {
+        c = Player.open(url = File(javaClass.getResource("/pgs-film.mkv")!!.toURI()).toURI().toString())
+        assertTrue("the film did not play", Player.until { player.isPlaying })
+        var pictures = 0
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) { pictures = cueGroup.cues.count { it.bitmap != null } }
+        })
+        button("ccBtn").performClick(); ShadowLooper.idleMainLooper()
+        (ShadowDialog.getLatestDialog() as android.app.AlertDialog).listView.performItemClick(null, 1, 1)
+        button("playBtn").performClick(); player.seekTo(1000) // (the film may have run past the line while the menu opened)
+        assertTrue("the player got no picture cue", Player.until(8000) { pictures == 1 })
+        Player.call(a, "bars", false); later(100)
+        // the film is 16:9 in a wider window: its height fills it, the box sits where the plane puts it
+        val shot = Player.shot(a, "pgs", null)
+        val h = shot.height.toFloat(); val w = h * 16 / 9; val left = (shot.width - w) / 2
+        fun white(x: Float, y: Float) = shot.getPixel((left + w * x).toInt(), (h * y).toInt()).let { android.graphics.Color.red(it) > 200 && android.graphics.Color.green(it) > 200 && android.graphics.Color.blue(it) > 200 }
+        assertTrue("middle of the box", white(0.5f, 930 / 1080f))
+        assertTrue("its corners", white(665 / 1920f, 885 / 1080f) && white(1255 / 1920f, 975 / 1080f))
+        assertFalse("outside it", white(640 / 1920f, 930 / 1080f) || white(0.5f, 860 / 1080f) || white(0.5f, 1000 / 1080f))
+        // with the buttons up it goes above the bottom ones
+        Player.call(a, "showControls"); later(100)
+        val up = Player.shot(a, "pgs-buttons", null); val bottom = up.height - (70 * a.resources.displayMetrics.density).toInt()
+        assertTrue("above the buttons", android.graphics.Color.red(up.getPixel((left + w * 0.5f).toInt(), bottom - 20)) > 200)
+        // subtitles off: the picture goes
+        button("ccBtn").performClick(); ShadowLooper.idleMainLooper()
+        (ShadowDialog.getLatestDialog() as android.app.AlertDialog).listView.performItemClick(null, 0, 0)
+        assertTrue("it stayed", Player.until(8000) { pictures == 0 })
+    }
+
     @Test fun theSmallWindowHasAButton() {
         play(); named("نافذة مصغّرة").performClick()
         assertTrue(a.isInPictureInPictureMode)
