@@ -1,6 +1,7 @@
 import android.app.DownloadManager
 import android.content.Context
 import android.webkit.WebView
+import com.aib.browser.ActionLog
 import com.aib.browser.MainActivity
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,5 +49,16 @@ class DownloadTest {
         val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val headers = shadowOf(shadowOf(dm).getRequest(a.ourDownloads.max())).requestHeaders.associate { it.first to it.second }
         assertTrue("$headers", headers["Referer"]!!.startsWith("https://files.example"))
+    }
+
+    /** the page went away half way (a link was tapped): the part is deleted after ten minutes, and the person is told */
+    @Test fun aPageFileThatNeverFinishesIsSaidToHaveFailed() {
+        val a = App.start().get(); ActionLog.clear()
+        fire(App.web(a), "blob:https://files.example/1")
+        val key = a.blobJobs.keys.single()
+        App.bridge(a).blobStart(key, 100.0, "text/csv"); App.bridge(a).blobChunk(key, "YSxiCg==")
+        ShadowLooper.idleMainLooper(11, java.util.concurrent.TimeUnit.MINUTES)
+        assertTrue("the job is over", a.blobJobs.isEmpty())
+        assertTrue("and it is written down", ActionLog.list().any { it.action == "تحميل" })
     }
 }

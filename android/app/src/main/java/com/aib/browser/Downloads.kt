@@ -81,7 +81,7 @@ internal fun MainActivity.saveBlob(url: String, disposition: String?, mime: Stri
         "f.onload=function(){ok(f.result)};f.onerror=no;f.readAsDataURL(b.slice(o,o+1572864))});N.blobChunk(K,d.substring(d.indexOf(',')+1))}N.blobEnd(K,true)}" +
         "catch(e){N.blobEnd(K,false)}})()"
     from.evaluateJavascript(js, null)
-    ui.postDelayed({ blobJobs.remove(key)?.let { j -> j.target?.let { Saver.finish(this, it, false) }; if (j.target == null) downloadFailed(null) } }, 10 * 60_000L)
+    ui.postDelayed({ blobJobs.remove(key)?.let { j -> j.target?.let { Saver.finish(this, it, false) }; downloadFailed(null) } }, 10 * 60_000L) // (said too when a part had come: it is deleted)
 }
 
 internal fun MainActivity.downloadFailed(e: Exception?) {

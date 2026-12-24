@@ -153,6 +153,14 @@ class LiquidGlassTest {
         saver(false); assertTrue(s.live)
     }
 
+    @Test fun anImportedSwitchOffStopsTheLiveGlassAtOnce() {
+        val a = App.start(scripts = true).get(); val s: GlassStage = App.get(a, "stage")
+        App.call(a, "updateGlass"); assertTrue(s.live)
+        val file = com.aib.browser.Backup.read("""{"format":"aib-backup","version":1,"settings":{"liveGlass":false}}""") as com.aib.browser.Backup.Read.Ok
+        App.call(a, "applyBackup", file.contents); pass(100)
+        assertFalse(s.live)
+    }
+
     /** a frame drawn for nothing is battery: at rest the glass asks for none */
     @Test fun atRestItDrawsNothing() {
         val a = App.start().get(); page(a); pass(2500)

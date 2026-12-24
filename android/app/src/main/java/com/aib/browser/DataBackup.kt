@@ -189,7 +189,7 @@ internal fun MainActivity.applyBackup(c: Backup.Contents) {
     if (adultOn && adultHosts.isEmpty()) Thread { adultHosts = loadList("adulthosts.txt") }.start()
     applyConfig() // page scripts: settings and site rules
     for (w in liveViews()) { applySafeBrowsing(w); w.settings.mediaPlaybackRequiresUserGesture = on("noAutoplay"); w.settings.textZoom = textZoomNow() }
-    applyDark()
+    applyDark(); updateGlass()
     addLog("[AIB] import: ${c.bookmarks.size} bookmarks, ${c.history.size} pages, ${c.sites.size} sites, ${c.resume.size} films, ${values.size} settings")
     snack("استُوردت بياناتك. بعض الإعدادات تسري من الصفحة التالية")
 }
