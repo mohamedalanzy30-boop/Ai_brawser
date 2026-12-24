@@ -34,7 +34,7 @@ internal fun MainActivity.forgetTabs() {
     File(filesDir, "tabs.json").delete(); File(filesDir, "tabs.json.tmp").delete() // (the paths MainActivity gives TabManager)
     File(filesDir, "tabs").listFiles()?.forEach { it.delete() }
     sessFile.delete()
-    prefs.edit().remove("sessUrl").remove("sessSeek").remove("restoreUrl").apply()
+    prefs.edit().remove("sessUrl").remove("sessTab").remove("sessSeek").remove("restoreUrl").apply()
 }
 
 /** The settings sheet: one switch for each thing, and what «الخروج» means. */
