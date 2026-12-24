@@ -232,7 +232,10 @@ object SrPolicy {
         !aiWanted -> "${vw}×${vh}  AI مطفأ"
         note != null && vh <= NEURAL_MAX_H -> "${vw}×${vh}  $note"
         chosen == null && anySlow && vh <= MAX_IN_H -> "${vw}×${vh}  العصبي أبطأ من الفيديو على هذا الحجم → تحسين GPU"
-        chosen == null -> "${vw}×${vh}  مصدر عالي الدقة → تحسين GPU"
+        // no model takes the picture: only a 720p or larger one is "high resolution"; a 480p film gets here when the phone has
+        // no model of its size (the APK ships 640x360)
+        chosen == null && (vw >= 1280 || vh >= 720) -> "${vw}×${vh}  مصدر عالي الدقة → تحسين GPU"
+        chosen == null -> "${vw}×${vh}  العصبي غير متاح لهذا الحجم → تحسين GPU"
         chosenState == State.READY -> "✨ ${vw}×${vh} → 1440p عصبي ($backendLabel ${chosen.first}×${chosen.second})  ${emaMs.toInt()}ms"
         chosenState == State.LOADING || chosenState == State.IDLE -> "${vw}×${vh}  تجهيز النموذج العصبي ${chosen.first}×${chosen.second}…"
         else -> "${vw}×${vh}  العصبي غير متاح → تحسين GPU"
