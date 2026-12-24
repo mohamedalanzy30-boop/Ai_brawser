@@ -414,11 +414,7 @@ vec3 cr(vec2 u){ vec2 sp=u/texel; vec2 t1=floor(sp-0.5)+0.5; vec2 f=sp-t1;
        + (T(vec2(p0.x,p12.y))*w0.x + T(vec2(p12.x,p12.y))*w12.x + T(vec2(p3.x,p12.y))*w3.x)*w12.y
        + (T(vec2(p0.x,p3.y))*w0.x + T(vec2(p12.x,p3.y))*w12.x + T(vec2(p3.x,p3.y))*w3.x)*w3.y; }
 """
-        val direct8 = directHead + """void main(){ vec3 b=T(uv); vec3 n=T(uv+vec2(0.,texel.y)), s=T(uv-vec2(0.,texel.y)), e=T(uv+vec2(texel.x,0.)), w=T(uv-vec2(texel.x,0.));
-  vec3 mn=min(b,min(min(n,s),min(e,w))), mx=max(b,max(max(n,s),max(e,w)));
-  vec3 c=clamp(cr(uv), mn, mx);
-  $DENOISE_FN
-  vec3 amp=sqrt(clamp(min(mn,2.-mx)/max(mx,1e-4),0.,1.)); vec3 k=-amp/mix(8.,5.,0.5);
+        val direct8 = directHead + """$SHARPEN_FN
   o=vec4(toneMap(clamp((c+(n+s+e+w)*k)/(1.+4.*k),0.,1.)),1.); }"""
         // 10-bit surface: the same sharpened picture, and in flat areas (every channel of the 5-point cross within 2.4 codes: a gradient)
         // plus the difference between the average of 12 wider taps (16 and 64 texels away, only those within 2.4 codes of the centre) and
@@ -426,41 +422,21 @@ vec3 cr(vec2 u){ vec2 sp=u/texel; vec2 t1=floor(sp-0.5)+0.5; vec2 f=sp-t1;
         // black, edges and texture are not touched (a pixel whose cross is not flat is not touched), and a flat pixel never moves by more
         // than 2.4 codes (+ dither) from the 8-bit shader's picture: detail of 2 codes or less is kept at about half its amplitude, not removed
         val direct10 = directHead + """uniform float seed;
-float ign(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(0.06711056,0.00583715)))); }
-vec4 dt(vec2 d, vec3 b){ vec3 t=T(uv+d*texel); vec3 e=abs(t-b); float a=step(max(e.r,max(e.g,e.b)),2.4/255.); return vec4(t*a,a); }
-void main(){ vec3 b=T(uv); vec3 n=T(uv+vec2(0.,texel.y)), s=T(uv-vec2(0.,texel.y)), e=T(uv+vec2(texel.x,0.)), w=T(uv-vec2(texel.x,0.));
-  vec3 mn=min(b,min(min(n,s),min(e,w))), mx=max(b,max(max(n,s),max(e,w)));
-  vec3 c=clamp(cr(uv), mn, mx);
-  $DENOISE_FN
-  vec3 amp=sqrt(clamp(min(mn,2.-mx)/max(mx,1e-4),0.,1.)); vec3 k=-amp/mix(8.,5.,0.5);
+$NOISE_FN
+vec4 dt(vec2 d, vec3 b){ vec3 t=T(uv+d*texel);$NEAR_FN
+$SHARPEN_FN
   vec3 r=clamp((c+(n+s+e+w)*k)/(1.+4.*k),0.,1.);
   if (max(r.r,max(r.g,r.b)) > 1.5/255.) {
     vec3 sp=mx-mn;
     if (max(sp.r,max(sp.g,sp.b)) <= 2.4/255.) {
       vec4 a=vec4(b,1.);
-      a+=dt(vec2(13.9,8.0),b);
-      a+=dt(vec2(0.0,16.0),b);
-      a+=dt(vec2(-13.9,8.0),b);
-      a+=dt(vec2(-13.9,-8.0),b);
-      a+=dt(vec2(0.0,-16.0),b);
-      a+=dt(vec2(13.9,-8.0),b);
-      a+=dt(vec2(33.3,54.7),b);
-      a+=dt(vec2(-30.7,56.2),b);
-      a+=dt(vec2(-64.0,1.5),b);
-      a+=dt(vec2(-33.3,-54.7),b);
-      a+=dt(vec2(30.7,-56.2),b);
-      a+=dt(vec2(64.0,-1.5),b);
+$RING_FN
       r+=a.rgb/a.a-b;
     }
   }
   // scene tone after the deband (it stretches the smooth in-between values), the dither last (it is the 10-bit rounding):
   // black after the tone stays exactly black. With the tone off this is the 10-bit picture of before
-  r=toneMap(clamp(r,0.,1.));
-  if (max(r.r,max(r.g,r.b)) > 1.5/255.) {
-    vec2 q=gl_FragCoord.xy+vec2(seed*1.618,seed*2.718);
-    r+=(ign(q)+ign(q.yx+vec2(17.,31.))-1.)/1023.;
-  }
-  o=vec4(clamp(r,0.,1.),1.); }"""
+$DITHER_FN"""
         if (deband) {
             val p = program(vsOes, direct10)
             if (!linked(p)) throw IllegalStateException("10-bit shader does not link")
@@ -490,8 +466,8 @@ void main(){ vec2 t = pos*0.5+0.5; t.y = 1.0 - t.y; uv = mix(crop.xy, crop.zw, t
 precision highp float; uniform sampler2D img; uniform vec2 texel; uniform float seed; uniform float dn; in vec2 uv; out vec4 o;
 $TONE_FN
 vec3 T(vec2 d){ return textureLod(img, uv+d*texel, 0.0).rgb; }
-float ign(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(0.06711056,0.00583715)))); }
-vec4 dt(vec2 d, vec3 b){ vec3 t=T(d); vec3 e=abs(t-b); float a=step(max(e.r,max(e.g,e.b)),2.4/255.); return vec4(t*a,a); }
+$NOISE_FN
+vec4 dt(vec2 d, vec3 b){ vec3 t=T(d*3.);$NEAR_FN
 void main(){ vec3 b=T(vec2(0.)); vec3 c=b;
   { vec3 n=T(vec2(0.,1.)), s=T(vec2(0.,-1.)), e=T(vec2(1.,0.)), w=T(vec2(-1.,0.));
   $DENOISE_FN }
@@ -501,27 +477,11 @@ void main(){ vec3 b=T(vec2(0.)); vec3 c=b;
     vec3 mn=min(b,min(min(n,s),min(e,w))), mx=max(b,max(max(n,s),max(e,w))); vec3 sp=mx-mn;
     if (max(sp.r,max(sp.g,sp.b)) <= 2.4/255.) {
       vec4 a=vec4(b,1.);
-      a+=dt(vec2(41.7,24.0),b);
-      a+=dt(vec2(0.0,48.0),b);
-      a+=dt(vec2(-41.7,24.0),b);
-      a+=dt(vec2(-41.7,-24.0),b);
-      a+=dt(vec2(0.0,-48.0),b);
-      a+=dt(vec2(41.7,-24.0),b);
-      a+=dt(vec2(99.9,164.1),b);
-      a+=dt(vec2(-92.1,168.6),b);
-      a+=dt(vec2(-192.0,4.5),b);
-      a+=dt(vec2(-99.9,-164.1),b);
-      a+=dt(vec2(92.1,-168.6),b);
-      a+=dt(vec2(192.0,-4.5),b);
+$RING_FN
       r=a.rgb/a.a;
     }
   }
-  r=toneMap(clamp(r,0.,1.));
-  if (max(r.r,max(r.g,r.b)) > 1.5/255.) {
-    vec2 q=gl_FragCoord.xy+vec2(seed*1.618,seed*2.718);
-    r+=(ign(q)+ign(q.yx+vec2(17.,31.))-1.)/1023.;
-  }
-  o=vec4(clamp(r,0.,1.),1.); }"""
+$DITHER_FN"""
         planes10 = false
         if (deband) {
             // this one is only a bonus: if it does not link, the plain pass below draws on the 10-bit surface as it always did
@@ -578,8 +538,37 @@ vec3 toneMap(vec3 r){
     float top=max(r.r,max(r.g,r.b)); if(top>1.) r=mix(vec3(l),r,clamp((1.-l)/max(top-l,1e-4),0.,1.)); }
   return r; }
 float dw(vec3 a, vec3 c, float k){ vec3 d=a-c; return exp(-k*dot(d,d)*8.0); }"""
+        /** Deband, both 10-bit shaders: a tap t counts only when it is within 2.4 codes of the centre b. */
+        const val NEAR_FN = """ vec3 e=abs(t-b); float a=step(max(e.r,max(e.g,e.b)),2.4/255.); return vec4(t*a,a); }"""
+        /** The 12 taps around the centre, 16 and 64 of dt's units away. */
+        const val RING_FN = """      a+=dt(vec2(13.9,8.0),b);
+      a+=dt(vec2(0.0,16.0),b);
+      a+=dt(vec2(-13.9,8.0),b);
+      a+=dt(vec2(-13.9,-8.0),b);
+      a+=dt(vec2(0.0,-16.0),b);
+      a+=dt(vec2(13.9,-8.0),b);
+      a+=dt(vec2(33.3,54.7),b);
+      a+=dt(vec2(-30.7,56.2),b);
+      a+=dt(vec2(-64.0,1.5),b);
+      a+=dt(vec2(-33.3,-54.7),b);
+      a+=dt(vec2(30.7,-56.2),b);
+      a+=dt(vec2(64.0,-1.5),b);"""
+        /** The dither's noise, and the end of both 10-bit shaders: scene tone, then the triangular dither, never on black. */
+        const val NOISE_FN = """float ign(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(0.06711056,0.00583715)))); }"""
+        const val DITHER_FN = """  r=toneMap(clamp(r,0.,1.));
+  if (max(r.r,max(r.g,r.b)) > 1.5/255.) {
+    vec2 q=gl_FragCoord.xy+vec2(seed*1.618,seed*2.718);
+    r+=(ign(q)+ign(q.yx+vec2(17.,31.))-1.)/1023.;
+  }
+  o=vec4(clamp(r,0.,1.),1.); }"""
         /** Edge-preserving denoise / deblock of c from its four neighbours n s e w: pulls towards the ones that look like the centre. */
         const val DENOISE_FN = """if(dn>0.){ float k=dn*28.0; float a=dw(n,c,k), b2=dw(s,c,k), d=dw(e,c,k), g=dw(w,c,k);
     vec3 acc=(c+n*a+s*b2+e*d+w*g)/(1.0+a+b2+d+g); c=mix(c,acc,clamp(dn*1.6,0.,1.)); }"""
+        /** The start of both GPU shaders' main: the picture bigger and sharper, up to the sharpening weights k. */
+        const val SHARPEN_FN = """void main(){ vec3 b=T(uv); vec3 n=T(uv+vec2(0.,texel.y)), s=T(uv-vec2(0.,texel.y)), e=T(uv+vec2(texel.x,0.)), w=T(uv-vec2(texel.x,0.));
+  vec3 mn=min(b,min(min(n,s),min(e,w))), mx=max(b,max(max(n,s),max(e,w)));
+  vec3 c=clamp(cr(uv), mn, mx);
+  $DENOISE_FN
+  vec3 amp=sqrt(clamp(min(mn,2.-mx)/max(mx,1e-4),0.,1.)); vec3 k=-amp/mix(8.,5.,0.5);"""
     }
 }
