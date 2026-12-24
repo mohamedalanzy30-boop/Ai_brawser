@@ -2,6 +2,7 @@ import ai.onnxruntime.OrtSession
 import android.graphics.SurfaceTexture
 import android.os.SystemClock
 import android.view.Surface
+import com.aib.media.Filters
 import com.aib.media.Npu
 import com.aib.media.NpuWarm
 import com.aib.media.Packs
@@ -43,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** SrPipeline and NpuEnhancer as the player runs them, on their own threads: loading, hand-over, paused redraws, the kept model. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Player.MANIFEST, shadows = [Screen::class, CpuNpu::class, TinyPack::class], instrumentedPackages = ["com.aib.media"])
+@Config(sdk = [34], manifest = Player.MANIFEST, shadows = [Screen::class, GlSaysYes::class, CpuNpu::class, TinyPack::class], instrumentedPackages = ["com.aib.media"])
 class PipelineTest {
     private val log = Collections.synchronizedList(ArrayList<String>()); private val status = Collections.synchronizedList(ArrayList<String>())
     private val runs = Collections.synchronizedList(ArrayList<String>())
@@ -54,7 +55,7 @@ class PipelineTest {
         ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MODEL", "SM8750"); ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MANUFACTURER", "QTI")
         for ((n, c) in listOf("EGL_NO_DISPLAY" to android.opengl.EGLDisplay::class.java, "EGL_NO_CONTEXT" to android.opengl.EGLContext::class.java, "EGL_NO_SURFACE" to android.opengl.EGLSurface::class.java)) // (made by native code on a phone)
             ReflectionHelpers.setStaticField(android.opengl.EGL14::class.java, n, ReflectionHelpers.callConstructor(c, ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 0L)))
-        Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; storage(true)
+        GlSaysYes.floatTargets = true; Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; storage(true)
         TinyPack.model = { if (it == "realesr-x4v3-640x360-w8a8qat.onnx") bytes("tiny-u8.onnx") else null }
     }
     private fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
@@ -144,5 +145,44 @@ class PipelineTest {
         open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().ready })
         play(20)
         assertEquals("NPU fp16", model().label); assertTrue("$log", log.none { "render error" in it || "NPU error" in it })
+    }
+
+    /** the filters without AI are for the films no model draws: not one frame of this one, not even while its model loads */
+    @Test fun aFilmOfTheModelGetsNoFilters() {
+        open(); p.filters = Filters(chroma = true, deband = true); p.setVideoSize(640, 360, 1f)
+        frame(); assertTrue(until { model().ready }); play(20)
+        assertTrue("${status.last()} $log", "NPU 8bit" in status.last() && log.none { "[player] filters" in it })
+        p.aiWanted = false; play(20)
+        assertTrue("$log", log.any { "filters: chroma+deband (640x360" in it }); assertTrue(status.last(), status.last().endsWith("فلاتر"))
+        p.stop(); assertTrue(until { runs.size == 1 }); assertTrue(runs[0], "filters chroma+deband" in runs[0])
+    }
+
+    /** a picture in between: two for every frame of the decoder, and the frame itself last */
+    @Test fun smoothMotionDrawsTwoForOne() {
+        open(); p.aiWanted = false; p.setVideoSize(1280, 720, 1f); p.filters = Filters(smooth = true)
+        play(10); val n = Screen.swaps.get(); play(20); pass(60)
+        assertEquals("$log", 40, Screen.swaps.get() - n)
+        // paused on the last frame: a filter switched off there draws it once more, and only once
+        assertEquals(1, swapsAfter { p.filters = Filters() })
+        assertEquals("frames and only frames again", 20, swapsAfter(0) { play(20) })
+    }
+
+    /** a GPU without float targets has no motion search: the film goes on without the filters, and says why once */
+    @Test fun aGpuThatRefusesTheFiltersPlaysOn() {
+        open(); p.aiWanted = false; p.setVideoSize(1280, 720, 1f); play(3)
+        GlSaysYes.floatTargets = false; p.filters = Filters(fusion = true); val n = Screen.swaps.get(); play(20)
+        assertEquals(20, Screen.swaps.get() - n); assertEquals("$log", 1, log.count { "filters off, this GPU refuses them" in it })
+        assertTrue("$log", log.none { "render error" in it })
+    }
+
+    @Test fun aLargeFilmGetsTheLightFiltersOnly() {
+        open(); p.aiWanted = false; p.setVideoSize(3840, 2160, 1f); p.filters = Filters(true, true, true, true, true, true, true, true, true, true); play(5)
+        assertTrue("$log", log.any { "filters: deband+grain (3840x2160" in it })
+    }
+
+    @Test fun theSelfTestTimesEveryFilter() {
+        open(); p.aiWanted = false; p.setVideoSize(640, 360, 1f); play(3)
+        var line = ""; p.timeFilters { line = it }
+        assertTrue(until { line.isNotEmpty() }); assertTrue(line, Regex("filters at 1920x1080, ms per frame: none [0-9.]+ chroma [0-9.]+ .*steady [0-9.]+ all [0-9.]+").matches(line))
     }
 }

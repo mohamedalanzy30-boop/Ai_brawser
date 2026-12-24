@@ -5,10 +5,11 @@
 
 With --calib-model, ranges are measured once on that model (same tensor names, any input size) and written into every
 listed model, so 64x64 measurement models carry the same encodings as the 640x360 model.
-Without it, each model is calibrated on a copy of itself with a 640x360 input (the proxy of tools/quantize_qnn.py:
-the app's recipe, and the only way 660p models fit in CI memory).
-Same recipe as tools/quantize_qnn.py (per-channel int8 weights, QDQ, exact Resize scales), with the activation
-width and calibration method selectable.
+Without it, each model is calibrated on a copy of itself with a 640x360 input (same nodes, only the input size differs): a
+1174x660 model needs more memory than a CI runner has (~70 tensors of 200 MB per frame), and the value ranges of a
+convolutional network do not depend on the picture size.
+Per-channel int8 weights (per-tensor ones drifted the colours more), QDQ. The APK's A16W8 model is --act 16, its W8A8
+model starts from --act 8 (android.yml).
 """
 import argparse, os, tempfile
 import numpy as np
@@ -100,6 +101,8 @@ def run(model_path, out, reader, cache):
 
 
 def exact_resize(src, dst):
+    """The quantizer also quantizes Resize's scales ([1,1,4,4]); read back they are a hair off 4, which shifts the nearest-neighbour
+    base image the network adds its detail to: colour fringes, a purple cast. The exact float scales go back in."""
     m = onnx.load(dst)
     s = onnx.load(src)
     orig = {nd.output[0]: numpy_helper.to_array(nd.attribute[0].t) for nd in s.graph.node if nd.op_type == 'Constant'}
