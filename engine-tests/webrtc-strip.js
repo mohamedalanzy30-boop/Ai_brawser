@@ -19,7 +19,6 @@ const chans = (r) => {
     'getStats': own(r.stats.flatMap(s => [s.address, s.ip, s.relatedAddress]).filter(rawIp)), 'getLocalCandidates': own(ipsIn((r.iceLocal || []).join('\n')))
   }
 }
-const evs = (r) => [r.prop, r.listener, r.capture]
 
 run('webrtc normal mode: no raw local IP on any route (events, SDP, stats, ice transport), mDNS and srflx stay, connections still form', async (rawBrowser) => {
   const stun = await udpSink(REFLEX)

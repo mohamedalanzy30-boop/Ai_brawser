@@ -163,6 +163,15 @@ class PlayerFeaturesTest {
         assertEquals("second", status.text.toString()); assertTrue("${time.text}", time.text.toString().startsWith("0:06"))
     }
 
+    /** «فلاتر»: one tick is kept for the next film; without a touch the setting stays unwritten (the default may change) */
+    @Test fun theFiltersMenu() {
+        play(); assertFalse(prefs.contains("videoFx")); button("fxBtn").performClick(); ShadowLooper.idleMainLooper()
+        val menu = ShadowDialog.getLatestDialog() as android.app.AlertDialog
+        assertTrue("the first one repairs, so it starts on", menu.listView.isItemChecked(0))
+        menu.listView.performItemClick(menu.listView.getChildAt(0), 0, 0); assertEquals(0, prefs.getInt("videoFx", -1) and 1)
+        menu.listView.performItemClick(menu.listView.getChildAt(0), 0, 0); assertEquals(1, prefs.getInt("videoFx", -1) and 1)
+    }
+
     @Test fun theFilmGoesOnWhereItWasLeft() {
         play { putExtra("pos", 4000L) }
         assertTrue("from ${player.currentPosition}", player.currentPosition >= 4000)

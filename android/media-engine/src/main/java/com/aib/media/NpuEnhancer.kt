@@ -10,6 +10,7 @@ import android.os.Handler
 import com.aib.media.SrPolicy.OUT_H
 import com.aib.media.SrPolicy.OUT_W
 import com.aib.media.SrPolicy.State
+import java.nio.Buffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -327,40 +328,27 @@ class NpuEnhancer(
     /** Render thread: planes [run] handed over, converted here after all (the presenter could not show them). */
     fun toRgba(p: Enhancer.Planes, out: ByteBuffer) = bytesToRgba(p.buf, IntArray(256) { Enhancer.Planes.pixel(it, p.scale, p.zero) }, out)
 
-    /** Float planes -> RGBA8 (4 cores, 16 rows at a time). */
-    private fun floatsToRgba(out: ByteBuffer) {
-        val ob = outBuf!!; val n = OUT_W * OUT_H; val opx = out.asIntBuffer(); val tmp = tmp; val little = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
-        parallel(OUT_H) { j, r0, r1 ->
-            val sb = ob.duplicate(); val dst = opx.duplicate(); val tr = tmp[j]; val ti = tmpI[j]
-            var row = r0
-            while (row < r1) {
-                val rows = Math.min(16, r1 - row); val off = row * OUT_W; val len = rows * OUT_W
-                for (c in 0 until 3) { sb.position(c * n + off); sb.get(tr[c], 0, len) }
-                val rr = tr[0]; val gg = tr[1]; val bb = tr[2]
-                for (i in 0 until len) {
-                    val r = (rr[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
-                    val g = (gg[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
-                    val b = (bb[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
-                    ti[i] = if (little) r or (g shl 8) or (b shl 16) or (255 shl 24) else (r shl 24) or (g shl 16) or (b shl 8) or 255
-                }
-                dst.position(off); dst.put(ti, 0, len)
-                row += rows
-            }
-        }
-    }
+    /** Float planes -> RGBA8. */
+    private fun floatsToRgba(out: ByteBuffer) = planesToRgba(out, tmp, { outBuf!!.duplicate() }, { sb, a, n -> sb.get(a, 0, n) }) { a, i -> (a[i] * 255f + 0.5f).toInt().coerceIn(0, 255) }
 
-    /** 8-bit planes -> RGBA8 through the 256-entry table ([Enhancer.Planes.pixel]: the same values the float output gave), 4 cores. */
-    private fun bytesToRgba(src: ByteBuffer, lut: IntArray, out: ByteBuffer) {
-        val n = OUT_W * OUT_H; val opx = out.asIntBuffer(); val tmpB = tmpB; val little = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
+    /** 8-bit planes -> RGBA8 through the 256-entry table ([Enhancer.Planes.pixel]: the same values the float output gave). */
+    private fun bytesToRgba(src: ByteBuffer, lut: IntArray, out: ByteBuffer) =
+        planesToRgba(out, tmpB, { src.duplicate() }, { sb, a, n -> sb.get(a, 0, n) }) { a, i -> lut[a[i].toInt() and 255] }
+
+    /**
+     * Three planes -> RGBA8, 4 cores, 16 rows at a time. Inline: [value] (the 0..255 of sample i) runs 11 million times a frame, so each
+     * caller gets this loop with its own arithmetic in it and no call.
+     */
+    private inline fun <S : Buffer, A> planesToRgba(out: ByteBuffer, tmp: Array<Array<A>>, crossinline view: () -> S, crossinline read: (S, A, Int) -> Unit, crossinline value: (A, Int) -> Int) {
+        val n = OUT_W * OUT_H; val opx = out.asIntBuffer(); val little = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
         parallel(OUT_H) { j, r0, r1 ->
-            val sb = src.duplicate(); val dst = opx.duplicate(); val tb = tmpB[j]; val ti = tmpI[j]
+            val sb = view(); val dst = opx.duplicate(); val rr = tmp[j][0]; val gg = tmp[j][1]; val bb = tmp[j][2]; val ti = tmpI[j]
             var row = r0
             while (row < r1) {
                 val rows = Math.min(16, r1 - row); val off = row * OUT_W; val len = rows * OUT_W
-                for (c in 0 until 3) { sb.position(c * n + off); sb.get(tb[c], 0, len) }
-                val rr = tb[0]; val gg = tb[1]; val bb = tb[2]
+                for (c in 0 until 3) { sb.position(c * n + off); read(sb, tmp[j][c], len) }
                 for (i in 0 until len) {
-                    val r = lut[rr[i].toInt() and 255]; val g = lut[gg[i].toInt() and 255]; val b = lut[bb[i].toInt() and 255]
+                    val r = value(rr, i); val g = value(gg, i); val b = value(bb, i)
                     ti[i] = if (little) r or (g shl 8) or (b shl 16) or (255 shl 24) else (r shl 24) or (g shl 16) or (b shl 8) or 255
                 }
                 dst.position(off); dst.put(ti, 0, len)

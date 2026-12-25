@@ -75,7 +75,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tools/fix_model.py" "$SRC_MODEL" model/realesr-x4v3-$S.onnx $H $W 1440 2560; done
           # A16W8 quantized copies for the NPU, calibrated on real video frames (Big Buck Bunny, CC-BY Blender Foundation; first mirror that answers).
           # Optional: if anything here fails the app simply uses the float models.
-          ( pip install --quiet --only-binary=:all: onnxruntime==1.29.0 imageio-ffmpeg &&  # 1.29 has the calibration cache quantize_qnn.py uses
+          ( pip install --quiet --only-binary=:all: onnxruntime==1.29.0 imageio-ffmpeg &&  # 1.29 has the calibration cache quantize.py uses
             FFMPEG=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())") &&
             for SRC in https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_5MB.mp4 \
                        https://download.blender.org/peach/bigbuckbunny_movies/big_buck_bunny_480p_h264.mov; do
@@ -84,7 +84,7 @@ jobs:
                 && [ -s "$RUNNER_TEMP/calib.rgb" ] && echo "calibration frames from $SRC" && break
             done && [ -s "$RUNNER_TEMP/calib.rgb" ] &&
             for S in $SIZES; do
-              python3 "$GITHUB_WORKSPACE/tools/quantize_qnn.py" model/realesr-x4v3-$S.onnx "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S-a16w8.onnx 640x360 || exit 1; done &&
+              python3 "$GITHUB_WORKSPACE/tools/srq/quantize.py" --act 16 --frames "$RUNNER_TEMP/calib.rgb" model/realesr-x4v3-$S.onnx:model/realesr-x4v3-$S-a16w8.onnx || exit 1; done &&
             rm -f model/*.pre.onnx ) || { echo "::warning::quantized models skipped"; rm -f model/*-a16w8.onnx model/*.pre.onnx
               echo "- **A16W8 NPU models: skipped** (calibration frames or quantization failed)" >> "$GITHUB_STEP_SUMMARY"; }
           # W8A8 QAT copies (no 4x4 squares, measured on the S25 Ultra NPU: amplitude 0.42, PSNR 42.3 dB, 25 ms at 360p):
@@ -483,8 +483,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
           REPO: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
-          # main is the phone download; a run from any other branch (or a tag) goes to `preview` and never touches `latest`
-          TAG: ${{ github.ref == 'refs/heads/main' && 'latest' || 'preview' }}
+          # main is the phone download; a run from any other branch (or a tag) goes to `preview` and never touches `latest`. A branch
+          # claude/trial-* (several pull requests tried together) has a release of its own, `trial`: `preview` stays as it is
+          TAG: ${{ github.ref == 'refs/heads/main' && 'latest' || startsWith(github.ref, 'refs/heads/claude/trial-') && 'trial' || 'preview' }}
           # this repository's own token reads its history for the notes (RELEASE_TOKEN may reach only the download repo)
           SOURCE_TOKEN: ${{ github.token }}
         run: |

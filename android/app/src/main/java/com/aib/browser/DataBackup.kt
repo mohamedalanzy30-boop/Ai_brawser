@@ -22,6 +22,7 @@ internal fun MainActivity.backupSettings(): List<Backup.Setting> = defaults.keys
     Backup.Setting.Choice("target", targets.toList()), Backup.Setting.Choice("engine", engineLabels.indices.toList()),
     Backup.Setting.Choice("textZoom", zooms.toList()), Backup.Setting.Choice(MediaGlue.PREF_MODE, listOf(0, 1, 2)),
     Backup.Setting.Choice("sound", listOf(0, 1, 2)), Backup.Setting.Level("denoise", denoise.toList()),
+    Backup.Setting.Choice("videoFx", (0 until (1 shl VideoFx.NAMES.size)).toList()),
     Backup.Setting.Choice("subSize", SubStyle.SIZES), Backup.Setting.Choice("subBg", SubStyle.BACKS.indices.toList()),
 )
 

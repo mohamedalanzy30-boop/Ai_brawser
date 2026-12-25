@@ -51,8 +51,13 @@ class History(private val dir: File, private val log: (String) -> Unit) {
         if (!url.startsWith("http") || skip(Uri.parse(url).host)) return
         val n = items.length()
         val last = if (n > 0) items.getJSONObject(n - 1) else null
-        if (last != null && last.optString("u") == url) { if (!title.isNullOrBlank()) last.put("t", title); save(); return }
-        val now = System.currentTimeMillis(); val host = Uri.parse(url).host
+        val now = System.currentTimeMillis()
+        if (last != null && last.optString("u") == url) {
+            if (!title.isNullOrBlank()) last.put("t", title)
+            if (now - last.optLong("d") >= 600_000) last.put("n", last.optInt("n", 1) + 1) // opened again later; sooner it is the same visit, loading on
+            last.put("d", now); save(); return
+        }
+        val host = Uri.parse(url).host
         var visits = 1
         for (i in n - 1 downTo maxOf(0, n - 200)) {
             val o = items.getJSONObject(i)

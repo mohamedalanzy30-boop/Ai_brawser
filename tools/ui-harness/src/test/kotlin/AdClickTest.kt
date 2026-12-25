@@ -5,7 +5,6 @@ import com.aib.browser.shield.SitePolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,7 +65,7 @@ class AdClickTest {
         val a = start(); val tabs = App.get<TabManager>(a, "tabs"); val n = tabs.list.size; val page = App.web(a)
         hit(a, none); assertTrue(nav(a, AD))
         assertEquals("nothing opened by itself", n, tabs.list.size)
-        clickAction(a, "فتح"); ShadowLooper.idleMainLooper()
+        App.clickAction(a, "فتح"); ShadowLooper.idleMainLooper()
         assertEquals(n + 1, tabs.list.size)
         assertEquals(AD, shadowOf(App.web(a)).lastLoadedUrl)
         assertTrue("the page it came from is still there", page !== App.web(a))
@@ -223,13 +222,5 @@ class AdClickTest {
     @Test fun theGlobalSwitchTurnsItOffToo() {
         val a = start(); a.getSharedPreferences("enhance", android.content.Context.MODE_PRIVATE).edit().putBoolean("popups", false).commit()
         hit(a, none); assertFalse(nav(a, AD))
-    }
-
-    /** clicks the snackbar's action (a view over the page with this text) */
-    private fun clickAction(a: MainActivity, text: String) {
-        fun find(v: android.view.View): android.widget.TextView? =
-            if (v is android.widget.TextView && v.text.toString() == text && v.isClickable) v
-            else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) } else null
-        val b = find(a.window.decorView); assertNotNull("no «$text» button on screen", b); b!!.performClick()
     }
 }

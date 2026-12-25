@@ -249,8 +249,6 @@ class GlassLayer(private val a: Activity, private val stage: GlassStage? = null)
     private val plain by lazy { Ui.GlassDrawable(px, Ui.GLASS, FloatArray(8), false) }
     private var last = 0L; private var time = 0f; private var running = false
     private val frame = Choreographer.FrameCallback { now -> running = false; tick(now) }
-    /** called once, when everything has come to rest */
-    private val atRest = ArrayList<() -> Unit>()
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; tag = TAG
@@ -325,7 +323,6 @@ class GlassLayer(private val a: Activity, private val stage: GlassStage? = null)
         val x = (sx - at[0]) / px; val y = (sy - at[1]) / px
         return drops.firstOrNull { !it.gone && it.home.contains(x, y) }
     }
-    fun whenAtRest(run: () -> Unit) { atRest.add(run); wake() }
     /** the page below was drawn anew: so is what is seen through the glass */
     fun pageChanged() { if (visibility == VISIBLE && drops.any { !it.gone }) invalidate() }
 
@@ -342,7 +339,7 @@ class GlassLayer(private val a: Activity, private val stage: GlassStage? = null)
         for (d in drops) follow(d)
         invalidate()
         if (moving || (!calm && drops.any { it.glow.v > 0.02f })) wake()
-        else { last = 0L; if (atRest.isNotEmpty()) { val runs = atRest.toList(); atRest.clear(); runs.forEach { it() } } }
+        else last = 0L
     }
     /** what is written on the drop goes where the drop is; it fades while the drop is still too small for it */
     private fun follow(d: Drop) {
