@@ -1,7 +1,7 @@
 // Runs every engine test (each in its own node process, one after the other) and exits non-zero if any fails.
 // npm test  |  node run.js paused review   (only the tests whose file name starts with one of these)
 const { spawnSync } = require('child_process'); const fs = require('fs'); const path = require('path')
-const skip = new Set(['lib.js', 'run.js', 'make_fixtures.js'])
+const skip = new Set(['lib.js', 'glsl-lib.js', 'run.js', 'make_fixtures.js'])
 const only = process.argv.slice(2)
 const files = fs.readdirSync(__dirname).filter(f => f.endsWith('.js') && !skip.has(f) && (!only.length || only.some(o => f.startsWith(o)))).sort()
 if (!files.length) { console.log('no test matches ' + only.join(' ')); process.exit(1) }

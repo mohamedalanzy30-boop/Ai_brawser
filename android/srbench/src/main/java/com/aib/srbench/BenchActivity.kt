@@ -3,22 +3,12 @@ package com.aib.srbench
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import com.aib.media.Npu
-import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import org.json.JSONObject
 import java.io.File
 import java.nio.ByteBuffer
@@ -35,48 +25,18 @@ import kotlin.math.sqrt
  * then reports the 4x4 pattern amplitude (tools/srq/metrics.py), PSNR vs float, and NPU time per frame.
  * Termux cannot open /dev/fastrpc-cdsp (SELinux), an app can: that is why this exists.
  */
-class BenchActivity : Activity() {
-    private val ui = Handler(Looper.getMainLooper())
-    private lateinit var logView: TextView
-    private lateinit var scroll: ScrollView
-    private val report = StringBuilder()
+class BenchActivity : LogActivity("SR bench") {
     private val photos = ArrayList<Uri>()
     @Volatile private var running = false
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         Npu.prepare(this) // ADSP_LIBRARY_PATH for the HTP driver, exactly as the browser's player sets it
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 48, 24, 24) }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; setAllCaps(false); setOnClickListener { f() } }
-            .also { row.addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
-        btn("١. صور سما/حيط") { pickPhotos() }
-        btn("٢. ابدأ") { start() }
-        btn("نسخ") { copy() }
-        btn("مشاركة") { share() }
-        logView = TextView(this).apply { textSize = 11f; setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE; textDirection = TextView.TEXT_DIRECTION_LTR }
-        scroll = ScrollView(this).apply { addView(logView) }
-        root.addView(row)
         // phase 2 experiment: can ONNX Runtime QNN load the HTP libraries from the app's own data folder? (own process, see LibDirTestActivity)
-        root.addView(Button(this).apply { text = "اختبار تحميل مكتبات NPU من مجلد التطبيق"; setAllCaps(false)
-            setOnClickListener { startActivity(Intent(this@BenchActivity, LibDirTestActivity::class.java)) } })
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        // targetSdk 35+ draws edge to edge: keep the buttons below the status bar / camera cutout and above the navigation bar
-        root.setOnApplyWindowInsetsListener { v, ins ->
-            if (Build.VERSION.SDK_INT >= 30) {
-                val i = ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
-                v.setPadding(24 + i.left, 24 + i.top, 24 + i.right, 24 + i.bottom)
-            } else @Suppress("DEPRECATION") v.setPadding(24, 24 + ins.systemWindowInsetTop, 24, 24 + ins.systemWindowInsetBottom)
-            ins
-        }
-        setContentView(root)
+        show(listOf(button("١. صور سما/حيط") { pickPhotos() }, button("٢. ابدأ") { start() }, button("نسخ") { copy() }, button("مشاركة") { share() }),
+            button("اختبار تحميل مكتبات NPU من مجلد التطبيق") { startActivity(Intent(this, LibDirTestActivity::class.java)) })
         say("SR Bench. اختر صور سما صافية وحيط أبيض من الكاميرا (اختياري)، بعدين اكبس ابدأ. القياس بياخد 5-15 دقيقة.")
         say("device ${Build.MODEL} soc ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else "?"} android ${Build.VERSION.RELEASE} npu-soc ${Npu.SOC}")
-    }
-
-    private fun say(s: String) {
-        synchronized(report) { report.append(s).append('\n') }
-        ui.post { logView.append(s + "\n"); scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) } }
     }
 
     private fun pickPhotos() {
@@ -92,11 +52,6 @@ class BenchActivity : Activity() {
         photos.clear()
         data.clipData?.let { c -> for (k in 0 until c.itemCount) photos.add(c.getItemAt(k).uri) } ?: data.data?.let { photos.add(it) }
         say("photos picked: ${photos.size}")
-    }
-
-    private fun copy() {
-        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("SR bench", synchronized(report) { report.toString() }))
-        say("(copied)")
     }
 
     private fun share() {

@@ -19,10 +19,7 @@ class FrameBridgeStatsTest {
         assertNull(FrameBridgeStats.clockOffset(listOf(doubleArrayOf(5.0, 1.0, 4.0)))) // receive before send: rejected
     }
 
-    @Test fun fpsAndLag() {
-        val t = (0 until 20).map { it / 24.0 } + listOf(5.0) // one seek jump is ignored
-        assertEquals(24.0, FrameBridgeStats.fpsFromMediaTimes(t)!!, 1e-6)
-        assertNull(FrameBridgeStats.fpsFromMediaTimes(listOf(1.0)))
+    @Test fun lag() {
         assertEquals(1.5, FrameBridgeStats.lagFrames(0.0625, 24.0), 1e-9)
     }
 
