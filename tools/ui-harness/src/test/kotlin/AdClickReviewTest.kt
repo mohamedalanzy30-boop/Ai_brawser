@@ -3,12 +3,10 @@ import android.os.Looper
 import android.os.Message
 import android.webkit.WebView
 import com.aib.browser.MainActivity
-import com.aib.browser.Media
 import com.aib.browser.TabManager
 import com.aib.browser.shield.SitePolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,7 +43,6 @@ class AdClickReviewTest {
     private fun hit(a: MainActivity, type: Int, extra: String? = null) = shadowOf(App.web(a)).setHitTestResult(ShadowWebView.createHitTestResult(type, extra))
     private fun nav(a: MainActivity, url: String, gesture: Boolean = true, redirect: Boolean = false, v: WebView = App.web(a)): Boolean =
         shadowOf(v).webViewClient.shouldOverrideUrlLoading(v, App.req(url, redirect = redirect, gesture = gesture)).also { ShadowLooper.idleMainLooper() }
-    private fun touch(a: MainActivity) { val e = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 1f, 1f, 0); a.dispatchTouchEvent(e); e.recycle() }
     private fun texts(a: MainActivity) = App.texts(a.window.decorView)
     private fun later(ms: Long) = ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS)
     private fun pageStarted(a: MainActivity, url: String) { val w = App.web(a); shadowOf(w).webViewClient.onPageStarted(w, url, null); ShadowLooper.idleMainLooper() }
@@ -65,12 +62,6 @@ class AdClickReviewTest {
     private fun handOff(a: MainActivity, url: String, gesture: Boolean = true, redirect: Boolean = false): Boolean {
         assertTrue("WebView never loads $url itself", nav(a, url, gesture = gesture, redirect = redirect))
         return shadowOf(a).nextStartedActivity != null
-    }
-    private fun clickAction(a: MainActivity, text: String) {
-        fun find(v: android.view.View): android.widget.TextView? =
-            if (v is android.widget.TextView && v.text.toString() == text && v.isClickable) v
-            else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) } else null
-        val b = find(a.window.decorView); assertNotNull("no «$text» button on screen", b); b!!.performClick(); ShadowLooper.idleMainLooper()
     }
 
     /* ======================= Review 1: flows the first commit dropped ======================= */
@@ -131,7 +122,7 @@ class AdClickReviewTest {
     @Test fun aBlockOffersToAllowTheSiteAndGoesOn() {
         val a = start(); hit(a, none); assertTrue(nav(a, "https://cdn-files-host.example/dl/movie.html"))
         assertTrue(texts(a).containsAll(listOf("فتح", "السماح لهذا الموقع")))
-        clickAction(a, "السماح لهذا الموقع")
+        App.clickAction(a, "السماح لهذا الموقع")
         assertEquals("the site's own switch is off now", false, (App.call(a, "policy", "www.news.example") as SitePolicy).popups)
         assertEquals("and the page the person wanted opens", "https://cdn-files-host.example/dl/movie.html", shadowOf(App.web(a)).lastLoadedUrl)
         hit(a, none); assertFalse("from now on this site's scripts may send the page on", nav(a, AD))
@@ -140,9 +131,9 @@ class AdClickReviewTest {
     }
 
     @Test fun theAllowButtonOfAnInvisibleLayerOnlyTurnsTheGuardOff() {
-        val a = start(); touch(a); val before = shadowOf(App.web(a)).lastLoadedUrl
+        val a = start(); App.touch(a); val before = shadowOf(App.web(a)).lastLoadedUrl
         App.bridge(a).tapBlocked(AD, nonce(a)); ShadowLooper.idleMainLooper()
-        clickAction(a, "السماح لهذا الموقع")
+        App.clickAction(a, "السماح لهذا الموقع")
         assertEquals(false, (App.call(a, "policy", "www.news.example") as SitePolicy).popups)
         assertEquals("nothing was opened", before, shadowOf(App.web(a)).lastLoadedUrl)
     }
@@ -151,18 +142,13 @@ class AdClickReviewTest {
         val a = start(); hit(a, none); val tabs = App.get<TabManager>(a, "tabs"); val n = tabs.list.size
         val pw = popup(a); assertTrue(nav(a, AD, v = pw)); ShadowLooper.idleMainLooper()
         assertEquals(n, tabs.list.size)
-        clickAction(a, "السماح لهذا الموقع")
+        App.clickAction(a, "السماح لهذا الموقع")
         assertEquals(n + 1, tabs.list.size); assertEquals(AD, shadowOf(App.web(a)).lastLoadedUrl)
     }
 
     @Test fun theSiteSettingsHaveTheSwitchForRedirectsAndPopUps() {
         val a = start(); App.web(a).loadUrl("https://www.news.example/x"); App.call(a, "showSiteSettings")
-        val top = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView
-        fun find(v: android.view.View): android.view.View? =
-            if (v is android.widget.TextView && v.text.toString() == "منع النوافذ المنبثقة والتحويلات") v
-            else (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
-        var row: android.view.View = find(top) ?: throw AssertionError("the site's sheet has no pop-up switch")
-        while (!row.isClickable) row = row.parent as android.view.View
+        val row = App.pressedBy("منع النوافذ المنبثقة والتحويلات") ?: throw AssertionError("the site's sheet has no pop-up switch")
         row.performClick(); ShadowLooper.idleMainLooper()
         assertEquals("this site only", false, (App.call(a, "policy", "www.news.example") as SitePolicy).popups)
         hit(a, none); assertFalse(nav(a, AD))
@@ -215,18 +201,18 @@ class AdClickReviewTest {
     }
 
     @Test fun aTimerAfterATapIsTheTapsWorkWhenChromiumsOwnGestureHasLapsed() {
-        val a = start(); touch(a); hit(a, none); later(5_600) // Chromium's activation lasts ~5 s
+        val a = start(); App.touch(a); hit(a, none); later(5_600) // Chromium's activation lasts ~5 s
         assertTrue("setTimeout(location = ad, 5600)", nav(a, AD, gesture = false))
         later(4_000)
         assertFalse("long after the tap it is a countdown", nav(a, AD, gesture = false))
     }
 
     @Test fun aTouchOnAnEarlierPageIsNotATapOnThisOne() {
-        val a = start(); touch(a); hit(a, none); later(1_000)
+        val a = start(); App.touch(a); hit(a, none); later(1_000)
         pageStarted(a, "https://www.news.example/countdown") // the tap on «تحميل» started this page
         later(1_000)
         assertFalse("5 s countdown after the link tap", nav(a, "https://filehost.example/get/abc", gesture = false))
-        touch(a); later(1_000)
+        App.touch(a); later(1_000)
         assertTrue("but a tap on this page counts", nav(a, AD, gesture = false))
     }
 
@@ -251,7 +237,7 @@ class AdClickReviewTest {
     }
 
     @Test fun aGhostLinkTheGuardKnowsOfIsNotATappedLinkEvenIfItLooksLikeOne() {
-        val a = start(); touch(a); App.bridge(a).tapLink(AD, nonce(a)); hit(a, link, AD)
+        val a = start(); App.touch(a); App.bridge(a).tapLink(AD, nonce(a)); hit(a, link, AD)
         assertFalse(nav(a, AD)) // (nothing told the app it was a layer)
         App.bridge(a).tapBlocked(AD, nonce(a)); ShadowLooper.idleMainLooper(); hit(a, link, AD)
         assertTrue(nav(a, AD))

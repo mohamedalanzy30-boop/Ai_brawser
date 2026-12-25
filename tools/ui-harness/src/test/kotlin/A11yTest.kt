@@ -10,7 +10,6 @@ import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
-import com.aib.browser.MainActivity
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -147,7 +146,7 @@ class A11yTest {
             "downloads" to { App.call(a, "showDownloads") }, "saved pages" to { App.call(a, "showSaved") },
             "continue watching" to { App.call(a, "showContinue") }, "tech log" to { App.call(a, "showLog") },
             "problems" to { App.call(a, "showProblems") }, "tabs" to { App.call(a, "showTabs"); Thread.sleep(500) },
-            "bookmarks" to { App.call(a, "showBookmarks") }, "bookmark folder" to { App.call(a, "showBookmarkFolder", "قراءة") },
+            "bookmarks" to { App.call(a, "showBookmarks") }, "bookmark folder" to { App.call(a, "showBookmarks"); App.row("قراءة")!!.performClick() },
             "site settings" to { App.call(a, "showSiteSettings") },
             "permission" to { App.call(a, "showPermissionPrompt", "meet.google.com", "الكاميرا", true, decide) },
             "permission, private tab" to { App.call(a, "showPermissionPrompt", "meet.google.com", "الكاميرا", false, decide) },

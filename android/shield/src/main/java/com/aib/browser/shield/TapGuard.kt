@@ -179,7 +179,5 @@ class TapGuard(private val clock: () -> Long = { System.currentTimeMillis() }) {
             val h = (host ?: return false).lowercase()
             return h in AUTH_HOSTS || HostLists.site(h) in payers || HostLists.site(h) in authSites
         }
-        /** [signInHost] for an address */
-        fun signIn(url: String, host: String?): Boolean = signInHost(host ?: hostOf(url))
     }
 }

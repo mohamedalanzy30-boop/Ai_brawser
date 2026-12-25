@@ -312,11 +312,7 @@ class UpdateCheckTest {
         val t = App.texts(ShadowDialog.getLatestDialog().window!!.decorView)
         return t.subList(t.indexOf("حول"), t.size)
     }
-    private fun tapRow(title: String) {
-        fun find(v: View): View? = if (v.isClickable && v is ViewGroup && App.texts(v).firstOrNull() == title) v
-            else if (v is ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) } else null
-        find(ShadowDialog.getLatestDialog().window!!.decorView)!!.performClick(); ShadowLooper.idleMainLooper()
-    }
+    private fun tapRow(title: String) { App.row(title)!!.performClick(); ShadowLooper.idleMainLooper() }
 
     @Test fun aboutShowsTheNewerBuildAndTheSwitch() {
         val a = start()
