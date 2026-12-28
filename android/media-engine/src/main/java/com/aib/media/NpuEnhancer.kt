@@ -15,7 +15,8 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Real-ESRGAN general x4v3 on the Snapdragon NPU (ONNX Runtime QNN EP), one fixed-size model per source class.
+ * Real-ESRGAN general x4v3 and, at 1280x720, the film x2 model on the Snapdragon NPU (ONNX Runtime QNN EP), one fixed-size model per
+ * source class.
  * Each model takes the video at its own size and hands back the same 2560x1440 picture.
  * Moved from PlayerActivity.Renderer: model order W8A8 QAT -> A16W8 -> fp16, compiled copy per chip and model content ([NpuCache]),
  * blank-frame speed test (> 55 ms = not used), at most two models kept in memory.
@@ -145,8 +146,8 @@ class NpuEnhancer(
         if (!useProfile) NpuWarm.drop("the self-test measures a cold start")
         // a ladder student from the NPU pack first (SrPolicy.modelFiles), then x4v3: 8-bit QAT (no 4x4 squares, fastest: 25 ms at 360p
         // on the S25 Ultra), 16-bit activations / 8-bit weights, the float model on the NPU (fp16). No CPU: seconds per frame. The APK
-        // ships only x4v3 640x360, and its float copy only when both quantized ones failed in CI (the other sizes and fp16 never passed
-        // the 55 ms gate on the phone); a missing file is skipped.
+        // ships x4v3 at 640x360 only, and its float copy only when both quantized ones failed in CI (the other sizes and fp16 never
+        // passed the 55 ms gate on the phone), and the film x2 model at 1280x720; a missing file is skipped.
         val tries = SrPolicy.modelFiles(b.width, b.height)
         for (m in tries) {
             val be = m.backend; val t = be.tag

@@ -16,7 +16,7 @@ class SrPolicyTest {
         assertEquals(1, pick(854f, 480f))
         assertEquals(2, pick(960f, 540f))
         assertEquals(3, pick(1174f, 660f))
-        assertEquals(4, pick(1280f, 720f)) // the ladder's 2x model (plan 3.5)
+        assertEquals(4, pick(1280f, 720f)) // the film x2 model
         assertEquals(4, pick(960f, 720f)) // 4:3 720p
         assertEquals(0, pick(426f, 240f)) // smaller sources use the smallest model
     }
@@ -31,7 +31,7 @@ class SrPolicyTest {
     @Test fun slightlyTooBigUsesLargestIfShrinkIsAtMost15Percent() {
         assertEquals(4, pick(1400f, 670f)) // 1280/1400 = 0.914
         assertEquals(-1, pick(1600f, 700f)) // 1280/1600 = 0.8 < 0.85
-        val no720 = idle().toMutableList().also { it[4] = State.FAILED } // no 2x model in the pack (the APK has none)
+        val no720 = idle().toMutableList().also { it[4] = State.FAILED } // the film x2 model did not open
         assertEquals(3, pick(1280f, 680f, no720)) // 1174/1280 = 0.917, as before the ladder
         assertEquals(-1, pick(1400f, 670f, no720)) // 1174/1400 = 0.84 < 0.85, as before the ladder
         assertEquals(3, pick(1280f, 720f, no720)) // 720p with only 660p models: shrunk 8 %
@@ -44,6 +44,16 @@ class SrPolicyTest {
         assertEquals(3, pick(960f, 540f, st))
         assertEquals(3, pick(1280f, 720f, st)) // 720p model slow: the 660p one, shrunk 8 %
         assertEquals(-1, pick(640f, 360f, sizes.map { State.SLOW }))
+    }
+
+    /** The APK's own models: 640x360 and 1280x720. The sizes between have no file and fail at once, so their sources reach the film model. */
+    @Test fun sourcesAbove360pReachTheFilmModel() {
+        val apk = listOf(State.READY, State.FAILED, State.FAILED, State.FAILED, State.IDLE)
+        assertEquals(0, pick(640f, 360f, apk))
+        for ((w, h) in listOf(854f to 480f, 960f to 540f, 1174f to 660f, 1280f to 720f)) {
+            assertEquals(4, pick(w, h, apk))
+            assertEquals(-1, pick(w, h, apk.dropLast(1) + State.SLOW)) // too slow on this phone: GPU path, as before the film model
+        }
     }
 
     @Test fun fitRectKeepsAspect() {
@@ -216,8 +226,9 @@ class SrPolicyTest {
             "realesr-x4v3-640x360-a16w8.onnx", "realesr-x4v3-640x360.onnx"), SrPolicy.modelFiles(640, 360).map { it.file })
         assertEquals(listOf(Npu.Backend.W8A8, Npu.Backend.W8A8, Npu.Backend.W8A8, Npu.Backend.A16W8, Npu.Backend.FP16), SrPolicy.modelFiles(640, 360).map { it.backend })
         assertEquals(listOf("lite", "lite_s", "x4v3", "x4v3", "x4v3"), SrPolicy.modelFiles(854, 480).map { it.family })
-        // 1280x720: only the 2x student (a 4x model there would make 5120x2880 and throw three quarters away)
-        assertEquals(listOf(SrPolicy.ModelFile("unshuf720", Npu.Backend.W8A8, "unshuf720-1280x720-a8w8qat.onnx")), SrPolicy.modelFiles(1280, 720))
+        // 1280x720: only the film x2 model (a 4x model there would make 5120x2880 and throw three quarters away)
+        assertEquals(listOf(SrPolicy.ModelFile("film_x2", Npu.Backend.A16W8, "film_x2-1280x720-a16w8.onnx"),
+            SrPolicy.ModelFile("film_x2", Npu.Backend.FP16, "film_x2-1280x720.onnx")), SrPolicy.modelFiles(1280, 720))
         // every size has its files, and no two sizes share one
         val all = SrPolicy.SIZES.flatMap { (w, h) -> SrPolicy.modelFiles(w, h).map { it.file } }
         assertEquals(all.size, all.toSet().size)

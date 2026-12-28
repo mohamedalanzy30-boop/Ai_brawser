@@ -1,4 +1,4 @@
-"""Make a W8A8 QDQ model hand back its 8-bit output as it is (plan 2.1).
+"""Make a W8A8 or A16W8 QDQ model hand back an 8-bit output (plan 2.1).
 
   python u8_output.py model.onnx [out.onnx]      (no out: the file is changed in place)
 
@@ -7,11 +7,14 @@ the uint8 tensor q (same shape, still named 'output'), and scale / zero point go
 aib.out_zero), where the app reads them (NpuEnhancer). Nothing else changes: the NPU runs the same integers, and
 (q - zero) * scale is exactly what the removed node computed. The player's GPU turns q into pixels (GlPresenter), instead of the
 CPU converting 11 million floats a frame (the "out" stage: 20.9 of 38.5 ms on the S25 Ultra).
+A 16-bit output (A16W8) is rounded to 8 bits by one more QuantizeLinear, scale 1/255 and zero 0, so q is the pixel itself. Only for a
+model whose picture is clamped to 0..1 (tools/srq/filmx2).
 Fails (exit 1) if the model does not end that way, or if q has another use.
 """
 import sys
+import numpy as np
 import onnx
-from onnx import numpy_helper
+from onnx import helper, numpy_helper
 
 src = sys.argv[1]
 dst = sys.argv[2] if len(sys.argv) > 2 else src
@@ -30,18 +33,27 @@ if s_name not in inits or z_name not in inits:
     sys.exit('error: the output scale / zero point are not constants')
 scale = numpy_helper.to_array(inits[s_name])
 zero = numpy_helper.to_array(inits[z_name])
-if scale.size != 1 or zero.size != 1 or zero.dtype.name != 'uint8':
-    sys.exit(f'error: expected one uint8 encoding for the whole output, got scale {scale.shape} zero {zero.dtype} {zero.shape}')
+if scale.size != 1 or zero.size != 1 or zero.dtype.name not in ('uint8', 'uint16'):
+    sys.exit(f'error: expected one uint8 or uint16 encoding for the whole output, got scale {scale.shape} zero {zero.dtype} {zero.shape}')
 users = [n for n in g.node if q_name in n.input]
 if users != [dq] or any(o.name == q_name for o in g.output):
     sys.exit('error: the quantized output is used elsewhere')
 producer = [n for n in g.node if q_name in n.output]
 if len(producer) != 1 or producer[0].op_type != 'QuantizeLinear':
     sys.exit('error: the quantized output does not come from a QuantizeLinear')
-g.node.remove(dq)
-for i, o in enumerate(producer[0].output):
-    if o == q_name:
-        producer[0].output[i] = out.name
+if zero.dtype.name == 'uint16':
+    top = (65535 - float(zero.reshape(-1)[0])) * float(scale.reshape(-1)[0])
+    if int(zero.reshape(-1)[0]) != 0 or not 0.99 < top < 1.01:
+        sys.exit(f'error: the 16-bit output does not span 0..1 (zero {int(zero.reshape(-1)[0])}, top {top:.4f})')
+    scale, zero = np.array(1 / 255, np.float32), np.array(0, np.uint8)
+    dq.output[0] = out.name + '_16bit'
+    g.initializer.extend([numpy_helper.from_array(scale, out.name + '_u8_scale'), numpy_helper.from_array(zero, out.name + '_u8_zero')])
+    g.node.append(helper.make_node('QuantizeLinear', [dq.output[0], out.name + '_u8_scale', out.name + '_u8_zero'], [out.name], name='to_u8'))
+else:
+    g.node.remove(dq)
+    for i, o in enumerate(producer[0].output):
+        if o == q_name:
+            producer[0].output[i] = out.name
 out.type.tensor_type.elem_type = onnx.TensorProto.UINT8
 for k in ('aib.out_scale', 'aib.out_zero'):
     for p in [p for p in m.metadata_props if p.key == k]:

@@ -108,7 +108,7 @@ object MediaGlue {
             Packs.installed(a, p.htp) != null -> b.setMessage("مثبتة (${mb(p.size)}). " +
                     if (p.modelsOnly) "المشغّل يرفع بها دقة الفيديو الأكبر من 360p على المعالج العصبي." else "المشغّل يرفع الدقة بها على المعالج العصبي.")
                 .setNegativeButton("حذف") { _, _ -> Packs.remove(a, p.htp)
-                    Toast.makeText(a, if (p.modelsOnly) "حُذفت النماذج الإضافية: 360p يبقى على المعالج العصبي وما فوقه بتحسين GPU" else "حُذفت الحزمة، المشغّل يستخدم تحسين GPU", Toast.LENGTH_SHORT).show() }
+                    Toast.makeText(a, if (p.modelsOnly) "حُذفت النماذج الإضافية، يعود المشغّل إلى نماذج التطبيق" else "حُذفت الحزمة، المشغّل يستخدم تحسين GPU", Toast.LENGTH_SHORT).show() }
                 .setPositiveButton("تم", null).show()
             job != null -> {
                 val d = b.setMessage("جارٍ التحميل…").setNegativeButton("إيقاف") { _, _ -> cancel = true }.setPositiveButton("إخفاء", null).show()
@@ -122,7 +122,7 @@ object MediaGlue {
                 b.setMessage("ملف واحد ${mb(p.size)} من صفحة إصدارات المشروع على GitHub: " +
                     (if (p.modelsOnly) "نماذج رفع دقة للفيديو الأكبر من 360p (حتى 720p) على المعالج العصبي. " else "مكتبات المعالج العصبي لمعالج جوالك ونماذج رفع الدقة. ") +
                     "يُتحقق من بصمته (SHA-256) قبل الاستخدام. " +
-                    (if (p.modelsOnly) "بدونه يبقى 360p على المعالج العصبي وما فوقه بتحسين GPU." else "بدونه يعمل المشغّل بتحسين GPU.") +
+                    (if (p.modelsOnly) "بدونه يستخدم المشغّل نماذج التطبيق." else "بدونه يعمل المشغّل بتحسين GPU.") +
                     (if (part > 0) "\nيكمل من ${mb(part)}." else "") +
                     (lastError?.let { "\nآخر محاولة: $it" } ?: ""))
                     .setView(wrap)

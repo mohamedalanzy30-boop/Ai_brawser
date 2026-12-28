@@ -15,6 +15,38 @@ concurrency:
   group: ladder-check-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # the film x2 model of the player's 1280x720 (tools/srq/filmx2): quantized as in the app build, but on synthetic frames, then opened
+  # on the NPU simulator with the CPU fallback off
+  film-x2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with: { python-version: '3.12' }
+      - name: Pack for SR Bench and the app's files
+        run: |
+          pip install --quiet --only-binary=:all: onnx onnxruntime==1.29.0 numpy
+          python3 - "$RUNNER_TEMP/calib.rgb" <<'PY'
+          import sys, numpy as np
+          rng = np.random.default_rng(1); y, x = np.mgrid[0:360, 0:640]
+          frames = []
+          for _ in range(4):  # smooth colour waves with hard-edged discs and a little noise
+              f = np.stack([0.5 + 0.35 * np.sin(x / rng.uniform(20, 90) + y / rng.uniform(20, 90) + rng.uniform(0, 6)) for _ in range(3)], -1)
+              for _ in range(12):
+                  cx, cy, r = rng.uniform(0, 640), rng.uniform(0, 360), rng.uniform(4, 60)
+                  f[(x - cx) ** 2 + (y - cy) ** 2 < r * r] = rng.random(3)
+              frames.append(np.clip(f + rng.normal(0, 0.01, f.shape), 0, 1))
+          (np.stack(frames) * 255).round().astype(np.uint8).tofile(sys.argv[1])
+          PY
+          python3 tools/srq/filmx2/pack.py --frames "$RUNNER_TEMP/calib.rgb:640x360" --pack "$RUNNER_TEMP/pack" --app "$RUNNER_TEMP/app"
+          ls -l "$RUNNER_TEMP"/pack/* "$RUNNER_TEMP/app"
+      - name: NPU simulator (v79 and v68)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/qv" && "$RUNNER_TEMP/qv/bin/pip" install --quiet onnxruntime-qnn numpy
+          "$RUNNER_TEMP/qv/bin/python" tools/srq/filmx2/htp_check.py "$RUNNER_TEMP/pack"
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30 # about 12 minutes on 4 CPUs (untrained.py 5, build_bench.sh 3)
@@ -45,8 +77,6 @@ jobs:
           untrained.synth(640, 360, 4, os.path.join(sys.argv[1], 'calib.rgb'))
           PY
           LADDER_DIR="$RUNNER_TEMP/untrained" LADDER_ONLY=1 bash tools/srq/build_bench.sh "$RUNNER_TEMP/x4v3u.onnx" "$RUNNER_TEMP/calib.rgb" "$RUNNER_TEMP/bench"
-      - name: Film x2 pack (tools/srq/filmx2, what sr-bench.yml builds with "film_x2")
-        run: python3 tools/srq/filmx2/pack.py --pack "$RUNNER_TEMP/filmx2" --frames "$RUNNER_TEMP/calib.rgb:640x360"
       - name: Check the timing models
         run: |
           python3 - "$RUNNER_TEMP/bench" <<'PY'

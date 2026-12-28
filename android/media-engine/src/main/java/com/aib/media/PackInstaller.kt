@@ -18,7 +18,7 @@ object PackCatalog {
     data class Pack(val htp: Int, val size: Long, val sha256: String, val file: String) {
         /**
          * The normal APK's model pack (build_packs.py --models-only, plan 3.6): the model ladder's students only. The APK keeps the
-         * HTP libraries and x4v3 640x360, so without this pack the NPU still works at 360p.
+         * HTP libraries, x4v3 640x360 and the film x2 model, so without this pack the NPU still works.
          */
         val modelsOnly get() = file.startsWith(MODELS_PREFIX)
     }

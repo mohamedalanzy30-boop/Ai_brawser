@@ -62,8 +62,8 @@ jobs:
           # fixed-size copy of the SR model for the NPU (native player); it takes the video at its own size and returns 2560x1440
           # (the NPU scales the 4x result to the screen). Only 640x360: measured on the S25 Ultra NPU, 854x480 / 960x540 / 1174x660
           # take 61-397 ms per frame with every model kind (W8A8, A16W8, fp16), above the player's 55 ms load gate, so they were
-          # never used and only made the APK ~24 MB bigger (the Snapdragon 888 is slower still). Bigger sizes return with the
-          # lighter Phase 4 ladder models.
+          # never used and only made the APK ~24 MB bigger (the Snapdragon 888 is slower still). Above 360p the film x2 model
+          # (below, 60 KB) takes over at 1280x720.
           pip install --quiet --only-binary=:all: onnx pillow
           SIZES="640x360"
           for S in $SIZES; do W=${S%x*}; H=${S#*x}
@@ -95,6 +95,13 @@ jobs:
               else echo "::warning::W8A8 $S keeps its float output (u8_output.py failed)"; fi; done
           ) || { echo "::warning::W8A8 QAT models skipped"; rm -f model/*-w8a8qat.onnx
                  echo "- **W8A8 QAT NPU models: skipped** (calibration frames, quantization or transplant failed)" >> "$GITHUB_STEP_SUMMARY"; }
+          # 1280x720: the film x2 model (tools/srq/filmx2), for every source above 360p up to 720p. Its weights are in git; A16W8 with 8-bit
+          # output is made here from the same calibration frames. If that fails the float model alone goes in (fp16: S25 Ultra only)
+          python3 "$GITHUB_WORKSPACE/tools/srq/filmx2/pack.py" --frames "$RUNNER_TEMP/calib.rgb:640x360" --app model > "$RUNNER_TEMP/film.txt" &&
+            echo "- $(grep 'against float' "$RUNNER_TEMP/film.txt")" >> "$GITHUB_STEP_SUMMARY" || {
+              echo "::warning::film x2: A16W8 skipped, float only"; rm -f model/film_x2-*
+              cp "$GITHUB_WORKSPACE/tools/srq/filmx2/film_x2-1280x720.onnx" model/; }
+          cat "$RUNNER_TEMP/film.txt"
           # the float (fp16) copy was only the input of the two steps above: on the NPU it takes 73-79 ms at 360p (S25 Ultra),
           # above the 55 ms gate, and the Snapdragon 888 (HTP v68) has no fp16. Kept only if both quantized copies failed.
           for S in $SIZES; do

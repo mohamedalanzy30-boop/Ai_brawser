@@ -9,8 +9,9 @@ object SrPolicy {
     const val OUT_W = 2560; const val OUT_H = 1440
 
     /**
-     * Fixed model input sizes (one compiled model each), smallest first. 1280x720 is the ladder's 2x model (plan 3.5): 2560x1440 is
-     * exactly twice 720p. The APK carries 640x360 only; the other sizes come from an NPU pack, and a size without a file fails at once.
+     * Fixed model input sizes (one compiled model each), smallest first. 1280x720 is the film x2 model: 2560x1440 is exactly twice
+     * 720p. The APK carries 640x360 and 1280x720; the other sizes come from an NPU pack, and a size without a file fails at once, so
+     * a 480p or 540p source ends at 1280x720.
      */
     val SIZES = listOf(640 to 360, 854 to 480, 960 to 540, 1174 to 660, 1280 to 720)
     const val MAX_IN_W = 1280; const val MAX_IN_H = 720
@@ -25,18 +26,21 @@ object SrPolicy {
     const val X4V3 = "x4v3"
     /** The ladder's students that run at the 4x sizes (tools/srq/ladder), best first: lite, then the lighter lite_s. */
     val LADDER_4X = listOf("lite", "lite_s")
-    /** The ladder's 2x student: 1280x720 only (its output is twice its input). */
-    const val LADDER_2X = "unshuf720"
+    /** The film x2 model (tools/srq/filmx2): 1280x720 only (its output is twice its input). */
+    const val FILM_2X = "film_x2"
 
     /**
      * The files tried for one model size, in order; the first that passes the load test is used (a slow one ends the search, as
      * before). The ladder's students first: they are only on the phone when CI put them in its NPU pack after the phone measured them
      * (plan 3.4 / 3.6), so a student in the pack takes the place of x4v3. Then x4v3: W8A8 QAT, A16W8, fp16 (the APK: 640x360).
      * The ladder writes "a8w8qat" (its own name for the same W8A8 QAT models), x4v3 "w8a8qat".
+     * 1280x720 has the film x2 model alone: A16W8 (W8A8 lost too much, 30 dB), then fp16, which the Snapdragon 888 does not have.
      */
     fun modelFiles(w: Int, h: Int): List<ModelFile> {
         val s = "${w}x$h"
-        if (w * 2 == OUT_W && h * 2 == OUT_H) return listOf(ModelFile(LADDER_2X, Npu.Backend.W8A8, "$LADDER_2X-$s-a8w8qat.onnx"))
+        if (w * 2 == OUT_W && h * 2 == OUT_H) return listOf(
+            ModelFile(FILM_2X, Npu.Backend.A16W8, "$FILM_2X-$s-a16w8.onnx"),
+            ModelFile(FILM_2X, Npu.Backend.FP16, "$FILM_2X-$s.onnx"))
         return LADDER_4X.map { ModelFile(it, Npu.Backend.W8A8, "$it-$s-a8w8qat.onnx") } + listOf(
             ModelFile(X4V3, Npu.Backend.W8A8, "realesr-x4v3-$s-w8a8qat.onnx"),
             ModelFile(X4V3, Npu.Backend.A16W8, "realesr-x4v3-$s-a16w8.onnx"),
