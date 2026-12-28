@@ -16,6 +16,10 @@ on:
         description: 'Plan 3.0: time UNTRAINED ladder models (tools/srq/ladder/untrained.py, built in this job; not with ladder_release)'
         type: boolean
         default: false
+      film_x2:
+        description: 'Film x2 models for 1280x720 (tools/srq/filmx2, packed in this job; not with ladder_release or untrained)'
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -30,6 +34,11 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.untrained && inputs.ladder_release != '' }}
         run: |
           echo "::error::untrained builds its own ladder pack: leave ladder_release empty"
+          exit 1
+      - name: Film x2 alone
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.film_x2 && (inputs.untrained || inputs.ladder_release != '') }}
+        run: |
+          echo "::error::film_x2 builds its own ladder pack: leave ladder_release empty and untrained off"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -73,6 +82,11 @@ jobs:
               && [ -s "$RUNNER_TEMP/calib.rgb" ] && echo "calibration frames from $SRC" && break
           done
           [ -s "$RUNNER_TEMP/calib.rgb" ]
+          if [ "${{ inputs.film_x2 }}" = "true" ]; then
+            python3 tools/srq/filmx2/pack.py --pack "$RUNNER_TEMP/ladder" --frames "$RUNNER_TEMP/calib.rgb:640x360"
+            export LADDER_DIR="$RUNNER_TEMP/ladder"
+            if [ "${{ inputs.ladder_only }}" = "true" ]; then export LADDER_ONLY=1; fi
+          fi
           bash tools/srq/build_bench.sh "$RUNNER_TEMP/x4v3.onnx" "$RUNNER_TEMP/calib.rgb" "$RUNNER_TEMP/bench"
           cd "$RUNNER_TEMP/bench" && zip -qr "$RUNNER_TEMP/srq-bench.zip" . && ls -la "$RUNNER_TEMP/srq-bench.zip"
       # with the RELEASE_TOKEN secret: to the public download-only repo DOWNLOAD_REPO (the SR Bench app looks there first, then

@@ -45,6 +45,8 @@ jobs:
           untrained.synth(640, 360, 4, os.path.join(sys.argv[1], 'calib.rgb'))
           PY
           LADDER_DIR="$RUNNER_TEMP/untrained" LADDER_ONLY=1 bash tools/srq/build_bench.sh "$RUNNER_TEMP/x4v3u.onnx" "$RUNNER_TEMP/calib.rgb" "$RUNNER_TEMP/bench"
+      - name: Film x2 pack (tools/srq/filmx2, what sr-bench.yml builds with "film_x2")
+        run: python3 tools/srq/filmx2/pack.py --pack "$RUNNER_TEMP/filmx2" --frames "$RUNNER_TEMP/calib.rgb:640x360"
       - name: Check the timing models
         run: |
           python3 - "$RUNNER_TEMP/bench" <<'PY'
