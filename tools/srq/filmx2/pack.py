@@ -29,6 +29,7 @@ def resized(src, w, h, dst):
     for value, dims in ((m.graph.input[0], (1, 3, h, w)), (m.graph.output[0], (1, 3, 2 * h, 2 * w))):
         for d, v in zip(value.type.tensor_type.shape.dim, dims):
             d.dim_value = v
+    del m.metadata_props[:]  # ONNX Runtime 1.29's qnn_preprocess_model fails on a model that has any
     onnx.checker.check_model(m, full_check=True)
     onnx.save(m, dst)
     return dst
