@@ -49,9 +49,9 @@ class CompileTestActivity : ReportActivity("NPU compile test") {
         val (soc, vtcm) = CHIPS[htp] ?: run { say("RESULT: no model compiled for this chip (HTP V$htp)"); return }
         say("HTP V$htp, SoC number $soc, VTCM $vtcm MB")
         Npu.prepare(this)
-        val dir = File(BenchFiles.fetch(this, ::say), "models/ctx")
-        val source = File(dir, "$MODEL.onnx"); val made = File(dir, "$MODEL-v$htp.onnx")
-        if (!source.isFile || !made.isFile) { say("RESULT: ${made.name} is not in release sr-bench (made before this test: run sr-bench.yml again)"); return }
+        val source: File; val made: File
+        try { source = asset("$MODEL.onnx"); made = asset("$MODEL-v$htp.onnx") }
+        catch (e: java.io.IOException) { say("RESULT: this build carries no compiled models (sr-bench-apk.yml puts them in): ${e.message}"); return }
 
         fun saved(n: String) = File(filesDir, "compiletest_$n.onnx").apply { delete() }
         val ahead = Way("ahead of time")
@@ -74,12 +74,16 @@ class CompileTestActivity : ReportActivity("NPU compile test") {
             w === app || app.out == null -> ""
             else -> w.out!!.indices.count { w.out!![it] != app.out!![it] }.let { if (it == 0) "same picture" else "$it of $OUT values differ" }
         }))
-        ways.forEach { it.saved?.delete() }
+        filesDir.listFiles { f -> f.name.startsWith("compiletest_") }?.forEach { it.delete() }
         say("\ndone. اكبس «نسخ» والصق التقرير بالمحادثة.")
     }
 
+    /** A model of this APK (assets/ctx) as a file: ONNX Runtime opens and saves compiled copies by path. */
+    private fun asset(name: String) = File(filesDir, "compiletest_$name").also { f -> assets.open("ctx/$name").use { i -> f.outputStream().use { i.copyTo(it, 1 shl 16) } } }
+
     /** Opens [model] as [w] says, times it like the player runs it (output into one kept buffer) and keeps the last picture. */
     private fun round(w: Way, model: File, compile: Boolean) {
+        say("${w.name}…") // the last line of the report if this one crashes
         try {
             val t0 = System.nanoTime()
             Npu.sessionOptions(Npu.Backend.W8A8, contextFile = if (compile) w.saved else null, extra = w.extra).use { o ->

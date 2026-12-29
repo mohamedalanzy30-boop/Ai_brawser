@@ -20,6 +20,22 @@ jobs:
         with: { distribution: temurin, java-version: '25' }
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with: { validate-wrappers: true } # Gradle from the wrapper (android/gradlew)
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with: { python-version: '3.12' }
+      # for the app's compile test: the 640x360 W8A8 model of release sr-bench with 8-bit output, as the browser runs it, and that model
+      # compiled for both phones. Inside the APK, so release sr-bench stays as it is
+      - name: Model compiled ahead of time
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          REPO: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
+        run: |
+          gh release download sr-bench --repo "$REPO" -p srq-bench.zip -D "$RUNNER_TEMP"
+          unzip -qj "$RUNNER_TEMP/srq-bench.zip" models/time/a8w8-640x360.onnx -d "$RUNNER_TEMP"
+          python3 -m venv "$RUNNER_TEMP/pv" && "$RUNNER_TEMP/pv/bin/pip" install --quiet --only-binary=:all: onnxruntime==1.29.0 onnxruntime-qnn==2.8.0 onnx numpy
+          D=android/srbench/src/main/assets/ctx; mkdir -p "$D"
+          "$RUNNER_TEMP/pv/bin/python" tools/srq/u8_output.py "$RUNNER_TEMP/a8w8-640x360.onnx" "$D/a8w8u8-640x360.onnx"
+          "$RUNNER_TEMP/pv/bin/python" tools/srq/precompile.py "$D/a8w8u8-640x360.onnx" "$D"
+          ls -la "$D"
       - name: Build
         working-directory: android
         run: ./gradlew --no-daemon :srbench:assembleDebug -Pvc=${{ github.run_number }}

@@ -11,17 +11,21 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.File
 
 /**
  * A test screen that starts [test] at once on its own thread and shows its report with copy and close buttons.
  * Declared in the manifest with a process of its own, which ends with the screen: libraries and ADSP_LIBRARY_PATH cannot be unloaded or
  * read again inside one process, so every run starts clean.
+ * A crash in Qualcomm's code takes the screen with it, so the report is also kept in a file until [test] ends: the next time the screen
+ * opens it shows that report instead of starting the test, and the time after that it tests again.
  */
 abstract class ReportActivity(private val title: String) : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var logView: TextView
     private lateinit var scroll: ScrollView
     private val report = StringBuilder()
+    private val unfinished by lazy { File(filesDir, "unfinished_${javaClass.simpleName}.txt") }
 
     protected abstract fun test()
 
@@ -33,7 +37,7 @@ abstract class ReportActivity(private val title: String) : Activity() {
             .also { row.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
         btn("نسخ") {
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(title, synchronized(report) { report.toString() }))
-            say("(copied)")
+            show("(copied)")
         }
         btn("إغلاق") { finish() }
         logView = TextView(this).apply { textSize = 11f; setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE; textDirection = TextView.TEXT_DIRECTION_LTR }
@@ -48,12 +52,17 @@ abstract class ReportActivity(private val title: String) : Activity() {
             ins
         }
         setContentView(root)
-        Thread { try { test() } catch (t: Throwable) { say("ERROR: $t") } }.start()
+        if (unfinished.isFile) {
+            val last = unfinished.readText(); unfinished.delete()
+            show("آخر اختبار توقف قبل أن ينتهي. اكبس «نسخ» والصق هذا التقرير بالمحادثة، ثم أغلق وافتح لإعادة الاختبار.\n\n$last")
+        } else Thread { try { test() } catch (t: Throwable) { say("ERROR: $t") }; unfinished.delete() }.start()
     }
 
     override fun onDestroy() { super.onDestroy(); if (isFinishing) android.os.Process.killProcess(android.os.Process.myPid()) }
 
-    protected fun say(s: String) {
+    protected fun say(s: String) { unfinished.appendText(s + "\n"); show(s) }
+
+    private fun show(s: String) {
         synchronized(report) { report.append(s).append('\n') }
         ui.post { logView.append(s + "\n"); scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) } }
     }
