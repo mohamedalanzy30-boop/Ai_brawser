@@ -2,7 +2,7 @@
 // (GLSL ES 3.00, SwiftShader). A W8A8 model now hands back its 8-bit output (tools/srq/u8_output.py) and the GPU turns it into the
 // RGBA8 picture the CPU used to make (NpuEnhancer: Enhancer.Planes.pixel, float32 as in Kotlin). Checked here:
 //  (a) the shader compiles and links next to the plain NPU pass it feeds
-//  (b) every value 0..255 of each plane, with the shipped model's encoding, an identity and 24 random encodings: the same RGBA8 value
+//  (b) every value 0..255 of each plane, with the shipped model's encoding (plain q / 255), x4v3's and 24 random ones: the same RGBA8 value
 //      as the CPU, as GlPresenter.checkPlanes does on the phone at every film start (64x4 test planes in three orders)
 //  (c) a full 2560x1440 frame of random planes: every pixel as the CPU makes it, planes in R, G, B order, rows top-first like the RGBA8
 //      upload (no flip), alpha 255
@@ -15,7 +15,8 @@ const vsUnpack = shader(/val vsUnpack = """([\s\S]*?)"""/)
 const unpackFs = shader(/val unpackFs = """([\s\S]*?)"""/)
 const vsPlanes = shader(/val vsPlanes = """([\s\S]*?)"""/)
 const planes8 = shader(/if \(!planes10\) progPlanes = program\(vsPlanes, """([\s\S]*?)"""\)/)
-const SHIPPED = [0.006354895886033773, 38] // tools/srq/models/x4v3-w8a8-qat-64.onnx, output QuantizeLinear
+const SHIPPED = [1 / 255, 0] // tools/srq/candidates.py, pixels()
+const X4V3 = [0.006354895886033773, 38] // tools/srq/models/x4v3-w8a8-qat-64.onnx, output QuantizeLinear: the app's model until 0.2.166
 
 const PAGE = ({ S, encodings }) => {
   const c = document.createElement('canvas'); c.width = 4; c.height = 4
@@ -85,14 +86,14 @@ run('8-bit planes shader (GlPresenter.kt)', async (browser) => {
   const page = await glslPage(browser)
   let seed = 11; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff }
   const random = Array.from({ length: 24 }, () => [0.0015 + rnd() * 0.02, Math.floor(rnd() * 256)])
-  const encodings = [SHIPPED, [1 / 255, 0], ...random]
+  const encodings = [SHIPPED, X4V3, ...random]
   check(/texelFetch/.test(unpackFs) && /sampler2DArray/.test(unpackFs), 'GlPresenter.kt has the planes shader (texelFetch on a 3-layer array texture)')
   const r = await page.evaluate(PAGE, { S: { vsUnpack, unpackFs, vsPlanes, planes8 }, encodings })
   check(!r.err.length, 'the planes shader and the plain NPU pass compile and link as GLSL ES 3.00', r.err.length ? r.err : undefined)
   if (r.err.length) return
-  const sh = r.values[0], id = r.values[1], rest = r.values.slice(2)
+  const sh = r.values[0], old = r.values[1], rest = r.values.slice(2)
   check(sh.worst === 0 && sh.alpha === 0, 'every value 0..255 of each plane, shipped encoding: the RGBA8 value the CPU makes (768 values)', sh)
-  check(id.worst === 0 && id.alpha === 0, 'every value of each plane, identity q / 255: the same as the CPU', id)
+  check(old.worst === 0 && old.alpha === 0, 'every value of each plane, an encoding with its own scale and zero: the same as the CPU', old)
   const worst = Math.max(...rest.map(v => v.worst)), off = rest.reduce((t, v) => t + v.off, 0)
   check(worst <= 1, '24 random encodings: never more than one level from the CPU (the start-up check on the phone allows 1)', { worst, valuesOff: off, of: rest.length * 768 })
   check(r.frame.worst === 0 && r.frame.alpha === 0, 'a 2560x1440 frame of random planes: every pixel as the CPU makes it, R G B in order, rows top-first, alpha 255', r.frame)

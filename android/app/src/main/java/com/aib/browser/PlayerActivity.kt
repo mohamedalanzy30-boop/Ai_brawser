@@ -47,7 +47,7 @@ import com.aib.media.SrPipeline
 
 /**
  * Native movie player: hardware video decoding (MediaCodec via ExoPlayer) + neural 4x super-resolution
- * (Real-ESRGAN general x4v3) on the Snapdragon NPU through ONNX Runtime's QNN execution provider.
+ * (LSDIR, tools/srq/lsdir) on the Snapdragon NPU through ONNX Runtime's QNN execution provider.
  * Frames that the NPU cannot finish in time are simply replaced by newer ones, so audio is never disturbed.
  */
 // Media3's HTTP source / media source factory options used here are marked unstable (they may change between releases)

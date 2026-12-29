@@ -116,7 +116,7 @@ class PackInstallerTest {
     }
 
     @Test fun extractAndMarker() {
-        val z = zipOf("lib/libQnnHtp.so" to byteArrayOf(1, 2, 3), "model/realesr-x4v3-640x360-w8a8qat.onnx" to byteArrayOf(4, 5))
+        val z = zipOf("lib/libQnnHtp.so" to byteArrayOf(1, 2, 3), "model/lsdir-640x360-w8a8.onnx" to byteArrayOf(4, 5))
         val zf = File(dir, "p.zip").apply { writeBytes(z) }
         val dest = File(dir, "packs/V79").apply { parentFile.mkdirs() }
         val sha = hex(z)

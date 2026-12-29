@@ -17,7 +17,6 @@ internal object Licenses {
         "mit-onnxruntime" to "ONNX Runtime: MIT License",
         "onnxruntime-notices" to "ONNX Runtime: Third Party Notices (v1.29.0)",
         "qualcomm-notice" to "Qualcomm QNN Runtime 2.52.0: NOTICE.txt",
-        "bsd-3-real-esrgan" to "Real-ESRGAN: BSD 3-Clause License",
         "apache-2.0" to "Apache License 2.0",
         "mit-stevenblack" to "StevenBlack hosts: MIT License",
         "gpl-3.0" to "GNU General Public License v3.0",

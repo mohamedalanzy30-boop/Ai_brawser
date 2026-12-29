@@ -518,8 +518,8 @@ void main(){ vec3 c=texture(img, uv).rgb;
         val WHOLE = FloatArray(16) { if (it % 5 == 0) 1f else 0f }
         /** The neural picture is already clean: the page used 30 % of the denoise on it. */
         const val NN_DENOISE = 0.3f
-        /** The planes check's encodings: the QAT model's output (tools/srq/models/x4v3-w8a8-qat-64.onnx) and plain q / 255. */
-        val CHECK_ENCODINGS = listOf(0.006354895886033773f to 38, (1f / 255f) to 0)
+        /** The planes check's encodings: the shipped model's plain q / 255, and one with its own scale and zero (x4v3's, until 0.2.166). */
+        val CHECK_ENCODINGS = listOf((1f / 255f) to 0, 0.006354895886033773f to 38)
         /**
          * Adaptive tone (SDR -> HDR-like): black/white point, gamma, contrast curve, saturation. hi <= lo = off. What is brighter than
          * the white point (a cloud, a lamp, skin in the sun) used to be cut to flat white; now it is rolled off: straight up to 0.75, then

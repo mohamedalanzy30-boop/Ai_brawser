@@ -44,8 +44,7 @@ R8 shrinks the release build, so not every class above is necessarily in the fin
 
 | File(s) in `assets/` | What / version | Used for | Source | License | Verified from |
 |---|---|---|---|---|---|
-| Not in the APK: `realesr-general-x4v3.onnx` (4,866,417 bytes, SHA-256 `1940a93ee08283a0a7286183186357b1688fe9fa8ede74604b424586aaddf112`, pinned in the workflow) | Real-ESRGAN `realesr-general-x4v3` weights as ONNX, from Hugging Face `CoderViking/realesr-general-x4v3-onnx` (Hub sha `c6a971706797c7502945a2b4c4274fce4900d4ab` when read; the workflow fetches `main` and checks the SHA-256) | In CI only: the source of the NPU video models below (shipped as `model/realesr-general-x4v3.onnx` for the page's own video path, with ONNX Runtime Web 1.31.1, until 0.2.152; both are gone since) | https://github.com/xinntao/Real-ESRGAN ; https://huggingface.co/CoderViking/realesr-general-x4v3-onnx | BSD-3-Clause, Copyright (c) 2021 Xintao Wang | Real-ESRGAN `LICENSE` (master); Hub API `cardData.license: "bsd-3-clause"` and the model card ("BSD 3-Clause, inherited from Real-ESRGAN ... only re-packages the officially released weights"); the card names the source weights `realesr-general-x4v3.pth` of release v0.2.5.0 |
-| `model/realesr-x4v3-640x360-w8a8qat.onnx` (and `-a16w8.onnx` / float copy if the quantization steps run) | Derived from the model above by `tools/fix_model.py`, `tools/srq/*`, and the QAT integers in `tools/srq/models/x4v3-w8a8-qat-64.onnx` (fine-tuned weights of the same network) | NPU video super-resolution | same | BSD-3-Clause (derivative of the weights above) | Same BSD-3 text; the derivative is the author's own processing |
+| `model/lsdir-640x360-w8a8.onnx` | 4xLSDIRCompactC3 (SRVGGNetCompact x4, 18 convolutions, 64 channels): the published weights, changed by `tools/srq/lsdir/build.py` for the NPU: fixed size, channels rescaled against each other, 8-bit weights, 8-bit and 16-bit activations, 8-bit input and output, then adjusted on film frames and flat colours so that no faint 4x4 pattern shows (the films are listed under "Media / test content" below). The file is in this repository (`tools/srq/models/`, SHA-256 next to it) | NPU video super-resolution | https://huggingface.co/Phips/4xLSDIRCompactC3 (version and SHA-256 pinned in `tools/srq/candidates.py`) | CC BY 4.0, by Philip Hofmann | The model card on Hugging Face (`license: cc-by-4.0`) |
 | `adhosts.txt` | Domain list merged at build time from StevenBlack/hosts, HaGeZi `pro-onlydomains.txt`, EasyPrivacy and Liste AR `\|\|domain^` rules | Ad / tracker blocking | see section 2 for each list | MIT + GPL-3.0 + CC BY-SA 3.0 + GPL-3.0/CC BY-SA 3.0 dual (EasyPrivacy), merged into one file | see section 2 |
 | `adulthosts.txt` | HaGeZi `nsfw-onlydomains.txt` | Optional adult-site filter (off by default) | https://github.com/hagezi/dns-blocklists | GPL-3.0 | `LICENSE` in the repo (GNU GPL v3 text) and the README ("The Lists are published under the GNU General Public License v3.0") |
 
@@ -56,7 +55,7 @@ R8 shrinks the release build, so not every class above is necessarily in the fin
 | `engine.js`, `tapguard.js`, `webrtc_guard.js`, `cookies.js`, `framebridge.js`, `rtcleak.html` | Written for this project (no third-party header; git history starts at the app's first commits) | Project's own (proprietary) |
 | `surrogates/adblock-detect.js`, `adsbygoogle.js`, `analytics.js`, `gpt.js`, `ima3.js` | Headers say "Stand-in for ..." (FuckAdBlock, AdSense, GA, GPT, IMA). Added in commit 6579b32 as "silent stand-ins". They are short re-implementations of public API names; no uBlock Origin, DuckDuckGo or AdGuard header or text was found (`grep -ri ublock\|adguard` in `android/` only hits unrelated search-engine labels) | Project's own; the names FuckAdBlock, AdSense, IMA are third-party trademarks/APIs only |
 | `brand/logo.webp` (+ launcher icons in `res/mipmap-*` and `res/drawable/ic_launcher_monochrome.xml`, `docs/logo.png`) | The owner's logo, redrawn as layers for this project (`tools/brand/foreground.png`, `background.png`), processed by `tools/brand/make_icons.py` | Owner's |
-| `licenses/index.html`, `licenses/*.txt` | The app's licenses page (Settings > حول > «تراخيص المصادر المفتوحة», `Licenses.kt`) and the full texts it shows: Apache-2.0, GPL-3.0 (HaGeZi's copy), MIT of ONNX Runtime and of StevenBlack/hosts, BSD-3 of Real-ESRGAN, ONNX Runtime's `ThirdPartyNotices.txt` (tag v1.31.1) and the QNN AAR's `NOTICE.txt`, each copied unchanged from the source named in this file | Each text under its own terms; the page is the project's own |
+| `licenses/index.html`, `licenses/*.txt` | The app's licenses page (Settings > حول > «تراخيص المصادر المفتوحة», `Licenses.kt`) and the full texts it shows: Apache-2.0, GPL-3.0 (HaGeZi's copy), MIT of ONNX Runtime and of StevenBlack/hosts, ONNX Runtime's `ThirdPartyNotices.txt` (tag v1.31.1) and the QNN AAR's `NOTICE.txt`, each copied unchanged from the source named in this file | Each text under its own terms; the page is the project's own |
 | `selftest/clip360.mp4` | 8 s, 640x360, H.264, generated test pattern (commit 1867d09: "built-in 360p clip (generated test pattern)"). Not a film excerpt | Project's own; no credit needed |
 | `res/drawable/ic_*.xml` (24 vector icons) | Plain paths, no source header, no recorded origin | Project's own as far as the repository shows (origin of the shapes not documented) |
 
@@ -68,7 +67,7 @@ R8 shrinks the release build, so not every class above is necessarily in the fin
 | HaGeZi Pro list | `https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt` | same file | GPL-3.0 | `LICENSE` (GPL v3 text) and README on main |
 | EasyPrivacy | `https://easylist.to/easylist/easyprivacy.txt` | same file | Dual: GPL-3.0 or later, **and** CC BY-SA 3.0 Unported or later (use under either); attribute "The EasyList authors (https://easylist.to/)" | `pages/licence.html` of `easylist/easylist.github.io` on master (the source of easylist.to/pages/licence.html): "the contents of the EasyList repository … is dual licensed under the GNU General Public License version 3 … and Creative Commons Attribution-ShareAlike 3.0 Unported"; it names EasyPrivacy among its own lists |
 | Liste AR | `https://raw.githubusercontent.com/easylist/listear/master/Liste_AR.txt` | same file | CC BY-SA 3.0 (`https://creativecommons.org/licenses/by-sa/3.0/`) | Repo `README.md` ("License: creativecommons.org/licenses/by-sa/3.0") and the list's own header "Licence : https://creativecommons.org/licenses/by-sa/3.0/" |
-| NPU model pack (optional, user taps "extra NPU models") | `NPU_PACK_URL` = `https://github.com/mohamedalanzy30-boop/Ai_brawser/releases/download/npu-packs-<run>/` (`PackInstaller`), SHA-256 checked | App files | Contents = ladder student models (the author's own trained weights, distilled from Real-ESRGAN teachers, BSD-3). `tools/packs/students.txt` is empty today, so **no pack is published and none is downloadable yet**. The "full" packs that hold Qualcomm HTP libraries are built as workflow artifacts only (`android.yml`: "never a release") | `tools/packs/build_packs.py`, `android.yml` |
+| NPU model pack (optional, user taps "extra NPU models") | `NPU_PACK_URL` = `https://github.com/mohamedalanzy30-boop/Ai_brawser/releases/download/npu-packs-<run>/` (`PackInstaller`), SHA-256 checked | App files | Contents = the video model of the APK at bigger sizes (CC BY 4.0). `tools/packs/students.txt` is empty today, so **no pack is published and none is downloadable yet**. The "full" packs that hold Qualcomm HTP libraries are built as workflow artifacts only (`android.yml`: "never a release") | `tools/packs/build_packs.py`, `android.yml` |
 
 Other network use that does not store third-party content: Google/DuckDuckGo/Startpage search (user navigation), WebView Safe Browsing, and a connectivity probe `https://cp.cloudflare.com/generate_204` in the proxy test (`ProxyJava.kt`). The Android System WebView (Chromium) is the device's, not shipped.
 
@@ -87,8 +86,8 @@ Other network use that does not store third-party content: Google/DuckDuckGo/Sta
 - Playwright 1.63.0 (Apache-2.0) in `engine-tests`, `npm`
 - Python tools: PyTorch, onnx, onnxruntime 1.29.0, numpy, Pillow, imageio-ffmpeg (bundles an ffmpeg binary), used by `tools/` and CI only
 - GitHub Actions (checkout, setup-java/node/python, upload/download-artifact, gradle/actions, CodeQL, android-emulator-runner), ffmpeg on the CI runner
-- Big Buck Bunny frames (CC BY, Blender Foundation per the workflow comment) are downloaded in CI to calibrate the quantized models; no frame is shipped. License terms of the clip were not fetched (host not allowed).
-- Colab notebooks (`tools/srq/ladder/colab/`) download Blender open movies, test-videos.co.uk and samplelib clips to train the student models; the model weights derived from them are not shipped yet.
+- Big Buck Bunny frames (CC BY, Blender Foundation per the workflow comment) are downloaded in CI by SR Bench (`sr-bench.yml`) to calibrate its models; no frame is shipped. License terms of the clip were not fetched (host not allowed).
+- Colab notebooks (`tools/srq/ladder/colab/`) download Blender open movies, test-videos.co.uk and samplelib clips to train the student models; no weights derived from them are shipped.
 
 (Versions in this section were read from the build files only; their licenses were not re-verified for this list.)
 
@@ -106,8 +105,8 @@ Other network use that does not store third-party content: Google/DuckDuckGo/Sta
 - EasyPrivacy: GPL-3.0 or CC BY-SA 3.0 (either, see section 2); its domain rules inside `adhosts.txt` carry the same duties as Liste AR or HaGeZi, whichever of the two licenses is chosen, plus the attribution "The EasyList authors (https://easylist.to/)".
 - StevenBlack/hosts (MIT): keep the copyright and permission notice with copies of the list: `assets/licenses/mit-stevenblack.txt`, on the licenses page.
 
-**BSD-3-Clause (Real-ESRGAN weights, `model/*.onnx`)**
-- Clause 2: binary redistribution "must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution"; clause 3: do not use the authors' names to endorse. The license text ships as `assets/licenses/bsd-3-real-esrgan.txt` and is on the licenses page. Copyright line: "Copyright (c) 2021, Xintao Wang".
+**CC BY 4.0 (4xLSDIRCompactC3, `model/*.onnx`)**
+- Sec. 3(a): name the creator, keep the license notice with its URI, link to the material, and say that it was changed. The licenses page does all four (`https://creativecommons.org/licenses/by/4.0/`), and this file says what was changed (section 1.3).
 
 **MIT (ONNX Runtime 1.29.0)**
 - "The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software": "Copyright (c) Microsoft Corporation". The license (`assets/licenses/mit-onnxruntime.txt`) and the third-party notices (`ThirdPartyNotices.txt`, 5,000+ lines, BSD/Apache/others with their own notice-reproduction clauses) ship in the APK: `assets/licenses/onnxruntime-notices.txt` is the file of tag v1.29.0, byte for byte (until 0.2.152 it was v1.31.1's, for ONNX Runtime Web: the same file plus one section, DeepSeek DeepGEMM).
@@ -116,12 +115,19 @@ Other network use that does not store third-party content: Google/DuckDuckGo/Sta
 - Sec. 4: give recipients a copy of the license and retain NOTICE text. The APK holds `META-INF/LICENSE-1DS` only; since 2026-12-18 the Apache-2.0 text ships as `assets/licenses/apache-2.0.txt` and the licenses page names these libraries. `LICENSE` of this repository lists the third parties by name only.
 
 **Media / test content**
-- `selftest/clip360.mp4` is generated; nothing to credit. Big Buck Bunny calibration frames (CC BY, Blender Foundation) are used only in CI; the shipped quantized models were calibrated on them, so a courtesy credit is advisable (license text not read).
+- `selftest/clip360.mp4` is generated; nothing to credit.
+- The shipped video model was calibrated and adjusted (`tools/srq/lsdir/build.py`, `tune.py`) on frames of five open films, against its own published picture; no frame is in the app or in this repository. The licenses page credits them:
+  - Tears of Steel: CC BY 3.0, "(CC) Blender Foundation | mango.blender.org" (https://mango.blender.org/about, https://download.blender.org/demo/movies/ToS/copyright.txt; its soundtrack is CC BY-ND and was not used).
+  - Elephants Dream: CC BY 2.5, "(c) copyright 2006, Blender Foundation / Netherlands Media Art Institute / www.elephantsdream.org" (https://orange.blender.org/press/).
+  - Glass Half: CC BY 3.0 (https://studio.blender.org/films/glass-half/pages/licensing).
+  - Caminandes 2, Gran Dillama: CC BY 3.0, read from the film's own end card: "Released under Creative Commons Attribution 3.0, Blender Foundation - www.caminandes.org" (Wikimedia Commons lists it as CC BY-SA 3.0).
+  - Caminandes 3, Llamigos: Creative Commons Attribution, version not found (https://studio.blender.org/blog/caminandes-3-caminandes-on-creative-commons-blog).
+  - All but the end card were read through search results: the pages themselves are blocked from the build environment.
 
 **Could not be confirmed**
 - Which Qualcomm license name applies to the Maven artifact (POM vs PDF), and the PDF at the POM URL itself.
 - Which of ONNX Runtime's third-party components are inside the Android QNN `libonnxruntime.so`.
-- Training/calibration data of `tools/srq/models/x4v3-w8a8-qat-64.onnx` (shipped via the QAT transplant) and the dataset terms of the original Real-ESRGAN `realesr-general-x4v3` weights.
+- Training/calibration data of `tools/srq/models/x4v3-w8a8-qat-64.onnx` (SR Bench only, no longer in the app), and the terms of the pictures 4xLSDIRCompactC3 was trained on (the LSDIR dataset, named in its model card).
 - Origin of the 24 vector icons and of the five surrogate scripts beyond what their headers and the commit message say.
 - Whether any snippet was retyped from Min browser sources during the first Android commits (only file-level absence at HEAD was verified).
 - BasicSR's license (referenced by `tools/srq/net.py`, tools only).

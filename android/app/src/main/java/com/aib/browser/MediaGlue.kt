@@ -118,7 +118,7 @@ object MediaGlue {
         else -> mb(p.size)
     }
 
-    /** The lean build's pack (libraries + models) or the normal build's model pack (the ladder's students, plan 3.6). */
+    /** The lean build's pack (libraries + models) or the normal build's model pack (the video model at bigger sizes, plan 3.6). */
     private fun packName(p: PackCatalog.Pack) = if (p.modelsOnly) "نماذج إضافية للمعالج العصبي" else "حزمة المعالج العصبي"
 
     private fun metered(a: Context) = try { (a.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered } catch (e: Exception) { true }

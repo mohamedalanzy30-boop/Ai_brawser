@@ -108,4 +108,4 @@ PRESET=low bash run_all.sh /path/to/videos/
 python compare_models.py --data clips/ --out out/compare --model x4v3=realesr-general-x4v3.pth --model efrlfn=EfRLFN-4x-model.pt --model lsdir=4xLSDIRCompactC3.safetensors
 ```
 
-في Colab: `colab/compare.ipynb` (Run all؛ بلا تدريب). **غير معروف حتى الآن:** جودة EfRLFN مقابل x4v3 على أفلامنا، وهل يقبل HTP نحو 18 tanh و6 كتل ECA بدقة W8A8 وبأي زمن. إن فاز في الصور: `python efrlfn.py export --weights EfRLFN-4x-model.pt --size 640x360 --out efrlfn-640x360.onnx` ثم تكميم W8A8 (معايرة/QAT كما في `qat_ladder.py`) وقياس في SR Bench على S25 Ultra وSD888؛ لا يدخل التطبيق قبل قياس الهاتف.
+في Colab: `colab/compare.ipynb` (Run all؛ بلا تدريب). **اختير 4xLSDIRCompactC3 للمشغّل (`tools/srq/lsdir/`)، وبقي EfRLFN للمقارنة.** غير معروف: جودة EfRLFN مقابل x4v3 على أفلامنا، وهل يقبل HTP نحو 18 tanh و6 كتل ECA بدقة W8A8 وبأي زمن. إن فاز في الصور: `python efrlfn.py export --weights EfRLFN-4x-model.pt --size 640x360 --out efrlfn-640x360.onnx` ثم تكميم W8A8 (معايرة/QAT كما في `qat_ladder.py`) وقياس في SR Bench على S25 Ultra وSD888؛ لا يدخل التطبيق قبل قياس الهاتف.

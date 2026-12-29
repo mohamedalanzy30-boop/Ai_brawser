@@ -10,12 +10,10 @@ object NpuCache {
     const val PREFIX = "sr_ctx_"
 
     /**
-     * Start of every file name of one model: backend (Npu.Backend.tag), the model family when it is not x4v3 (SrPolicy.ModelFile.cacheFamily:
-     * a ladder student and x4v3 of the same size and backend must not delete each other's copy as [stale] and compile again every film),
-     * input size and chip (a compiled graph only runs on the chip it was compiled for).
+     * Start of every file name of one model: backend (Npu.Backend.tag), model family (SrPolicy.ModelFile), input size and chip (a compiled
+     * graph only runs on the chip it was compiled for).
      */
-    fun tag(backend: String, w: Int, h: Int, soc: String, family: String = "") =
-        "$PREFIX$backend${if (family.isEmpty()) "" else "-$family"}_${w}x${h}_${soc}_"
+    fun tag(backend: String, w: Int, h: Int, soc: String, family: String = SrPolicy.LSDIR) = "$PREFIX$backend-${family}_${w}x${h}_${soc}_"
 
     /**
      * First 16 hex digits of the model's SHA-256. The name used to carry the byte size: a re-calibrated or re-trained quantized
@@ -35,8 +33,9 @@ object NpuCache {
 
     /**
      * Left by older app versions or another phone, removed when the player starts: copies compiled for another chip (restored from a
-     * backup) or before the chip was in the name, those another ONNX Runtime or QNN made (every size, not only the one that plays), and the
-     * separate .bin files ONNX Runtime wrote before the graph was embedded in the copy.
+     * backup) or before the chip was in the name, those another ONNX Runtime or QNN made (every size, not only the one that plays), those
+     * of a model the app no longer has (x4v3, whose copies had no family in the name), and the separate .bin files ONNX Runtime wrote
+     * before the graph was embedded in the copy.
      */
-    fun foreign(name: String, soc: String) = name.startsWith(PREFIX) && (!name.contains("_${soc}_") || !name.endsWith("_${Npu.RUNTIME}.onnx"))
+    fun foreign(name: String, soc: String) = name.startsWith(PREFIX) && (!name.contains("-${SrPolicy.LSDIR}_") || !name.contains("_${soc}_") || !name.endsWith("_${Npu.RUNTIME}.onnx"))
 }

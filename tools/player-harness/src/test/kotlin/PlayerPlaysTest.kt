@@ -75,7 +75,7 @@ class PlayerPlaysTest {
 
     @Test fun aModelTooSlowInItsTestIsInTheProblemsLog() {
         play(); ActionLog.clear()
-        PlayerActivity.addLog("[player] SR 640x360 test run on npu-w8a8 (realesr-x4v3-640x360-w8a8qat.onnx): 61ms per frame, 8-bit output (scale 0.0063, zero 38)")
+        PlayerActivity.addLog("[player] SR 640x360 test run on npu-w8a8 (lsdir-640x360-w8a8.onnx): 61ms per frame, 8-bit output (scale 0.0039, zero 0)")
         assertTrue(ActionLog.list().any { "أبطأ من 55ms" in it.detail })
     }
 }

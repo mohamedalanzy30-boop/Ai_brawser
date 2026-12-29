@@ -16,13 +16,13 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Real-ESRGAN general x4v3 on the Snapdragon NPU (ONNX Runtime QNN EP), one fixed-size model per source class.
+ * 4xLSDIRCompactC3 (tools/srq/lsdir) on the Snapdragon NPU (ONNX Runtime QNN EP), one fixed-size model per source class.
  * Each model takes the video at its own size and hands back the same 2560x1440 picture.
- * Moved from PlayerActivity.Renderer: model order W8A8 QAT -> A16W8 -> fp16, compiled copy per chip and model content ([NpuCache]),
+ * Moved from PlayerActivity.Renderer: W8A8 model, compiled copy per chip and model content ([NpuCache]),
  * blank-frame speed test (> 55 ms = not used), at most two models kept in memory.
  * Threads: [load] runs on its own loader thread; sessions are handed over, used and closed on the render thread only.
- * A model with 8-bit output (tools/srq/u8_output.py, the W8A8 one CI ships) hands its planes to the presenter ([gpuPlanes]) or
- * converts them here through a 256-entry table; a float model (A16W8, fp16, older packs) is converted here as before.
+ * A model with 8-bit output (aib.out_scale / aib.out_zero in the file: the one the app ships) hands its planes to the presenter ([gpuPlanes]) or
+ * converts them here through a 256-entry table; a model with float output is converted here as before.
  *
  * @param render the render thread: the speed test runs there because it owns the shared output buffers
  * @param modelBytes loads a model by file name (app assets today; downloaded packs later), null if absent
@@ -54,11 +54,11 @@ class NpuEnhancer(
 
     inner class Bucket(override val width: Int, override val height: Int) : Enhancer.Slot {
         @Volatile var state = State.IDLE
-        var session: OrtSession? = null; var inBuf: FloatBuffer? = null; var inTensor: OnnxTensor? = null
+        var session: OrtSession? = null; var inBuf: ByteBuffer? = null; var inTensor: OnnxTensor? = null
         var backend = ""; var testMs = 0L; var lastUsed = 0L
         /** Set when this size is dropped while playing, for [retryDropped]. */
         val dropped = SrPolicy.Dropped()
-        /** The model family in use (SrPolicy.ModelFile.family: x4v3 or a ladder student), for the log and the per-film line. */
+        /** The model family in use (SrPolicy.ModelFile.family), for the log and the per-film line. */
         var family = ""
         /** The compiled copy's name ([NpuCache.fileName]): what [NpuWarm] keeps the model under when the player closes. */
         var key = ""
@@ -94,8 +94,7 @@ class NpuEnhancer(
     private var cur: Bucket? = null
     // a frame's pixels and planes on their way in, made for the model that runs (640x360 needs a quarter of the 1280x720 one)
     private var rgba = IntArray(0)
-    private var planes = FloatArray(0)
-    private val LUT = FloatArray(256) { it / 255f }
+    private var planes = ByteArray(0)
     // model output packed to RGBA8 on 4 cores: 4x less to upload than 3 float planes (44 MB -> 15 MB a frame) and the GPU filters it itself
     private val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
     private val tmp by lazy { Array(4) { Array(3) { FloatArray(OUT_W * 16) } } }
@@ -160,18 +159,15 @@ class NpuEnhancer(
         val e = env ?: return
         // the self-test measures what a film start costs without a model kept from the last film
         if (!useProfile) NpuWarm.drop("the self-test measures a cold start")
-        // a ladder student from the NPU pack first (SrPolicy.modelFiles), then x4v3: 8-bit QAT (no 4x4 squares, fastest: 25 ms at 360p
-        // on the S25 Ultra), 16-bit activations / 8-bit weights, the float model on the NPU (fp16). No CPU: seconds per frame. The APK
-        // ships only x4v3 640x360, and its float copy only when both quantized ones failed in CI (the other sizes and fp16 never passed
-        // the 55 ms gate on the phone); a missing file is skipped.
+        // one model per size (SrPolicy.modelFiles). No CPU: seconds per frame. The APK ships 640x360 only; a missing file is skipped.
         val tries = SrPolicy.modelFiles(b.width, b.height)
         for (m in tries) {
             val be = m.backend; val t = be.tag
             val bytes = modelBytes(m.file) ?: continue
             // and no other model of this size in its place: they run on the same NPU, and this film must play
             if (m.file in ModelGuard.stopped(ctx)) { log("[player] SR ${b.width}x${b.height} (${m.file}) not opened, it is stopped after a crash: GPU path"); b.state = State.STOPPED; return }
-            // compiled for this chip only (Snapdragon 888 and 8 Elite differ); a ladder student has its own name next to x4v3's
-            val tag = NpuCache.tag(t, b.width, b.height, Npu.SOC, m.cacheFamily)
+            // compiled for this chip only (Snapdragon 888 and 8 Elite differ)
+            val tag = NpuCache.tag(t, b.width, b.height, Npu.SOC, m.family)
             val ctxFile = java.io.File(ctx.filesDir, NpuCache.fileName(tag, bytes)) // named after the model's content: an update gets a new compiled copy
             // the same model kept open by the last film (plan 2.7): no 4 s open. It still runs the speed test, so an NPU that was reset
             // meanwhile shows there, and the model is then opened again below
@@ -206,8 +202,8 @@ class NpuEnhancer(
                 }
                 log("[player] SR ${b.width}x${b.height} session on $t (${m.file}) in ${openMs}ms (kept model: ${NpuWarm.missWhy()}), ${memory()}")
                 val quant = try { outQuant(s, bytes) } catch (x: Throwable) { s.close(); throw x }
-                val ib = ByteBuffer.allocateDirect(3 * b.width * b.height * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-                val tin = try { OnnxTensor.createTensor(e, ib, longArrayOf(1, 3, b.height.toLong(), b.width.toLong())) } catch (x: Throwable) { s.close(); throw x }
+                val ib = ByteBuffer.allocateDirect(3 * b.width * b.height).order(ByteOrder.nativeOrder())
+                val tin = try { OnnxTensor.createTensor(e, ib, longArrayOf(1, 3, b.height.toLong(), b.width.toLong()), OnnxJavaType.UINT8) } catch (x: Throwable) { s.close(); throw x }
                 if (tryModel(b, s, ib, tin, quant, m, ctxFile.name, mark!!)) return
             } catch (x: InterruptedException) { return // player closing: keep the compiled copy
             } catch (x: Throwable) { mark?.let { ModelGuard.end(ctx, it) }; log("[player] SR ${b.width}x${b.height} on $t failed: ${x.message?.take(200)}"); ctxFile.delete() }
@@ -224,7 +220,7 @@ class NpuEnhancer(
      * (A16W8, fp16), or a fresh open of a kept one, gets its turn. Throws InterruptedException when the player closes meanwhile.
      * [mark] ([ModelGuard]) ends with the model here, or goes to [b] with it.
      */
-    private fun tryModel(b: Bucket, s: OrtSession, ib: FloatBuffer, tin: OnnxTensor, quant: Pair<Float, Int>?, m: SrPolicy.ModelFile, key: String, mark: String): Boolean {
+    private fun tryModel(b: Bucket, s: OrtSession, ib: ByteBuffer, tin: OnnxTensor, quant: Pair<Float, Int>?, m: SrPolicy.ModelFile, key: String, mark: String): Boolean {
         val t = m.backend.tag
         fun drop() { try { s.close() } catch (x: Exception) { }; try { tin.close() } catch (x: Exception) { }; ModelGuard.end(ctx, mark) }
         if (closed) { drop(); return true } // the player closed while the model was compiling (it used to stay open: NPU memory held until the app died)
@@ -258,9 +254,9 @@ class NpuEnhancer(
         if (testMs == Long.MAX_VALUE) { drop(); return false }
         log("[player] SR ${b.width}x${b.height} test run on $t (${m.file}): ${testMs}ms per frame" + (quant?.let { ", 8-bit output (scale ${it.first}, zero ${it.second})" } ?: ""))
         // remembered in the device profile (fastest time kept), unless the phone is already warm: a hot phone measures slow.
-        // A ladder student under its own name (npu-w8a8-lite), so the profile shows which model ran
+        // Under the model's own name (npu-w8a8-lsdir): times of the model the app had before stay theirs
         if (ThermalWatch.now(ctx) < Governor.MODERATE)
-            try { DeviceProfiles.recordNeural(ctx, b.width, b.height, if (m.cacheFamily.isEmpty()) t else "$t-${m.cacheFamily}", testMs.toDouble()) } catch (x: Exception) { log("[player] SR time not kept: $x") }
+            try { DeviceProfiles.recordNeural(ctx, b.width, b.height, "$t-${m.family}", testMs.toDouble()) } catch (x: Exception) { log("[player] SR time not kept: $x") }
         if (testMs > SrPolicy.LOAD_TEST_MAX_MS) { // slower than a 24 fps movie needs: never stutter, a smaller model or the GPU path takes over
             drop(); b.testMs = testMs; b.state = State.SLOW; return true
         }
@@ -305,8 +301,9 @@ class NpuEnhancer(
     }
 
     /**
-     * Render thread. RGBA8 input (rows top-first) -> NCHW float planes -> NPU -> RGBA8 output in [out]'s buffer, or, for an 8-bit model when
-     * [gpuPlanes] is on, its planes as they came out (the presenter converts them; valid until the next run).
+     * Render thread. RGBA8 input (rows top-first) -> the frame's own numbers as three 8-bit planes ([Enhancer.Planes.split]) -> NPU -> RGBA8
+     * output in [out]'s buffer, or, for a model with 8-bit output when [gpuPlanes] is on, its planes as they came out (the presenter converts
+     * them; valid until the next run).
      */
     override fun run(slot: Enhancer.Slot, rgba: ByteBuffer, out: () -> ByteBuffer): Enhancer.Planes? {
         val bk = slot as Bucket
@@ -315,19 +312,11 @@ class NpuEnhancer(
         val t0 = System.nanoTime()
         // bulk copy into plain arrays first: per-pixel buffer calls cost ~10x more on every frame
         val inb = bk.inBuf!!; val px = bk.width * bk.height; rgba.rewind()
-        if (this.rgba.size != px) { this.rgba = IntArray(px); planes = FloatArray(3 * px) }
+        if (this.rgba.size != px) { this.rgba = IntArray(px); planes = ByteArray(3 * px) }
         rgba.asIntBuffer().get(this.rgba, 0, px); rgba.rewind()
         val src = this.rgba; val pl = planes; val little = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
         val t1 = System.nanoTime()
-        parallel(px) { _, lo, hi ->
-            for (i in lo until hi) {
-                val c = src[i]
-                val r = if (little) c and 255 else (c ushr 24) and 255
-                val g = (if (little) c ushr 8 else c ushr 16) and 255
-                val b = (if (little) c ushr 16 else c ushr 8) and 255
-                pl[i] = LUT[r]; pl[px + i] = LUT[g]; pl[2 * px + i] = LUT[b]
-            }
-        }
+        parallel(px) { _, lo, hi -> Enhancer.Planes.split(src, pl, px, lo, hi, little) }
         inb.position(0); inb.put(pl, 0, 3 * px); inb.position(0)
         // NPU inference into the pinned output buffer
         val t2 = System.nanoTime()
