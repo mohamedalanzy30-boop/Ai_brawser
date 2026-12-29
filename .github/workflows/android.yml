@@ -392,7 +392,7 @@ jobs:
   app-tour:
     if: ${{ !(inputs.no_emulator && github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 100 # 55 to 68 since the settings grew (more scrolling to each row); the slowest runner so far was cut off at 75 with every check passed (run 209)
+    timeout-minutes: 100 # 55 to 68 since the settings grew (more scrolling to each row); the slowest runner so far was cut off at 75, one check before the end and none failed (run 209)
     env:
       # for the action's emulator and for the ones the tour starts itself (app-tour.py: one for the films, one if the first dies).
       # swangle = OpenGL ES through ANGLE on SwiftShader's Vulkan. swiftshader_indirect, used until 2026-12-20, is deprecated since
