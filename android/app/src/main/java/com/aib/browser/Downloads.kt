@@ -64,7 +64,7 @@ internal fun MainActivity.saveDataUrl(url: String, disposition: String?) = Threa
         val (mime, bytes) = Saver.decodeDataUrl(url)
         val name = Saver.nameFor(android.webkit.URLUtil.guessFileName(null, disposition, mime).substringBeforeLast('.').ifBlank { "download" }, mime)
         val tg = Saver.create(this, name, mime)
-        tg.out.write(bytes)
+        try { tg.out.write(bytes) } catch (e: Exception) { Saver.finish(this, tg, false); throw e }
         val uri = Saver.finish(this, tg, true)
         ui.post { saved(tg, uri) }
     } catch (e: Exception) { ui.post { downloadFailed(e) } }

@@ -25,6 +25,28 @@ import android.widget.LinearLayout
 /* The page's browser side (WebChromeClient): titles, progress, fullscreen video, camera / microphone / location,
  * file uploads and new windows (pop-ups, target=_blank links, sign-in windows). */
 
+/** The files a picker answered with: several come in the ClipData, one in the data. */
+private fun Intent.pickedFiles(): List<Uri> {
+    val clip = clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } }.orEmpty()
+    return clip.ifEmpty { listOfNotNull(data) }
+}
+
+/**
+ * The picker's answer for a page's file button (null: nothing was chosen). The picker can be any app on the phone, and WebView reads
+ * what it names with the browser's own rights: a file: address could be the browser's cookies, so only content: ones (their provider
+ * decides who reads them) go to the page.
+ */
+internal fun MainActivity.filesPicked(answer: Intent?) {
+    val cb = fileCallback ?: return
+    fileCallback = null
+    val (ok, no) = answer?.pickedFiles().orEmpty().partition { it.scheme == "content" }
+    if (no.isNotEmpty()) {
+        ActionLog.problem(ActionLog.Kind.FAIL, "رفع ملف", "${no.size} من ${ok.size + no.size}: عنوان من تطبيق الملفات لا يبدأ بـcontent (${no.map { it.scheme }.distinct()})")
+        snack("لم يُرفع ملف: اختره من تطبيق ملفات آخر", "السبب") { showProblems() }
+    }
+    cb.onReceiveValue(ok.toTypedArray().ifEmpty { null })
+}
+
 /** Sign-in pages that must open as a real pop-up window (they talk back to the page that opened them). */
 private val authHosts = com.aib.browser.shield.TapGuard.AUTH_HOSTS
 
@@ -166,13 +188,13 @@ internal fun MainActivity.openInApp(url: String, w: WebView, gesture: Boolean) {
         if (proxy.wanted && it.scheme?.lowercase() !in offlineSchemes) {
             addLog("[AIB] app hand-off held: a proxy is wanted (${it.scheme})")
             if (fb != null) load(fb, w)
-            else if (gesture && w === web) snack("الوسيط يعمل: التطبيق الآخر لا يمر عبره وسيرى عنوانك الحقيقي", "فتح على أي حال") { try { startActivity(it) } catch (e: Exception) { } }
+            else if (gesture && w === web) snack("الوسيط يعمل: التطبيق الآخر لا يمر عبره وسيرى عنوانك الحقيقي", "فتح على أي حال") { try { startActivity(it) } catch (e: Exception) { snack("لا يوجد تطبيق على جوالك يفتح هذا الرابط") } }
             return
         }
         try { startActivity(it) } catch (e: android.content.ActivityNotFoundException) {
             if (fb != null) load(fb, w) else if (gesture && w === web) snack("لا يوجد تطبيق على جوالك يفتح هذا الرابط")
         }
-    } catch (e: Exception) { }
+    } catch (e: Exception) { addLog("[AIB] app link not opened: ${e.javaClass.simpleName}") } // (its message holds the whole link)
 }
 
 /** A real pop-up window (sign-in with Google/Apple/...): shown as a sheet, closes itself when the page calls window.close(). */

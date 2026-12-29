@@ -273,7 +273,7 @@ class FrameBridgeProbe(private val act: Activity, val web: WebView, private val 
             "neural" to neuralLabel,
             "display" to "display (proxy: GL texture upload + glFinish, off-screen; not composited)")
         val text = stats.report(header, labels, neuralNa ?: if (slot == null) "n/a" else null, if (stats.neural() == null) SR_BENCH_360 else null, notes)
-        try { java.io.File(act.filesDir, "framebridge.txt").writeText(text) } catch (e: Exception) { }
+        try { java.io.File(act.filesDir, "framebridge.txt").writeText(text) } catch (e: Exception) { android.util.Log.w("AIBFrameBridge", "report not kept: $e") }
         text.lines().forEach { android.util.Log.i(TAG, it) }
         android.util.Log.i(TAG, "FRAMEBRIDGE DONE")
         log("[framebridge] done: " + text.lines().firstOrNull { it.startsWith("verdict:") })

@@ -77,7 +77,7 @@ internal object ProxyNet {
     /** tests only: back to a fresh process (the selector and authenticator are the caller's to restore) */
     fun reset() { installed = false; gate.off(); testing.clear(); webAuth.reset(); listeners.clear() }
 
-    fun notifyListeners() { for (l in listeners) try { l() } catch (e: Exception) { } }
+    fun notifyListeners() { for (l in listeners) try { l() } catch (e: Exception) { android.util.Log.w("AIB", "[AIB] proxy state not shown: $e") } }
 
     /** Why the app's own connections (lists, playlist probes, the native player, NPU packs, the update check) are stopped now, in Arabic; null = they may go out. */
     fun appNote(): String? = when {

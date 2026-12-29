@@ -99,7 +99,7 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
     @android.webkit.JavascriptInterface fun blobEnd(key: String, ok: Boolean) {
         val j = a.blobJobs.remove(key) ?: return; val tg = j.target
         if (tg == null || !ok) { tg?.let { Saver.finish(a, it, false) }; a.ui.post { a.downloadFailed(null) }; return }
-        val uri = Saver.finish(a, tg, true)
+        val uri = try { Saver.finish(a, tg, true) } catch (e: Exception) { a.ui.post { a.downloadFailed(e) }; return }
         a.ui.post { a.saved(tg, uri) }
     }
     /** navigator.share() for sites (WebView has none): the phone's share sheet, where the person picks or cancels. The

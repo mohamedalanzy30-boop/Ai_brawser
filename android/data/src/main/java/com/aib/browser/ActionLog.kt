@@ -136,12 +136,16 @@ object ActionLog {
                 } catch (e: Exception) { } // a broken line (power cut while writing) is skipped
             }
             while (entries.size > MAX) entries.removeAt(0)
-        } catch (e: Exception) { }
+        } catch (e: Exception) { android.util.Log.w("AIB-actions", "problems log not read: $e") }
     }
+    private val saving = Any()
+    /** One at a time: a crash is written by the thread that crashed, while [io] may be writing the same file. */
     private fun save() {
         val f = file ?: return
-        val txt = synchronized(entries) { entries.joinToString("\n") { it.json() } }
-        try { val tmp = File(f.parentFile, f.name + ".tmp"); tmp.writeText(txt); if (!tmp.renameTo(f)) f.writeText(txt) } catch (e: Exception) { }
+        synchronized(saving) {
+            val txt = synchronized(entries) { entries.joinToString("\n") { it.json() } }
+            try { WholeFile.write(f, txt) } catch (e: Exception) { android.util.Log.w("AIB-actions", "problems log not saved: $e") }
+        }
     }
 
     private class CrashHandler(private val prev: Thread.UncaughtExceptionHandler?) : Thread.UncaughtExceptionHandler {
@@ -149,7 +153,7 @@ object ActionLog {
             try {
                 val by = recentAction(5_000)
                 problem(Kind.CRASH, by ?: "التطبيق", (if (by != null) "بعد الضغط على «$by»\n" else "") + "thread ${t.name}\n" + describe(e))
-            } catch (x: Throwable) { }
+            } catch (x: Throwable) { android.util.Log.w("AIB-actions", "crash not logged: $x") }
             app?.let { StartGuard.markCrash(it) }
             prev?.uncaughtException(t, e)
         }

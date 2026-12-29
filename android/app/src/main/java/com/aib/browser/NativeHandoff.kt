@@ -119,7 +119,7 @@ internal fun MainActivity.openNative(src: String, posSec: Double, durSec: Double
                 described.joinToString { "${if (it.master) "M" else "V"}${it.durationSec.toInt()}s" + if (it == pick) "*" else "" })
             ui.post { addLog(note) }
             cands.firstOrNull { it.url == pick?.url }
-        } catch (e: Exception) { null }
+        } catch (e: Exception) { addLog("[AIB] native player: the film's playlist was not picked: ${e.javaClass.simpleName}"); null }
         ui.post {
             picking = false
             if (web === from && docStartAt[from] == doc && !isDestroyed) launchNative(m ?: hls.last(), src, posSec)
@@ -149,7 +149,7 @@ internal fun MainActivity.fetchPlaylist(url: String, referer: String, ua: String
             out.toString("UTF-8")
         }
     } finally { c.disconnect() }
-} catch (e: Exception) { null }
+} catch (e: Exception) { addLog("[AIB] native player: a playlist was not read: ${e.javaClass.simpleName}"); null } // (its message names the host)
 
 internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
     if (playerOpen()) return // one film at a time (nativeAllowed)

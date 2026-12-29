@@ -62,7 +62,8 @@ object DeviceProfiles {
     }
 
     private fun save(ctx: Context, p: DeviceProfile) {
-        try { val t = File(ctx.filesDir, "$FILE.tmp"); t.writeText(p.encode()); t.renameTo(File(ctx.filesDir, FILE)) } catch (e: Exception) { }
+        try { val t = File(ctx.filesDir, "$FILE.tmp"); t.writeText(p.encode()); java.nio.file.Files.move(t.toPath(), File(ctx.filesDir, FILE).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+        catch (e: Exception) { android.util.Log.w("AIB", "[player] device profile not kept: $e") } // measured again next time
     }
 
     @Synchronized private fun update(ctx: Context, f: (DeviceProfile) -> DeviceProfile) {

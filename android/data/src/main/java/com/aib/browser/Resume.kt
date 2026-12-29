@@ -6,7 +6,12 @@ import org.json.JSONObject
 /** "Continue watching": last position of each movie, keyed by the page it was opened from. Stored on the phone only. */
 object Resume {
     private fun prefs(c: Context) = c.getSharedPreferences("resume", Context.MODE_PRIVATE)
-    private fun all(c: Context): JSONObject = try { JSONObject(prefs(c).getString("items", "{}")!!) } catch (e: Exception) { JSONObject() }
+    private fun all(c: Context): JSONObject {
+        val s = prefs(c).getString("items", null) ?: return JSONObject()
+        return try { JSONObject(s) } catch (e: org.json.JSONException) {
+            ActionLog.problem(ActionLog.Kind.FAIL, "فتح «أكمل المشاهدة»", "ليس JSON سليماً (${s.length} حرف)"); JSONObject()
+        }
+    }
 
     /** One entry per film page for both players (the native one and the site's own): a #fragment (#t=..., #player) is not another film. */
     fun key(page: String) = page.substringBefore('#')

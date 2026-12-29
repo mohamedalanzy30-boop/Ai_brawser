@@ -260,7 +260,7 @@ class NpuEnhancer(
         // remembered in the device profile (fastest time kept), unless the phone is already warm: a hot phone measures slow.
         // A ladder student under its own name (npu-w8a8-lite), so the profile shows which model ran
         if (ThermalWatch.now(ctx) < Governor.MODERATE)
-            try { DeviceProfiles.recordNeural(ctx, b.width, b.height, if (m.cacheFamily.isEmpty()) t else "$t-${m.cacheFamily}", testMs.toDouble()) } catch (x: Exception) { }
+            try { DeviceProfiles.recordNeural(ctx, b.width, b.height, if (m.cacheFamily.isEmpty()) t else "$t-${m.cacheFamily}", testMs.toDouble()) } catch (x: Exception) { log("[player] SR time not kept: $x") }
         if (testMs > SrPolicy.LOAD_TEST_MAX_MS) { // slower than a 24 fps movie needs: never stutter, a smaller model or the GPU path takes over
             drop(); b.testMs = testMs; b.state = State.SLOW; return true
         }

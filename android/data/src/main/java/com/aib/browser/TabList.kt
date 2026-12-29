@@ -71,13 +71,14 @@ class TabList(tabs: List<TabInfo> = emptyList(), current: Int = 0) {
     }
 
     companion object {
-        fun fromJson(s: String?): TabList? {
+        /** Null: none saved. [damaged] is told when there is a list that cannot be read. */
+        fun fromJson(s: String?, damaged: (Exception) -> Unit = {}): TabList? {
             if (s.isNullOrBlank()) return null
             return try {
                 val o = JSONObject(s); val a = o.getJSONArray("tabs")
                 val list = (0 until a.length()).map { i -> a.getJSONObject(i).let { TabInfo(it.getLong("id"), it.optString("u"), it.optString("t"), it.optLong("d")) } }
                 if (list.isEmpty()) null else TabList(list, o.optInt("cur", 0))
-            } catch (e: Exception) { null }
+            } catch (e: Exception) { damaged(e); null }
         }
 
         /**

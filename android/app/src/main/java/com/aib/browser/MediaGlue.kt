@@ -47,7 +47,7 @@ object MediaGlue {
             // a model that killed the app is stopped now, so Settings say so before the next film (which asks again: ModelGuard)
             try { for (f in ModelGuard.check(app)) ActionLog.problem(ActionLog.Kind.FALLBACK, "رفع الدقة بالمعالج العصبي", "$STOPPED_WHY\n$f") }
             catch (e: Throwable) { android.util.Log.w("AIB", "[player] stopped models: $e") }
-            try { Packs.cleanStale(app); DeviceProfiles.current(app) } catch (e: Throwable) { }
+            try { Packs.cleanStale(app); DeviceProfiles.current(app) } catch (e: Throwable) { android.util.Log.w("AIB", "[player] device profile: $e") }
         }.start()
     }
     const val STOPPED_WHY = "أُغلق التطبيق بعطل في كود أصلي والنموذج العصبي يعمل. أُوقف هذا النموذج حتى التحديث القادم، والفيلم يعمل بتحسين كرت الشاشة (الإعدادات > المعالج العصبي لإعادته)"
@@ -55,7 +55,7 @@ object MediaGlue {
     /** The page engine asked WebView for a WebGPU adapter. */
     private val webGpuSent = java.util.concurrent.atomic.AtomicBoolean()
     /** Once per process: every frame of every page can call this through the bridge, so one answer is kept and the rest dropped. */
-    fun webGpu(ctx: Context, ok: Boolean) { if (!webGpuSent.compareAndSet(false, true)) return; val app = ctx.applicationContext; Thread { try { DeviceProfiles.setWebGpu(app, ok) } catch (e: Throwable) { } }.start() }
+    fun webGpu(ctx: Context, ok: Boolean) { if (!webGpuSent.compareAndSet(false, true)) return; val app = ctx.applicationContext; Thread { try { DeviceProfiles.setWebGpu(app, ok) } catch (e: Throwable) { android.util.Log.w("AIB", "[AIB] WebGPU answer not kept: $e") } }.start() }
 
     /** Data saver: the saved device profile measured 360p neural SR within the 24 fps budget (DeviceProfile.realtime). */
     fun realtime360(ctx: Context): Boolean = try { DeviceProfiles.current(ctx).realtime(640, 360) } catch (e: Throwable) { false }

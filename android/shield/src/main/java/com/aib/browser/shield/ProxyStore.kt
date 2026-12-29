@@ -66,7 +66,7 @@ class ProxyStore(ctx: Context, private val box: SecretBox = KeystoreBox()) {
 
     /** [config] null = the slot is empty; [passwordLost] = a password was stored but cannot be read now (the config has none) */
     class Slot(val config: ProxyConfig?, val passwordLost: Boolean)
-    enum class Saved { OK, PASSWORD_NOT_SAVED }
+    enum class Saved { OK, PASSWORD_NOT_SAVED, NOT_SAVED }
 
     /** 0 = off, 1..2 = the slot in use */
     var active: Int
@@ -88,8 +88,7 @@ class ProxyStore(ctx: Context, private val box: SecretBox = KeystoreBox()) {
         if (c.password.isNotEmpty() && sealed == null) return Saved.PASSWORD_NOT_SAVED
         val e = p.edit().putString("s${c.slot}", c.encodePublic())
         if (sealed == null) e.remove("pw${c.slot}") else e.putString("pw${c.slot}", sealed)
-        e.commit()
-        return Saved.OK
+        return if (e.commit()) Saved.OK else Saved.NOT_SAVED // (it would be gone after the app closes, without a word)
     }
 
     fun clear(n: Int) { p.edit().remove("s$n").remove("pw$n").commit(); if (active == n) active = 0 }

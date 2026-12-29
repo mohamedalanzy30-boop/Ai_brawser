@@ -33,7 +33,7 @@ internal fun MainActivity.clearExitData(then: (() -> Unit)? = null) {
 internal fun MainActivity.forgetTabs() {
     File(filesDir, "tabs.json").delete(); File(filesDir, "tabs.json.tmp").delete() // (the paths MainActivity gives TabManager)
     File(filesDir, "tabs").listFiles()?.forEach { it.delete() }
-    sessFile.delete()
+    sessFile.delete(); File(sessFile.path + ".tmp").delete()
     prefs.edit().remove("sessUrl").remove("sessTab").remove("sessSeek").remove("restoreUrl").apply()
 }
 

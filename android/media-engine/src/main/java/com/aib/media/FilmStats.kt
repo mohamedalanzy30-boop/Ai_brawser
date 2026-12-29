@@ -115,14 +115,14 @@ class FilmStats {
         const val MIN_FRAMES = 24
         const val KEEP = 50
 
-        /** Adds [line] (with the time in front) to [file], keeping its last [keep] lines. */
-        fun append(file: File, line: String, at: Long = System.currentTimeMillis(), keep: Int = KEEP) {
+        /** Adds [line] (with the time in front) to [file], keeping its last [keep] lines. Two films can end at once (one closing as the next opens). */
+        @Synchronized fun append(file: File, line: String, at: Long = System.currentTimeMillis(), keep: Int = KEEP) {
             val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(java.util.Date(at))
-            val old = try { if (file.exists()) file.readLines() else emptyList() } catch (e: Exception) { emptyList() }
+            val old = if (file.exists()) file.readLines() else emptyList()
             val all = (old + "$stamp $line").takeLast(keep)
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(all.joinToString("\n", postfix = "\n"))
-            if (!tmp.renameTo(file)) { file.writeText(all.joinToString("\n", postfix = "\n")); tmp.delete() }
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
     }
 }

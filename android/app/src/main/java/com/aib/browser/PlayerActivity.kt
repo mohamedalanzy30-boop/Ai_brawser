@@ -517,7 +517,7 @@ class PlayerActivity : Activity() {
                     if (out10) r.onSettled = { prefs.edit().putBoolean(MediaGlue.PREF_OUT10_TRY, false).apply() }
                     // one line per run for the phone report (files/films.txt, last 50), written on the render thread as it stops
                     val films = java.io.File(filesDir, "films.txt"); val tag = if (selfTest) "selftest " else ""
-                    r.onRunEnd = { line -> try { com.aib.media.FilmStats.append(films, tag + line) } catch (e: Exception) { } }
+                    r.onRunEnd = { line -> try { com.aib.media.FilmStats.append(films, tag + line) } catch (e: Exception) { addLog("[player] run not kept for the report: $e") } }
                     // the browser's settings: denoise and per-scene tone, which the page used to apply to videos itself
                     if (enhance) r.finish = com.aib.media.Finish(prefs.getFloat("denoise", 0.35f).coerceIn(0f, 0.6f), prefs.getBoolean("tone", true))
                     if ((enhance || fxPicked) && !selfTest) r.filters = MediaGlue.filters(prefs)
@@ -692,7 +692,7 @@ class PlayerActivity : Activity() {
         hdrDirect = true
         aiBtn.visibility = View.GONE; fxBtn.visibility = View.GONE
         addLog(if (hdr) "[player] HDR video: direct output (AI upscaling not needed for HDR sources)" else "[player] direct output: the render pipeline could not start")
-        if (hdr && displayHdr()) try { window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_HDR } catch (e: Exception) { } // an SDR screen: the system tone-maps
+        if (hdr && displayHdr()) try { window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_HDR } catch (e: Exception) { addLog("[player] HDR screen mode refused: $e") } // an SDR screen: the system tone-maps
         directView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) { player.setVideoSurfaceHolder(h); renderer?.stop(); renderer = null; surfaceView.visibility = View.GONE; say(label) }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
@@ -868,7 +868,7 @@ class PlayerActivity : Activity() {
         val vs = player.videoSize
         val r = if (vs.width > 0 && vs.height > 0) (vs.width * vs.pixelWidthHeightRatio / vs.height).coerceIn(0.42f, 2.39f) else 16f / 9f
         enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational((r * 1000).toInt(), 1000)).build())
-    } catch (e: Exception) { false }
+    } catch (e: Exception) { addLog("[player] small window refused: $e"); false }
     override fun onPictureInPictureModeChanged(inPip: Boolean, c: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, c)
         // back to full screen: the buttons come up and go down again by themselves (they stayed until a tap)
@@ -920,7 +920,7 @@ class PlayerActivity : Activity() {
         if (fxTimes.isNotEmpty()) notes.add(fxTimes)
         synchronized(log) { log.filter { it.startsWith("[player] SR ") }.takeLast(8) }.forEach { notes.add(it) }
         val text = (stats ?: SelfTestStats()).report(header, notes)
-        try { java.io.File(filesDir, "selftest.txt").writeText(text) } catch (e: Exception) { }
+        try { java.io.File(filesDir, "selftest.txt").writeText(text) } catch (e: Exception) { addLog("[player] self test not kept for the report: $e") }
         text.lines().forEach { android.util.Log.i(SELFTEST_TAG, it) }
         android.util.Log.i(SELFTEST_TAG, "SELFTEST DONE")
         addLog("[selftest] done: " + text.lines().firstOrNull { it.startsWith("path:") })

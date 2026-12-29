@@ -61,6 +61,17 @@ class FilmStatsTest {
         } finally { dir.deleteRecursively() }
     }
 
+    /** a film closing as the next one opens: each writes its line on its own thread */
+    @Test fun runsEndingTogetherAreAllKept() {
+        val dir = Files.createTempDirectory("films").toFile()
+        try {
+            val f = File(dir, "films.txt"); val failed = java.util.concurrent.atomic.AtomicReference<Throwable>()
+            (0 until 5).map { t -> Thread { try { for (i in 0 until 10) FilmStats.append(f, "run $t.$i", at = 0L) } catch (e: Throwable) { failed.set(e) } }.apply { start() } }.forEach { it.join() }
+            assertEquals(null, failed.get())
+            assertEquals(50, f.readLines().map { it.substringAfterLast(' ') }.toSet().size)
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun batteryFromTheBroadcastExtras() {
         assertEquals(FilmStats.Battery(83, false), FilmStats.Battery.of(83, 100, 0))
         assertEquals("level out of another scale, rounded", FilmStats.Battery(71, true), FilmStats.Battery.of(142, 200, 2))
