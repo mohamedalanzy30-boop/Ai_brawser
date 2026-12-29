@@ -94,7 +94,6 @@ android {
             // not debuggable (default), R8 shrinking + obfuscation; keep rules for ORT / QNN come from :media-engine's consumer rules
             isMinifyEnabled = true
             isShrinkResources = true
-            optimization { keepRules { ignoreFrom("androidx.media3:media3-exoplayer") } }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") // null = unsigned (no fallback to the debug key)
         }

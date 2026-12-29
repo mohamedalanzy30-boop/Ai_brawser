@@ -16,6 +16,8 @@
 # DefaultExtractorsFactory loads the FLAC / MIDI extension extractors, DefaultMediaSourceFactory the DASH / HLS / SS / RTSP factories.
 -keepclassmembers class androidx.media3.decoder.**.*Renderer { <init>(...); }
 -keepclassmembers class androidx.media3.decoder.**.*Extractor { <init>(...); }
+-keepclassmembers class androidx.media3.exoplayer.dash.DashMediaSource$Factory { <init>(...); }
+-keepclassmembers class androidx.media3.exoplayer.hls.HlsMediaSource$Factory { <init>(...); }
 -keepclassmembers class androidx.media3.exoplayer.smoothstreaming.SsMediaSource$Factory { <init>(...); }
 -keepclassmembers class androidx.media3.exoplayer.rtsp.RtspMediaSource$Factory { <init>(...); }
 -keepclassmembers class androidx.media3.extractor.flac.FlacExtractor { <init>(...); }

@@ -104,7 +104,7 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
     }
     /** navigator.share() for sites (WebView has none): the phone's share sheet, where the person picks or cancels. The
      *  app's stand-in (SHARE_JS) calls only during a user gesture, read with the getter it took at document start. */
-    fun share(title: String, text: String, url: String, nonce: String) {
+    @android.webkit.JavascriptInterface fun share(title: String, text: String, url: String, nonce: String) {
         val now = android.os.SystemClock.uptimeMillis()
         if (!ours(nonce) || !front() || now - a.lastShare < 2_000) return // one sheet at a time; background tabs cannot pop it up
         a.lastShare = now
