@@ -168,6 +168,17 @@ class PipelineTest {
         } finally { up.countDown(); CpuNpu.starting = null }
     }
 
+    /** ONNX Runtime can come up while a frame is being drawn: the answer about that frame stays the one its model was picked with */
+    @Test fun aNeuralPathThatStartsInTheMiddleOfAFrameLeavesItUndecided() {
+        val up = java.util.concurrent.CountDownLatch(1); CpuNpu.starting = up
+        try {
+            open(); val e = p.enhancer
+            assertEquals(null, e.select(640f, 360f)); up.countDown(); assertTrue(until { e.available }); Thread.sleep(200)
+            assertTrue("this frame was drawn without its model, and with the filters", e.undecided(640f, 360f))
+            assertTrue("the next one has its model", e.select(640f, 360f) != null)
+        } finally { up.countDown(); CpuNpu.starting = null }
+    }
+
     /** a picture in between: two for every frame of the decoder, and the frame itself last */
     @Test fun smoothMotionDrawsTwoForOne() {
         open(); p.aiWanted = false; p.setVideoSize(1280, 720, 1f); p.filters = Filters(smooth = true)
