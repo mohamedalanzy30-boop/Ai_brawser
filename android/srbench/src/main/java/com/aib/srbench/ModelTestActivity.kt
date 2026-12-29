@@ -41,7 +41,7 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
         const val SETTLE_S = 10 // the battery gauge follows a change of load only after some seconds
         const val DIR = "models"
         /** The models worth a battery test (80 s each); the others are there for their time. */
-        val BATTERY = setOf("today", "film_x2", "lsdir", "efrlfn", "lsdir540_1080")
+        val BATTERY = setOf("today", "lsdir", "lsdir540_1080")
     }
 
     private class Model(val file: String) {
