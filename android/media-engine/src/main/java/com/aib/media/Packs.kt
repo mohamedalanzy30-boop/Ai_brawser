@@ -26,7 +26,7 @@ object Packs {
     fun installed(ctx: Context, htp: Int): PackCatalog.Pack? = forHtp(htp)?.takeIf { PackInstaller.installed(dir(ctx, htp), it.sha256) }
 
     /** Pack for this phone (its HTP version from [DeviceProfiles]), or null. */
-    fun active(ctx: Context): PackCatalog.Pack? = if (!enabled) null else installed(ctx, DeviceProfiles.htp(ctx))
+    fun active(ctx: Context): PackCatalog.Pack? = if (!enabled) null else installed(ctx, DeviceProfiles.htp())
 
     /** Packs left from an older build (another list) take ~100 MB each: removed. */
     fun cleanStale(ctx: Context) {
@@ -46,7 +46,7 @@ object Packs {
     /** A video model by file name: from the installed pack when there is one, else from the APK's assets (as before). */
     fun modelBytes(ctx: Context, name: String): ByteArray? {
         // an unreadable pack file must not take the player down: the model inside the APK (if any) is the next choice
-        try { active(ctx)?.let { p -> File(dir(ctx, p.htp), "model/$name").takeIf { it.isFile }?.let { return it.readBytes() } } } catch (x: Exception) { }
+        try { active(ctx)?.let { p -> File(dir(ctx, p.htp), "model/$name").takeIf { it.isFile }?.let { return it.readBytes() } } } catch (x: Exception) { android.util.Log.w("AIB", "[player] pack model $name not read: $x") }
         return try { ctx.assets.open("model/$name").use { it.readBytes() } } catch (x: Exception) { null }
     }
 }

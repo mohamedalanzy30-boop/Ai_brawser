@@ -23,15 +23,20 @@ object NpuCache {
      */
     fun key(model: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(model).take(8).joinToString("") { "%02x".format(it.toInt() and 255) }
 
-    /** The compiled copy of [model] under [tag]. */
-    fun fileName(tag: String, model: ByteArray) = "$tag${key(model)}.onnx"
+    /** Free space a compiled copy is written with. On a full phone ONNX Runtime cannot write it and then refuses the model itself, so the
+     *  neural path was gone until something was deleted; opened without a copy it only compiles again for the next film. */
+    const val ROOM = 64L shl 20
 
-    /** A file of the same model, backend and chip other than [keep]: the compiled copy of an older model, or a .bin an older app version wrote. */
+    /** The compiled copy of [model] under [tag], made by [runtime]. */
+    fun fileName(tag: String, model: ByteArray, runtime: String = Npu.RUNTIME) = "$tag${key(model)}_$runtime.onnx"
+
+    /** A file of the same model, backend and chip other than [keep]: the compiled copy of an older model or runtime, or a .bin an older app version wrote. */
     fun stale(name: String, tag: String, keep: String) = name.startsWith(tag) && name != keep
 
     /**
      * Left by older app versions or another phone, removed when the player starts: copies compiled for another chip (restored from a
-     * backup) or before the chip was in the name, and the separate .bin files ONNX Runtime wrote before the graph was embedded in the copy.
+     * backup) or before the chip was in the name, those another ONNX Runtime or QNN made (every size, not only the one that plays), and the
+     * separate .bin files ONNX Runtime wrote before the graph was embedded in the copy.
      */
-    fun foreign(name: String, soc: String) = name.startsWith(PREFIX) && (!name.contains("_${soc}_") || name.endsWith(".bin"))
+    fun foreign(name: String, soc: String) = name.startsWith(PREFIX) && (!name.contains("_${soc}_") || !name.endsWith("_${Npu.RUNTIME}.onnx"))
 }

@@ -44,6 +44,8 @@ class SrPolicyTest {
         assertEquals(3, pick(960f, 540f, st))
         assertEquals(3, pick(1280f, 720f, st)) // 720p model slow: the 660p one, shrunk 8 %
         assertEquals(-1, pick(640f, 360f, sizes.map { State.SLOW }))
+        // stopped after a crash: the film stays on the GPU, no larger model is opened on the same NPU for it
+        assertEquals(0, pick(640f, 360f, idle().toMutableList().also { it[0] = State.STOPPED }))
     }
 
     @Test fun fitRectKeepsAspect() {
@@ -191,6 +193,15 @@ class SrPolicyTest {
         assertEquals(6, dropped) // the 6th frame over budget starts the clock, the next one (over 4x the budget) drops it
     }
 
+    /** A 480p film with only the 640x360 model on the phone (the normal APK): every size that fits failed to load, 640x360 is too small. */
+    @Test fun smallFilmWithoutAModelIsNotCalledHighResolution() {
+        val states = SrPolicy.SIZES.map { (w, _) -> if (w == 640) State.IDLE else State.FAILED }
+        assertEquals(-1, SrPolicy.pick(SrPolicy.SIZES, states, 854f, 480f))
+        assertEquals("854×480  العصبي غير متاح لهذا الحجم → تحسين GPU", SrPolicy.statusText(854, 480, true, null, null, "", false, 0.0))
+        // a wide 720p film is still high resolution, though it has fewer than 720 rows
+        assertEquals("1280×534  مصدر عالي الدقة → تحسين GPU", SrPolicy.statusText(1280, 534, true, null, null, "", false, 0.0))
+    }
+
     @Test fun statusLines() {
         assertEquals("640×360  AI مطفأ", SrPolicy.statusText(640, 360, false, null, null, "", false, 0.0))
         assertEquals("1920×1080  مصدر عالي الدقة → تحسين GPU", SrPolicy.statusText(1920, 1080, true, null, null, "", false, 0.0))
@@ -201,6 +212,7 @@ class SrPolicyTest {
         assertEquals("640×360  العصبي أبطأ من الفيديو على هذا الحجم → تحسين GPU", SrPolicy.statusText(640, 360, true, null, null, "", true, 0.0))
         assertEquals("✨ 640×360 → 1440p عصبي (NPU 8bit 640×360)  25ms", SrPolicy.statusText(640, 360, true, 640 to 360, State.READY, "NPU 8bit", false, 25.4))
         assertEquals("640×360  تجهيز النموذج العصبي 640×360…", SrPolicy.statusText(640, 360, true, 640 to 360, State.LOADING, "", false, 0.0))
+        assertEquals("640×360  النموذج العصبي موقوف بعد عطل → تحسين GPU", SrPolicy.statusText(640, 360, true, 640 to 360, State.STOPPED, "", false, 0.0))
     }
 
     @Test fun backendLabelsMatchTheStatusLine() {

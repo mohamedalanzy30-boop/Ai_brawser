@@ -60,6 +60,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         a.proxy.block(request, view)?.let { return it } // fail closed: a wanted proxy that is not in force means no page goes out (explanation page instead)
         val u = request.url
+        if (request.isForMainFrame) a.askedAt[view] = android.os.SystemClock.uptimeMillis() // what comes after it is the new page's (pageBegan)
         // the adult filter for pages that never ask shouldOverrideUrlLoading (typed, history, links from other apps, restored
         // pages); right after a cold start it waits for the list (this is WebView's network thread, at most 3 s)
         if (request.isForMainFrame && a.adultOn) {
@@ -162,8 +163,9 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         // the page engine died (out of memory or a crash): reopen the same page in a fresh screen instead of staying blank
         // a page that kills the renderer again right after a restore is not reopened (no endless crash loop)
         val again = System.currentTimeMillis() - a.prefs.getLong("restoreAt", 0) < 15_000
-        // (a private tab's page is not reopened: it would come back as an ordinary tab; the private tabs close with the old screen)
-        a.prefs.edit().putString("restoreUrl", if (again || a.isPrivate(view)) StartPage.URL else (view.url ?: StartPage.URL)).putLong("restoreAt", System.currentTimeMillis()).apply()
+        // (a private tab's page is not reopened: it would come back as an ordinary tab; the private tabs close with the old screen,
+        // and the ordinary tab that takes its place comes back as it was: nothing is loaded over it)
+        a.prefs.edit().apply { if (a.isPrivate(view)) remove("restoreUrl") else putString("restoreUrl", if (again) StartPage.URL else (view.url ?: StartPage.URL)) }.putLong("restoreAt", System.currentTimeMillis()).apply()
         a.ui.post { a.recreate() }
         return true
     }
@@ -198,18 +200,18 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
     }
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         val host = Uri.parse(url).host ?: if (url.startsWith("blob:")) TapGuard.hostOf(url) else null // (a blob: page belongs to the site that made it: it must not look like a new site, which forgets the film and the page)
-        a.docStartAt[view] = android.os.SystemClock.uptimeMillis() // a new document: its own film, its own taps (TapGate.kt)
+        a.pageBegan(view) // a new document: its own film (NativeHandoff.kt), its own taps (TapGate.kt)
         a.afterError.remove(view) // (the failed page's own start came before its error)
         if (view === a.web) { a.htmlAsFiles = 0; a.errorPageFor = if (a.errorLoading) url else null; a.errorLoading = false; a.hideFind() }
         a.applySite(view, host)
         a.fileAccessFor(view, url) // files only for a saved page (WebView reads it when the load goes out: set before it too, where that is ours)
         if (view !== a.web) { // a background tab: its own videos, nothing on screen changes
-            if (a.site(host) != a.site(a.tabs.hostOf(view))) { a.mediaOf(view).clear(); a.subsOf(view).clear() }
+            if (a.site(host) != a.site(a.tabs.hostOf(view))) a.leftSite(view)
             a.tabs.setHost(view, host)
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) a.injectFallback(view)
             return
         }
-        if (a.site(host) != a.site(a.pageHost)) { a.videoPlaying = false; a.media.clear(); a.subs.clear(); a.keepScreenOn(false) }
+        if (a.site(host) != a.site(a.pageHost)) { a.videoPlaying = false; a.leftSite(view); a.keepScreenOn(false); a.updateGlass() }
         a.pageHost = host; a.tabs.setHost(view, host)
         // a new document: until its address is known (doUpdateVisitedHistory / onPageFinished) no film position is saved under the old one
         if (url != a.pageUrl) a.pageUrl = null
@@ -218,6 +220,13 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) a.injectFallback(view)
         a.ui.removeCallbacks(a.loadTimeout)
         ActionLog.recentAction(3_000)?.let { a.loadBy = it; a.loadHost = a.logUrl(view, host); a.ui.postDelayed(a.loadTimeout, 45_000) } // only loads a button started
+    }
+    /** The new document is on screen: whatever played in the one before is gone and can no longer say so (a film of the new one
+     *  reports itself every 1.5 s). Without this a link to another page of the same site left the screen held on, Home shrinking
+     *  a page without a film into a small window, and no live glass. */
+    override fun onPageCommitVisible(view: WebView, url: String) {
+        if (view !== a.web || !a.videoPlaying) return
+        a.videoPlaying = false; a.keepScreenOn(false); a.updatePipParams(); a.updateGlass()
     }
     override fun onPageFinished(view: WebView, url: String) {
         a.tabs.note(view, url, view.title)

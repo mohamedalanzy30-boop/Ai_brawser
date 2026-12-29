@@ -9,6 +9,7 @@ android {
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21) } }
 
 dependencies {
+    // a new version of either goes into Npu.RUNTIME too (NpuCacheTest), so compiled models are made again
     // neural super-resolution on the Snapdragon NPU (QNN execution provider, bundles the Qualcomm runtime)
     api("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0") // newest Android build of ONNX Runtime QNN
     // newest Qualcomm QNN runtime (NPU driver libraries); ONNX Runtime 1.29 itself only asks for 2.42

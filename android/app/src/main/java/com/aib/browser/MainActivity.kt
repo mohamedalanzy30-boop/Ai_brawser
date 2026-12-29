@@ -58,16 +58,27 @@ class MainActivity : Activity() {
     internal lateinit var web: WebView
     internal lateinit var tabs: TabManager
     internal lateinit var tabBtn: TextView
-    internal lateinit var starBtn: ImageView
+    internal lateinit var tabsBox: FrameLayout
     /** the bar's buttons exist (only this class can ask a lateinit property: TabActions) */
     internal val tabBtnReady get() = ::tabBtn.isInitialized
-    internal val starBtnReady get() = ::starBtn.isInitialized
     internal lateinit var siteBtn: ImageView
     internal lateinit var refresher: SwipeRefreshLayout
     internal lateinit var content: FrameLayout
     internal lateinit var bottomBar: LinearLayout
     internal lateinit var column: LinearLayout
-    /** Glass look only: the small floating address capsule shown while the bar is tucked away. */
+    /** the page under the bar, the glass over it, and the bar's drops (AddressBar.kt) */
+    internal lateinit var stage: GlassStage
+    internal lateinit var glass: GlassLayer
+    internal lateinit var pillDrop: Drop
+    internal lateinit var aiDrop: Drop
+    internal var sideDrops = emptyList<Drop>()
+    /** the page behind the bar is light: light glass, dark writing */
+    internal var barLite = false
+    internal val pageLook = Runnable { readPageBehindBar() }
+    /** battery saver turned on or off while the browser is up (the quick settings do not pause it): the live glass follows */
+    internal val saverChanged = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = updateGlass() }
+    internal val barGone = Runnable { if (barCollapsed) bottomBar.visibility = View.INVISIBLE }
+    /** the small address capsule shown while the bar is tucked away */
     internal var miniBar: TextView? = null
     internal var barCollapsed = false
     internal var insetBottom = 0
@@ -85,7 +96,7 @@ class MainActivity : Activity() {
     internal lateinit var urlEdit: EditText
     internal lateinit var progress: ProgressBar
     internal lateinit var backBtn: ImageView
-    internal lateinit var fwdBtn: ImageView
+    internal lateinit var reloadBtn: ImageView
     internal lateinit var aiBtn: ImageView
     internal lateinit var clearBtn: ImageView
     internal var customView: View? = null
@@ -127,7 +138,7 @@ class MainActivity : Activity() {
         "enabled" to true, "neural" to true, "tone" to true, "images" to true,
         "autoNative" to true, "gestures" to false, "brightness" to false,
         "adblock" to true, "popups" to true, "blockNotice" to false, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
-        "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false,
+        "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false, "liveGlass" to true,
         "clearHistoryOnExit" to false, "clearTabsOnExit" to false, "clearResumeOnExit" to false, // «مسح عند الخروج» (ExitClear.kt; clearOnExit: site data)
         "updateCheck" to true // once a day: is a newer `latest` build published? (UpdateCheck.kt; Settings > حول)
     )
@@ -173,6 +184,7 @@ class MainActivity : Activity() {
     internal val adultReady = java.util.concurrent.CountDownLatch(1)
     /** Same for the ad list (320k hosts, read after the adult one): requests of a page with ad blocking on wait for it (awaitAdList, at most 3 s from [adListUntil]). */
     internal val adsReady = java.util.concurrent.CountDownLatch(1)
+    internal val adsLate = java.util.concurrent.atomic.AtomicBoolean()
     @Volatile internal var adListUntil = 0L // System.nanoTime() after which nobody waits for the ad list any more
     /** Click-hijack rules and what pages reported (TapGuard / TapGate.kt). */
     internal val tapGuard = com.aib.browser.shield.TapGuard { android.os.SystemClock.uptimeMillis() }
@@ -192,11 +204,13 @@ class MainActivity : Activity() {
      * replace: window, top and location (every member of Location is unforgeable, the list's items too).
      */
     private val NONCE_JS = """(function(w,l){try{var t=w.top===w,p=t||l.ancestorOrigins[0];return t||typeof p==='string'&&p!=='null'&&l.protocol!=='about:'&&p!==l.origin?'$tapNonce':''}catch(e){return''}})(window,location)"""
-    /** Per tab (UI thread): when its current document started (uptime ms), and when a script after a tap that was not on a link started the chain it is in (TapGate.kt). */
-    internal val docStartAt = java.util.WeakHashMap<WebView, Long>()
+    /** Per tab (written on the UI thread): when its current document started (uptime ms), and when a script after a tap that was not on a link started the chain it is in (TapGate.kt). */
+    internal val docStartAt: MutableMap<WebView, Long> = java.util.Collections.synchronizedMap(java.util.WeakHashMap())
     internal val suspectAt = java.util.WeakHashMap<WebView, Long>()
-    /** When each tab last loaded a film (a playlist or video file: noteMedia, any thread), and when the page on screen last said a film plays. */
-    internal val mediaAt = java.util.concurrent.ConcurrentHashMap<WebView, Long>()
+    /** Per tab: when its next page was asked for (any thread), and from when on a request is its present page's own (pageBegan). */
+    internal val askedAt = java.util.concurrent.ConcurrentHashMap<WebView, Long>()
+    internal val ownAt = java.util.concurrent.ConcurrentHashMap<WebView, Long>()
+    /** When the page on screen last said a film plays. */
     @Volatile internal var playingAt = 0L
     /* ---- list updates: the same public lists the build uses, fetched weekly on Wi-Fi (plain downloads, nothing about you is sent) ---- */
     internal val updatedList by lazy { java.io.File(filesDir, "adhosts.txt") }
@@ -264,7 +278,7 @@ class MainActivity : Activity() {
     internal var pendingSeek: Pair<String, Double>? = null
     @Volatile internal var videoAspect = android.util.Rational(16, 9)
     /** subtitle files the page loaded (.vtt / .srt): handed to the native player */
-    private val subsByView = java.util.concurrent.ConcurrentHashMap<WebView, java.util.concurrent.CopyOnWriteArrayList<String>>()
+    private val subsByView = java.util.concurrent.ConcurrentHashMap<WebView, java.util.concurrent.CopyOnWriteArrayList<Media>>()
     internal fun subsOf(w: WebView) = subsByView.getOrPut(w) { java.util.concurrent.CopyOnWriteArrayList() }
     internal val subs get() = subsOf(web)
     /** sites where the native player could not play the video: they stay in the page player for this session */
@@ -300,12 +314,15 @@ class MainActivity : Activity() {
     internal fun touchedWithin(ms: Long) = android.os.SystemClock.uptimeMillis() - lastTouchAt <= ms
     /** The finger touched the screen at or after [t] (uptime ms). */
     internal fun touchedSince(t: Long) = lastTouchAt >= t
+    /** turned round: the bar has more room or less for the address */
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); if (urlEdit.visibility != View.VISIBLE) showAddress(web.url) }
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        Ui.touched(ev)
         if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN || ev.actionMasked == android.view.MotionEvent.ACTION_UP) lastTouchAt = android.os.SystemClock.uptimeMillis()
         return super.dispatchTouchEvent(ev)
     }
     /** fetches candidate playlists (StreamPick) off the UI thread */
-    internal val pickIo = java.util.concurrent.Executors.newFixedThreadPool(4)
+    internal val pickIo = java.util.concurrent.ThreadPoolExecutor(4, 4, 20, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue()).apply { allowCoreThreadTimeOut(true) } // (idle threads end: each browser screen has its own four)
     @Volatile internal var picking = false
 
     /** title of the page on screen (the bridge thread must not touch the WebView) */
@@ -332,13 +349,14 @@ class MainActivity : Activity() {
         if (android.os.Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(videoPlaying).setSeamlessResizeEnabled(true)
         return b.build()
     }
-    internal fun updatePipParams() { try { setPictureInPictureParams(pipParams()) } catch (e: Exception) { } }
+    internal fun updatePipParams() { try { setPictureInPictureParams(pipParams()) } catch (e: Exception) { addLog("[AIB] small window not set up: $e") } }
     internal fun enterPip() { if (videoPlaying) try { enterPictureInPictureMode(pipParams()) } catch (e: Exception) { addLog("[AIB] PiP failed: $e"); ActionLog.problem(ActionLog.Kind.FAIL, "صورة داخل صورة", ActionLog.describe(e)) } }
     override fun onUserLeaveHint() { super.onUserLeaveHint(); if (android.os.Build.VERSION.SDK_INT < 31 && videoPlaying) enterPip() }
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, newConfig)
-        bottomBar.visibility = if (inPip || barCollapsed) View.GONE else View.VISIBLE
-        miniBar?.visibility = if (!inPip && barCollapsed) View.VISIBLE else View.GONE
+        bottomBar.visibility = if (inPip || barCollapsed) View.INVISIBLE else View.VISIBLE
+        miniBar?.visibility = if (!inPip && barCollapsed) View.VISIBLE else View.INVISIBLE
+        glass.visibility = if (inPip) View.INVISIBLE else View.VISIBLE; updateGlass()
         if (inPip) content.setPadding(0, 0, 0, 0) else content.requestApplyInsets()
         web.evaluateJavascript("window.__aibPip&&window.__aibPip($inPip)", null)
     }
@@ -503,9 +521,12 @@ class MainActivity : Activity() {
         // what was chosen goes now, before any page loads: the saved tabs before they are read, the rest below (ExitClear.kt)
         val exitPending = prefs.getBoolean("clearPending", false) && exitClearOn()
         if (exitPending && on("clearTabsOnExit")) forgetTabs()
-        tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private).also { fileAccessFor(it, t.url) } }, ::disposeWebView, ::addLog)
+        tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private).also { fileAccessFor(it, t.url) } }, ::disposeWebView, ::addLog, ::notKept)
         tabs.limit = liveTabLimit()
-        tabs.load(prefs.getString("sessUrl", null))
+        val cur = if (tabs.load(prefs.getString("sessUrl", null))) tabs.list.cur() else null
+        // the saved session is another tab's page, or an older one than this tab's own
+        if (cur != null && tabs.settle(prefs.getLong("sessTab", cur.id), sessFile))
+            prefs.edit().putLong("sessTab", cur.id).putString("sessUrl", cur.url.ifEmpty { null }).remove("sessSeek").apply()
         web = tabs.open(tabs.list.cur()!!, restore = false).first
         // the pages sit in one frame inside the pull-to-refresh layout, so switching tabs swaps only the WebView in it
         pages = FrameLayout(this).apply { addView(web, FrameLayout.LayoutParams(-1, -1)) }
@@ -517,7 +538,8 @@ class MainActivity : Activity() {
             setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 || customView != null || !pullOk }
         }
         column.addView(refresher, LinearLayout.LayoutParams(-1, 0, 1f))
-        content.addView(column, FrameLayout.LayoutParams(-1, -1))
+        stage = GlassStage(this).apply { addView(column, FrameLayout.LayoutParams(-1, -1)) }
+        content.addView(stage, FrameLayout.LayoutParams(-1, -1))
         bottomBar = buildBottomBar()
         attachBar()
         proxy.updateIndicator()
@@ -549,7 +571,7 @@ class MainActivity : Activity() {
             val l = link ?: early
             when {
                 webTest != 0 -> go(webTestUrl)
-                restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks the start page)
+                restore != null -> openAddress(restore) // (a saved page opens as its file) renderer crash: reload that page (crash-loop guard picks the start page)
                 l != null -> openLinkAtStart(l)
                 safe -> openLinkAtStart(StartPage.URL)
                 !restoreSession() -> go(StartPage.URL)
@@ -563,7 +585,7 @@ class MainActivity : Activity() {
         // "clear on exit": the app was closed without a clean exit (swiped from recents, or killed), so clear now, before any page loads
         if (exitPending) {
             prefs.edit().putBoolean("clearPending", false).apply()
-            try { clearExitData { ui.post { first() } } } catch (e: Exception) { first() }
+            try { clearExitData { ui.post { first() } } } catch (e: Exception) { notKept("المسح عند الخروج", e); first() }
         } else { prefs.edit().putBoolean("clearPending", false).apply(); first() }
         // CI / adb: am start -n com.aib.browser/.ShellStart --ez aib_selftest true
         val selfTest = fromShell && intent?.getBooleanExtra("aib_selftest", false) == true
@@ -593,10 +615,14 @@ class MainActivity : Activity() {
     internal var tabsSheet: Ui.Sheet? = null
     /** [private]: a private tab's page (its own WebView profile, set before anything else is done with the WebView) */
     private fun newWebView(private: Boolean = false): WebView = WebView(this).also { if (private) privateTabs.attach(it) }.apply { setBackgroundColor(Ui.BG) }.also { setupWebView(it); proxy.registerGuard(it); registerScript(it) }
+    /** A pop-up's window ends here: its scripts come off first. Removing one from a destroyed WebView (the next proxy switch
+     *  did) crashes the app in native code, which no catch can stop. */
+    internal fun destroyPopup(w: WebView) { proxy.dropGuard(w); privateTabs.drop(w); w.destroy() }
     private fun disposeWebView(w: WebView) {
+        frameBridge?.takeIf { it.web === w }?.cancel() // (it has a script on this view too)
         proxy.dropGuard(w); privateTabs.drop(w)
         scriptHandlers.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
-        mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); afterError.remove(w); mediaAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)
+        mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); afterError.remove(w); askedAt.remove(w); ownAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)
         (w.parent as? ViewGroup)?.removeView(w)
         try { w.stopLoading(); w.destroy() } catch (e: Exception) { }
     }
@@ -639,7 +665,7 @@ class MainActivity : Activity() {
         if (exitClearOn()) try {
             if (on("clearTabsOnExit")) closeAllTabs() // the browser stays in the background: its tabs go now, a new start page waits (ExitClear.kt)
             clearExitData(); prefs.edit().putBoolean("clearPending", false).apply()
-        } catch (e: Exception) { }
+        } catch (e: Exception) { notKept("المسح عند الخروج", e) }
         if (toBackground) moveTaskToBack(false) else finish()
     }
 
@@ -657,6 +683,7 @@ class MainActivity : Activity() {
         var run = 0
         w.setOnScrollChangeListener { _, _, y, _, oy ->
             if (miniBar == null || w !== web) return@setOnScrollChangeListener
+            lookAtPage()
             val dy = y - oy
             run = if ((dy > 0) == (run > 0)) run + dy else dy
             if (y <= 0 || run < -dp(40)) setBarCollapsed(false) else if (run > dp(56) && y > dp(120)) setBarCollapsed(true)
@@ -701,7 +728,7 @@ class MainActivity : Activity() {
         applySite(w, null)
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         w.addJavascriptInterface(Bridge(this, w), "AIBNative")
-        w.setDownloadListener { url, ua, disposition, mime, _ -> download(url, ua, disposition, mime, isPrivate(w)) }
+        w.setDownloadListener { url, ua, disposition, mime, _ -> download(url, ua, disposition, mime, isPrivate(w), w) }
         w.webChromeClient = PageChrome(this, w)
         w.webViewClient = PageClient(this)
     }
@@ -757,27 +784,23 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode == IMPORT_HTML_REQ) { data?.data?.takeIf { resultCode == RESULT_OK }?.let { readBookmarksFile(it) }; return }
-        if (requestCode == FILE_REQ) { fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data)); fileCallback = null; return }
+        if (requestCode == FILE_REQ) { filesPicked(if (resultCode == RESULT_OK) data else null); return }
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
     }
 
     internal fun go(input: String) {
-        val t = input.trim()
+        val t = AddressText.clean(input)
         if (t.isEmpty()) return
-        val url = when {
-            t.startsWith("http://") || t.startsWith("https://") -> t
-            // typed without a scheme ("neverssl.com", "192.168.1.1"): with protection on it is upgraded in load() like any http
-            // address, so a site without working https still opens (http fallback); without it, https as before
-            t.contains(".") && !t.contains(" ") -> if (on("protect")) "http://$t" else "https://$t"
-            else -> engineSearch[engine()] + java.net.URLEncoder.encode(t, "UTF-8")
-        }
-        load(url)
+        // typed without a scheme ("neverssl.com", "192.168.1.1"): with protection on it is upgraded in load() like any http
+        // address, so a site without working https still opens (http fallback); without it, https as before
+        load(AddressText.address(t, if (on("protect")) "http" else "https") ?: (engineSearch[engine()] + java.net.URLEncoder.encode(t, "UTF-8")))
     }
 
     internal fun exitFullscreen() {
         customView?.let { content.removeView(it) }
         customView = null
         customCallback?.onCustomViewHidden(); customCallback = null
+        updateGlass()
         Ui.immersive(window, false)
         window.attributes = window.attributes.also { it.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -790,7 +813,7 @@ class MainActivity : Activity() {
     internal val savedDir by lazy { java.io.File(filesDir, "saved").apply { mkdirs() } }
 
     /* ======================= browsing history and page thumbnails (on the phone only, see History; HistorySheet.kt) ======================= */
-    internal val hist by lazy { History(filesDir, ::addLog) }
+    internal val hist by lazy { History(filesDir, ::notKept, ::addLog) }
     internal val privateTabs by lazy { PrivateTabs(prefs, ::addLog) }
     /** a page of a private tab, or a pop-up opened from one: nothing about it is kept (PrivateTabs). Any thread. */
     internal fun isPrivate(w: WebView?): Boolean = w != null && privateTabs.owns(w)
@@ -861,11 +884,29 @@ class MainActivity : Activity() {
         if (isPrivate(web)) return // a private tab on screen: the saved session stays the last ordinary page
         try {
             val b = Bundle(); if (web.saveState(b) == null) return
-            val p = android.os.Parcel.obtain(); try { b.writeToParcel(p, 0); sessFile.writeBytes(p.marshall()) } finally { p.recycle() }
-            val e = prefs.edit().putString("sessUrl", web.url)
+            WholeFile.write(sessFile, TabManager.bundleToBytes(b), flush = false)
+            val e = prefs.edit().putString("sessUrl", web.url).putLong("sessTab", tabs.list.cur()!!.id)
             if (sessPage != null && sessPage == web.url && sessPos > 0) e.putString("sessSeek", "${sessPos}|$sessPage") else e.remove("sessSeek")
             e.apply()
-        } catch (x: Exception) { addLog("[AIB] session save failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "حفظ الجلسة", ActionLog.describe(x)) }
+        } catch (x: Exception) { notKept("حفظ الجلسة", x) }
+    }
+    private val told = HashSet<String>(); private val untold = LinkedHashSet<String>(); private var phoneFull = false
+    /** Something of the person's ([what]) did not reach the disk, or could not be read back: the reason goes to the problems log, and
+     *  they are told once (a full disk would say it at every page), now or when they are back at the browser. Any thread. */
+    private fun notKept(what: String, e: Exception) {
+        val why = if (e is org.json.JSONException) "JSONException" else ActionLog.describe(e) // (its message is the text it read: the person's pages)
+        addLog("[AIB] $what failed: ${why.substringBefore('\n')}"); ActionLog.problem(ActionLog.Kind.FAIL, what, why)
+        ui.post { if ("ENOSPC" in why) phoneFull = true; if (told.add(what)) { untold.add(what); ui.postDelayed(tellUntold, 1_000) } }
+    }
+    /** (a second later, and after what is being said: the notices of the start, a download) */
+    private val tellUntold: Runnable = object : Runnable {
+        override fun run() {
+            ui.removeCallbacks(this)
+            if (!resumed || untold.isEmpty()) return // (onResume)
+            if (content.findViewWithTag<View>("aib-snack") != null) { ui.postDelayed(this, 1_000); return }
+            val msg = "تعذّر ${untold.joinToString(" و")}" + if (phoneFull) ": لا مساحة في الهاتف" else ""
+            untold.clear(); snack(msg, "سجل المشاكل") { showProblems() }
+        }
     }
     private fun restoreSession(): Boolean {
         val seek = prefs.getString("sessSeek", null)?.split("|", limit = 2)
@@ -915,7 +956,7 @@ class MainActivity : Activity() {
         val line = "trim level $level: free ${mi.availMem shr 20} of ${mi.totalMem shr 20} MB (low=${mi.lowMemory}), live pages $before -> ${tabs.liveViews().size}, ${if (resumed) "on screen" else "in background"}"
         addLog("[AIB] $line"); ExitReport.noteMemory(line)
     }
-    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this; playerOpen() } // (playerOpen: a film closed without a result frees the player here) // (two browser screens: the one in front)
+    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this; playerOpen(); updateGlass(); lookAtPage(); tellUntold.run() } // (playerOpen: a film closed without a result frees the player here) // (two browser screens: the one in front)
     override fun onPause() { resumed = false; pausedAt = android.os.SystemClock.elapsedRealtime(); ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { ui.removeCallbacks(updateTask); saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
          if (exitClearOn() && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
@@ -938,5 +979,5 @@ class MainActivity : Activity() {
     /** This copy finished in onCreate (launcher icon over a task a link started): nothing was set up, so nothing to clear or close. */
     private var steppedAside = false
 
-    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; try { wipePrivate() } catch (e: Exception) { }; super.onDestroy() } // (private tabs end with their screen: what their sites stored goes now)
+    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); try { unregisterReceiver(saverChanged) } catch (e: Exception) { }; downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { notKept("المسح عند الخروج", e) }; for (j in blobJobs.values) j.target?.let { Saver.finish(this, it, false) }; blobJobs.clear(); ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; try { wipePrivate() } catch (e: Exception) { }; super.onDestroy() } // (private tabs end with their screen: what their sites stored goes now)
 }

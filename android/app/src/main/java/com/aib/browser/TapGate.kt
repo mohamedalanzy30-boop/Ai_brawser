@@ -49,8 +49,7 @@ private fun MainActivity.touchedPage(view: WebView): Boolean = view === web && t
  */
 internal fun MainActivity.filmOnDoc(view: WebView): Boolean {
     val start = docStartAt[view] ?: 0L
-    val loaded = mediaOf(view).isNotEmpty() && (mediaAt[view]?.let { it >= start } ?: true)
-    return (view === web && videoPlaying && playingAt >= start) || loaded
+    return (view === web && videoPlaying && playingAt >= start) || mediaOf(view).any { it.at >= ownSince(view) }
 }
 
 private fun MainActivity.chainSuspect(view: WebView): Boolean = suspectAt[view]?.let { android.os.SystemClock.uptimeMillis() - it <= CHAIN_MS } == true
@@ -134,5 +133,8 @@ internal fun MainActivity.tapNotice(owner: WebView, url: String) {
 internal fun MainActivity.awaitAdList() {
     if (adsReady.count == 0L || Looper.myLooper() == Looper.getMainLooper()) return
     val left = adListUntil - System.nanoTime()
-    if (left > 0) try { adsReady.await(left, TimeUnit.NANOSECONDS) } catch (e: InterruptedException) { }
+    val inTime = left > 0 && try { adsReady.await(left, TimeUnit.NANOSECONDS) } catch (e: InterruptedException) { true }
+    if (!inTime && adsLate.compareAndSet(false, true)) { // (once: the requests of the first page may show ads)
+        addLog("[AIB] the ad list was not read in 3 s: the first requests go out without it"); android.util.Log.w("AIB", "[AIB] ad list late")
+    }
 }

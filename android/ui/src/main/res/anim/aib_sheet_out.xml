@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- short: the glass goes back into its button in the window below at the same moment (GlassLayer.receive) -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:interpolator="@android:interpolator/fast_out_linear_in" android:duration="150">
+    <alpha android:fromAlpha="1" android:toAlpha="0" />
+    <scale android:fromXScale="1" android:toXScale="0.9" android:fromYScale="1" android:toYScale="0.86" android:pivotX="50%" android:pivotY="100%" />
+</set>

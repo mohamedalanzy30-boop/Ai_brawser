@@ -36,9 +36,9 @@ internal object Licenses {
     private fun text(title: String, body: String): ByteArray {
         val esc = android.text.TextUtils::htmlEncode
         return ("<!doctype html>\n<html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
-            "<title>${esc(title)}</title><style>html,body{margin:0;background:#0F1525;color:#fff;font:17px/1.8 system-ui,sans-serif}" +
-            "main{max-width:760px;margin:0 auto;padding:12px 16px 48px}a{color:#3DA5F0;text-decoration:none;display:inline-flex;align-items:center;min-height:48px}" +
-            "h1{font-size:20px;line-height:1.4;margin:4px 0 12px}pre{margin:0;color:#C9D3E6;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;" +
+            "<title>${esc(title)}</title><style>${PageLook.CSS}html{background:linear-gradient(#0F1525,#13204A 14%,#0F1525 58%,#101A36) fixed}body{font:17px/1.8 system-ui,sans-serif}" +
+            "main{max-width:760px;margin:0 auto;padding:12px 16px 48px}a{color:var(--on);text-decoration:none;display:inline-flex;align-items:center;min-height:48px}" +
+            "h1{font-size:20px;line-height:1.4;margin:4px 0 12px}pre{margin:0;padding:18px 16px;border-radius:28px;background:rgba(12,18,36,.7);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);color:#D5DDEE;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;" +
             "font:13px/1.55 ui-monospace,monospace}</style></head><body><main><a href=\"/licenses\">تراخيص المصادر المفتوحة</a>" +
             "<h1 dir=\"ltr\">${esc(title)}</h1><pre dir=\"ltr\" lang=\"en\">${esc(body)}</pre></main></body></html>").toByteArray()
     }

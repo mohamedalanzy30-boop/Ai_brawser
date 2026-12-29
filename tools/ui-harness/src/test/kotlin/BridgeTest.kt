@@ -1,6 +1,5 @@
 import android.content.Context
 import android.media.AudioManager
-import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -11,7 +10,6 @@ import com.aib.browser.Resume
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -38,15 +36,13 @@ class BridgeTest {
     private val FILM = "https://cdn.films.example/v/film.mp4"
 
     @Before fun fresh() {
-        File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete()
+        App.forgetTabs()
         app.getSharedPreferences("enhance", 0).edit().clear().putBoolean("welcomed", true).putBoolean("gestures", true).commit()
         app.getSharedPreferences("resume", 0).edit().clear().commit()
         MediaGlue.gpu = null
     }
 
     private fun start(): MainActivity = App.start().get().also { App.set(it, "pageUrl", PAGE) }
-    /** a finger on the screen (the player and its auto mode need one) */
-    private fun touch(a: MainActivity) { val e = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 1f, 1f, 0); a.dispatchTouchEvent(e); e.recycle() }
     /** what a frame's own script can send: nothing, a guess, the placeholder of the app's scripts, near misses of the real one */
     private fun wrong(a: MainActivity) = listOf("", "AIB_NONCE", "'AIB_NONCE'", "0".repeat(32), a.tapNonce.uppercase(), a.tapNonce.dropLast(1),
         a.tapNonce + "0", " " + a.tapNonce, "undefined", "null")
@@ -58,7 +54,7 @@ class BridgeTest {
     }
 
     @Test fun thePlayerOpensOnlyForTheAppsOwnButton() {
-        val a = start(); val b = App.bridge(a); touch(a)
+        val a = start(); val b = App.bridge(a); App.touch(a)
         for (w in wrong(a)) {
             b.openNative(FILM, 10.0, 3600.0, w); ShadowLooper.idleMainLooper()
             assertFalse("auto mode: $w", b.autoNative(FILM, 10.0, 3600.0, w))
@@ -71,7 +67,7 @@ class BridgeTest {
     }
 
     @Test fun autoModeOpensThePlayerOnlyWithTheSecret() {
-        val a = start(); val b = App.bridge(a); touch(a)
+        val a = start(); val b = App.bridge(a); App.touch(a)
         for (w in wrong(a)) assertFalse(w, b.autoNative(FILM, 10.0, 3600.0, w))
         ShadowLooper.idleMainLooper(); assertNull(started(a))
         assertTrue(b.autoNative(FILM, 10.0, 3600.0, a.tapNonce)); ShadowLooper.idleMainLooper()
@@ -108,7 +104,7 @@ class BridgeTest {
         val a = start(); val b = App.bridge(a); a.videoPlaying = true
         // the button needs a finger on the screen: a page that clicks the engine's button by script has the secret's call but no tap
         b.pip(a.tapNonce); ShadowLooper.idleMainLooper(); assertFalse(a.isInPictureInPictureMode)
-        touch(a)
+        App.touch(a)
         for (w in wrong(a)) b.pip(w)
         ShadowLooper.idleMainLooper(); assertFalse(a.isInPictureInPictureMode)
         b.pip(a.tapNonce); ShadowLooper.idleMainLooper(); assertTrue(a.isInPictureInPictureMode)

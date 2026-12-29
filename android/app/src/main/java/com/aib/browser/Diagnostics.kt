@@ -135,7 +135,7 @@ internal fun MainActivity.showProblems() {
                     .putExtra(Intent.EXTRA_TEXT, ActionLog.text(items, problemsHeader())), "مشاركة سجل المشاكل"))
             }
             action("مسح السجل", Ui.RED) {
-                android.app.AlertDialog.Builder(this@showProblems, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                Ui.Alert(this@showProblems)
                     .setTitle("مسح سجل المشاكل؟").setMessage("ستُحذف كل المشاكل المسجّلة من هذا الجوال.")
                     .setNegativeButton("إلغاء", null)
                     .setPositiveButton("مسح") { _, _ -> ActionLog.run("مسح سجل المشاكل") { ActionLog.clear() } }

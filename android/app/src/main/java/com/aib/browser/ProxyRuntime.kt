@@ -76,7 +76,7 @@ internal class ProxyRuntime(private val a: MainActivity) {
     /** «إيقاف الوسيط» of the explanation page: asks first (a native dialog) */
     fun confirmOff() {
         if (!gate.wanted) return
-        android.app.AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        Ui.Alert(a)
             .setTitle("إيقاف الوسيط؟").setMessage("ستُفتح الصفحات من شبكتك مباشرة، وسيرى الموقع عنوان IP الحقيقي لك.")
             .setNegativeButton("إلغاء", null).setPositiveButton("إيقاف") { _, _ -> deactivate() }.show()
     }
@@ -168,7 +168,7 @@ internal class ProxyRuntime(private val a: MainActivity) {
         val n = gate.config?.slot ?: ProxyNet.store(a).active
         val ready = gate.phase == ProxyGate.Phase.READY
         t.text = "وسيط $n"
-        t.setTextColor(if (ready) Ui.AI else Ui.RED)
+        t.setTextColor(if (ready) a.barAi else a.barRed)
         t.contentDescription = if (ready) "الوسيط $n يعمل: عنوانك الحقيقي مخفي" else "الوسيط $n لا يعمل: الصفحات متوقفة"
         t.visibility = View.VISIBLE
     }

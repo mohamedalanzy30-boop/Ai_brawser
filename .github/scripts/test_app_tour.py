@@ -57,6 +57,10 @@ def status_of(url, headers=None):
 
 s, h, b = get(B + "/p/home")
 expect(s == 200 and b"Next page" in b and h["Cache-Control"] == "no-store", "a page is served, never cached")
+for name, kind in (("film.m3u8", "application/vnd.apple.mpegurl"), ("hls-000.ts", "video/mp2t"), ("film.mpd", "application/dash+xml"), ("init-stream0.m4s", "video/iso.segment")):
+    with open(os.path.join(media, name), "wb") as f:
+        f.write(b"x")
+    expect(get(f"{B}/media/{name}")[1]["Content-Type"] == kind, f"{name} is served as {kind}")
 s, h, b = get(B + "/p/article")
 expect(s == 200 and b"The tour bridge opens" in b and b"/img/article.svg" in b and b"SIDEBAR-TEXT" in b, "the article page for reading mode is served")
 s, h, b = get(B + "/img/article.svg", {"Referer": B + "/p/article"})
@@ -664,6 +668,134 @@ s3 = scan((FILL, ANR, True), (FILL, "", False))
 expect(not s3[1] and len(s3[2]) == 1, "an ANR while the emulator was dying is told apart")
 expect(len(scan((FILL + ANR, FILL + ANR, False))[1]) == 1, "the log read twice gives one ANR, not two")
 expect(scan(("", "", True), (FILL, "", False)) is None, "an emulator without a log: «could not be read», not «no crash»")
+
+# a crash in native code writes no «FATAL EXCEPTION»: libc's line and the tombstone of crash_dump
+SIGNAL = f"12-20 04:00:03.000 F/libc    (77): Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid 80 (RenderThread), pid 77 ({t.PKG})\n"
+TOMB = ("12-20 04:00:03.100 F/DEBUG   (90): *** *** *** ***\n"
+        f"12-20 04:00:03.100 F/DEBUG   (90): pid: 77, tid: 80, name: RenderThread  >>> {t.PKG} <<<\n"
+        "12-20 04:00:03.100 F/DEBUG   (90): backtrace:\n"
+        "12-20 04:00:03.100 F/DEBUG   (90):       #00 pc 0000 /system/lib64/libhwui.so (boom)\n")
+scan((FILL, SIGNAL + FILL + TOMB, False))
+n = t.native_crashes()
+expect(len(n) == 1 and "RenderThread" in n[0] and "libhwui.so (boom)" in n[0], "a native crash of the app is found, with its thread and backtrace")
+scan((FILL, SIGNAL.replace(t.PKG, "com.other.app") + TOMB.replace(t.PKG, "com.other.app"), False))
+expect(t.native_crashes() == [], "another app's native crash is not ours")
+scan((FILL, SIGNAL, False))
+expect(len(t.native_crashes()) == 1, "without a tombstone, libc's line alone still reports it")
+scan((SIGNAL + TOMB, SIGNAL + TOMB, False))
+expect(len(t.native_crashes()) == 1, "the log read twice gives one native crash, not two")
+
+WATCHDOG = "12-20 04:00:04.000 W/Watchdog(514): *** WATCHDOG KILLING SYSTEM PROCESS: Blocked in monitor com.android.server.wm.WindowManagerService on foreground thread\n"
+scan((FILL + WATCHDOG + FILL, FILL + WATCHDOG, False))
+expect(t.system_death() == [WATCHDOG.strip()], "when Android itself goes down, its watchdog's reason is found, once")
+scan((FILL + CRASH, FILL, False))
+expect(t.system_death() == [], "an app's crash is not Android's end")
+
+
+def with_download(text, fn):
+    """fn() with a phone whose Downloads folder answers [text] for the newest backup"""
+    asked, real = [], t.sh
+    t.sh = lambda cmd, timeout=60: asked.append(cmd) or text
+    try:
+        return fn(), asked
+    finally:
+        t.sh = real
+
+
+DROPBOX = f"""Drop box contents: 2 entries
+========================================
+2026-12-29 10:01:00 data_app_anr (compressed text, 900 bytes)
+Process: com.google.android.calendar
+Subject: Input dispatching timed out (other)
+
+----- pid 40 at 2026-12-29 10:01:00 -----
+Cmd line: com.google.android.calendar
+"main" prio=5 tid=1 Native
+  at other.app.Main(Native method)
+
+========================================
+2026-12-29 10:02:40 data_app_anr (compressed text, 900 bytes)
+Process: {t.PKG}
+PID: 77
+Subject: Input dispatching timed out (Waited 5004ms for FocusEvent(hasFocus=true))
+
+----- pid 5 at 2026-12-29 10:02:39 -----
+Cmd line: system_server
+"main" prio=5 tid=1 Native
+  at com.android.server.SystemServer.run(SystemServer.java:1)
+
+----- pid 77 at 2026-12-29 10:02:39 -----
+Cmd line: {t.PKG}
+"Signal Catcher" daemon prio=10 tid=6 Runnable
+  (no managed stack frames)
+
+"main" prio=5 tid=1 Blocked
+  | group="main" sCount=1
+  at com.aib.browser.Slow.read(SourceFile:3)
+  at android.os.Looper.loop(Looper.java:288)
+
+"RenderThread" daemon prio=7 tid=20 Native
+  (no managed stack frames)
+"""
+stacks, asked = with_download(DROPBOX, t.anr_stacks)
+expect(len(stacks) == 1 and stacks[0].startswith("Subject: Input dispatching timed out (Waited 5004ms") and "Slow.read" in stacks[0]
+       and not any(x in stacks[0] for x in ("other.app", "SystemServer", "Signal Catcher", "RenderThread")), "an ANR shows its reason and the app's main thread, no other app's")
+expect(with_download("Drop box contents: 0 entries\n(No entries found.)\n", t.anr_stacks)[0] == [], "an empty dropbox shows none")
+
+found, asked = with_download('{"format":"aib-backup","version":1}', t.exported_backup)
+expect(found and "/sdcard/Download/ai-browser-*.json" in asked[0], "a complete backup in Downloads is found")
+expect(not any(with_download(x, t.exported_backup)[0] for x in ("", "cat: no such file", '{"format":"aib-backup"', '{"format":"other"}', "[1]")),
+       "no file, half a file or another file is not a backup")
+
+# ------------------------------------------------------------------------------------------------ the release check (--release)
+t.REPORTS.append((time.time(), "waited", "two"))
+expect(t.wait_got("waited", 0, 0.5, lambda v: v == "home") == [], "another report than the wanted one is no answer")
+expect(t.wait_got("waited", 0, 0.5, lambda v: v == "two") == ["two"] and t.wait_got("waited", 0, 0.5) == ["two"], "the wanted one, or any, is")
+
+CLIP = os.path.join(HERE, "../../android/app/src/main/assets/selftest/clip360.mp4")
+
+
+def picture(name, *filters):
+    path = os.path.join(media, name)
+    t.run(["ffmpeg", "-y", "-v", "error", *filters, "-frames:v", "1", path])
+    return path
+
+
+in_player = "scale=1920:1080,pad=2400:1080:240:0"  # as a phone's wide screen shows it
+expect(len(t.colour_bars(picture("playing.png", "-ss", "3", "-i", CLIP, "-vf", in_player))) == 6, "the film's six colour bars are read from a playing player")
+expect(len(t.colour_bars(picture("paused.png", "-ss", "3", "-i", CLIP, "-vf", in_player + ",eq=brightness=-0.15"))) >= 4, "and through the paused player's shade")
+expect(not t.colour_bars(picture("black.png", "-f", "lavfi", "-i", "color=black:s=2400x1080")) and not t.colour_bars(None), "a black player, or no screenshot, shows none")
+
+
+def playing(clock, asked=5, dark=False, after="com.aib.browser/.MainActivity"):
+    """film_plays("hls") on a fake phone: the film's clock before and after, the pieces the player asked for, a black picture"""
+    names = ("films_ready", "open_url", "wait_got", "page_box", "tap_xy", "player_up", "shot", "colour_bars", "key", "dump", "film_seconds",
+             "watch_until", "seen", "leave_player", "resumed", "diag")
+    real = {n: getattr(t, n) for n in names}
+    fakes = {"open_url": lambda *a: 0.0, "wait_got": lambda *a: ["ready 640"], "page_box": lambda *a: node(), "player_up": lambda *a: True,
+             "colour_bars": lambda p: set() if dark else set(t.BARS.values()), "dump": lambda *a, **k: [], "film_seconds": lambda n: clock[0],
+             "watch_until": lambda second, at: clock[1], "seen": lambda *a: [1] * asked, "resumed": lambda: after}
+    sleep = t.time.sleep
+    t.time.sleep = lambda s: None
+    for n in names:
+        setattr(t, n, fakes.get(n, lambda *a, **k: None))
+    try:
+        return t.film_plays("hls", "/media/hls-0")[0]
+    except t.Fail as e:
+        return str(e)
+    finally:
+        t.time.sleep = sleep
+        for n, f in real.items():
+            setattr(t, n, f)
+
+
+expect(playing((5, 16)) == "PASS", "a film whose clock runs, with its picture and its own requests, passes")
+expect("from second 5 to 5" in playing((5, 5)), "a film that stands still fails")
+expect("colour bars seen: none" in playing((5, 16), dark=True), "a black picture fails")
+expect("0 requests" in playing((5, 16), asked=0), "a player that never asked for the stream's pieces fails")
+expect("no film clock" in playing((None, None)), "a player without a clock fails")
+expect("did not return" in playing((5, 16), after="com.aib.browser/.PlayerActivity"), "Back that stays in the player fails")
+expect([c[0] for c in t.RELEASE_CHECKS if c[2]] == [c[0] for c in t.RELEASE_CHECKS][-3:], "the release check plays its three films last")
 
 
 print("ALL OK" if ok else "SOME FAILED")

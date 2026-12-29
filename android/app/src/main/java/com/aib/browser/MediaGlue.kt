@@ -1,7 +1,6 @@
 package com.aib.browser
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -9,6 +8,7 @@ import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.Toast
 import com.aib.media.DeviceProfiles
+import com.aib.media.ModelGuard
 import com.aib.media.PackCatalog
 import com.aib.media.PackInstaller
 import com.aib.media.Packs
@@ -43,19 +43,31 @@ object MediaGlue {
         started = true
         Packs.configure(BuildConfig.NPU_PACKS, BuildConfig.NPU_PACK_URL)
         val app = ctx.applicationContext
-        Thread { try { Packs.cleanStale(app); DeviceProfiles.current(app) } catch (e: Throwable) { } }.start()
+        Thread {
+            // a model that killed the app is stopped now, so Settings say so before the next film (which asks again: ModelGuard)
+            try { for (f in ModelGuard.check(app)) ActionLog.problem(ActionLog.Kind.FALLBACK, "رفع الدقة بالمعالج العصبي", "$STOPPED_WHY\n$f") }
+            catch (e: Throwable) { android.util.Log.w("AIB", "[player] stopped models: $e") }
+            try { Packs.cleanStale(app); DeviceProfiles.current(app) } catch (e: Throwable) { android.util.Log.w("AIB", "[player] device profile: $e") }
+        }.start()
     }
+    const val STOPPED_WHY = "أُغلق التطبيق بعطل في كود أصلي والنموذج العصبي يعمل. أُوقف هذا النموذج حتى التحديث القادم، والفيلم يعمل بتحسين كرت الشاشة (الإعدادات > المعالج العصبي لإعادته)"
 
     /** The page engine asked WebView for a WebGPU adapter. */
     private val webGpuSent = java.util.concurrent.atomic.AtomicBoolean()
     /** Once per process: every frame of every page can call this through the bridge, so one answer is kept and the rest dropped. */
-    fun webGpu(ctx: Context, ok: Boolean) { if (!webGpuSent.compareAndSet(false, true)) return; val app = ctx.applicationContext; Thread { try { DeviceProfiles.setWebGpu(app, ok) } catch (e: Throwable) { } }.start() }
+    fun webGpu(ctx: Context, ok: Boolean) { if (!webGpuSent.compareAndSet(false, true)) return; val app = ctx.applicationContext; Thread { try { DeviceProfiles.setWebGpu(app, ok) } catch (e: Throwable) { android.util.Log.w("AIB", "[AIB] WebGPU answer not kept: $e") } }.start() }
 
     /** Data saver: the saved device profile measured 360p neural SR within the 24 fps budget (DeviceProfile.realtime). */
     fun realtime360(ctx: Context): Boolean = try { DeviceProfiles.current(ctx).realtime(640, 360) } catch (e: Throwable) { false }
 
     /** The device profile as saved (chip, NPU version, measured model times), for the phone report. */
-    fun profileText(ctx: Context): String = try { DeviceProfiles.current(ctx).encode().trimEnd() } catch (e: Throwable) { "device profile: $e" }
+    fun profileText(ctx: Context): String = try { DeviceProfiles.current(ctx).encode().trimEnd() + ModelGuard.stopped(ctx).joinToString("") { "\nstopped after a crash: $it" } } catch (e: Throwable) { "device profile: $e" }
+
+    /** The player's filters without AI as the person set them ([VideoFx]). */
+    fun filters(p: android.content.SharedPreferences): com.aib.media.Filters {
+        fun on(i: Int) = VideoFx.has(p, i)
+        return com.aib.media.Filters(chroma = on(0), deband = on(1), deinterlace = on(2), deflicker = on(3), local = on(4), dehaze = on(5), grain = on(6), fusion = on(7), smooth = on(8), steady = on(9))
+    }
 
     /** Settings: player mode + «المعالج العصبي» (device profile, NPU pack in builds made with -Ppacks=true). */
     fun settings(a: Activity, col: LinearLayout) {
@@ -72,6 +84,7 @@ object MediaGlue {
         val prof = DeviceProfiles.current(a)
         Ui.Group(a, col, "المعالج العصبي").apply {
             link("قدرات الجهاز", if (prof.npu) "NPU V${prof.htp}" else "بدون NPU") { showProfile(a) }
+            if (ModelGuard.stopped(a).isNotEmpty()) link("نموذج موقوف بعد عطل", "إعادته") { showStopped(a) }
             // only phones with a known NPU are ever offered a pack; everything works without it (GPU path)
             if (Packs.enabled && prof.npu) Packs.forHtp(prof.htp)?.let { p -> link(packName(p), packStatus(a, p)) { showPack(a, p) } }
         }
@@ -80,8 +93,16 @@ object MediaGlue {
     private fun mb(b: Long) = "%.0f MB".format(java.util.Locale.US, b / 1048576.0)
 
     private fun showProfile(a: Activity) {
-        AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("قدرات الجهاز").setMessage(DeviceProfiles.current(a).summary())
+        Ui.Alert(a).setTitle("قدرات الجهاز").setMessage(DeviceProfiles.current(a).summary())
             .setNegativeButton("إعادة قياس العصبي") { _, _ -> DeviceProfiles.resetNeural(a); Toast.makeText(a, "سيُقاس كل حجم من جديد عند تشغيل فيلم", Toast.LENGTH_SHORT).show() }
+            .setPositiveButton("تم", null).show()
+    }
+
+    /** The models [ModelGuard] stopped, and the way to try them again. */
+    private fun showStopped(a: Activity) {
+        Ui.Alert(a).setTitle("نموذج موقوف بعد عطل").setMessage("أُغلق التطبيق بعطل في كود أصلي وهذا النموذج يعمل، فأُوقف حتى التحديث القادم للتطبيق، والأفلام تعمل بتحسين كرت الشاشة:\n" +
+                ModelGuard.stopped(a).joinToString("\n") + "\n\nإن أعدته وتكرر العطل فسيُوقف من جديد.")
+            .setNegativeButton("إعادته") { _, _ -> ModelGuard.allow(a); Toast.makeText(a, "سيعمل النموذج من الفيلم القادم", Toast.LENGTH_SHORT).show() }
             .setPositiveButton("تم", null).show()
     }
 
@@ -103,7 +124,7 @@ object MediaGlue {
     private fun metered(a: Context) = try { (a.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered } catch (e: Exception) { true }
 
     private fun showPack(a: Activity, p: PackCatalog.Pack) {
-        val b = AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(if (p.modelsOnly) packName(p) else "حزمة المعالج العصبي V${p.htp}")
+        val b = Ui.Alert(a).setTitle(if (p.modelsOnly) packName(p) else "حزمة المعالج العصبي V${p.htp}")
         when {
             Packs.installed(a, p.htp) != null -> b.setMessage("مثبتة (${mb(p.size)}). " +
                     if (p.modelsOnly) "المشغّل يرفع بها دقة الفيديو الأكبر من 360p على المعالج العصبي." else "المشغّل يرفع الدقة بها على المعالج العصبي.")

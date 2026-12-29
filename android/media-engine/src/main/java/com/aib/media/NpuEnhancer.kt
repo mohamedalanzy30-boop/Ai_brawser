@@ -10,6 +10,7 @@ import android.os.Handler
 import com.aib.media.SrPolicy.OUT_H
 import com.aib.media.SrPolicy.OUT_W
 import com.aib.media.SrPolicy.State
+import java.nio.Buffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -31,6 +32,7 @@ class NpuEnhancer(
     private val render: Handler,
     private val log: (String) -> Unit,
     private val modelBytes: (String) -> ByteArray? = { n -> Packs.modelBytes(ctx, n) }, // installed NPU pack, else the APK's assets
+    private val onLoaded: () -> Unit = {}, // the runtime is up, or a model is ready or given up: a paused film draws its frame again
 ) : Enhancer {
     companion object {
         const val NOTE_NO_NPU = "لا يوجد معالج عصبي مدعوم → تحسين GPU"
@@ -60,13 +62,18 @@ class NpuEnhancer(
         var family = ""
         /** The compiled copy's name ([NpuCache.fileName]): what [NpuWarm] keeps the model under when the player closes. */
         var key = ""
+        /** The model file in use, and the mark of its run on the disk until it proved itself ([ModelGuard]; null: it did). */
+        var file = ""; var mark: String? = null; var healthy = 0
         /** 8-bit output: q stands for (q - [outZero]) * [outScale], [outLut] = its RGBA8 value. [outZero] -1: float output. */
         var outScale = 0f; var outZero = -1; var outLut: IntArray? = null
         override val ready get() = state == State.READY && session != null
         override val label get() = Npu.Backend.ofTag(backend)?.label ?: ""
+        /** The process lived through this model's start (or its end): the mark goes. */
+        fun proven() { mark?.let { ModelGuard.end(ctx, it) }; mark = null; healthy = 0 }
         fun close() {
             try { session?.close() } catch (e: Exception) { }; try { inTensor?.close() } catch (e: Exception) { }
             session = null; inTensor = null; inBuf = null; outZero = -1; outLut = null; key = ""; family = ""
+            proven()
         }
     }
 
@@ -85,15 +92,15 @@ class NpuEnhancer(
      */
     @Volatile var gpuPlanes = false
     private var cur: Bucket? = null
-    private val maxIn = buckets.maxOf { it.width * it.height }
-    private val rgba = IntArray(maxIn)
-    private val planes = FloatArray(3 * maxIn)
+    // a frame's pixels and planes on their way in, made for the model that runs (640x360 needs a quarter of the 1280x720 one)
+    private var rgba = IntArray(0)
+    private var planes = FloatArray(0)
     private val LUT = FloatArray(256) { it / 255f }
     // model output packed to RGBA8 on 4 cores: 4x less to upload than 3 float planes (44 MB -> 15 MB a frame) and the GPU filters it itself
     private val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
     private val tmp by lazy { Array(4) { Array(3) { FloatArray(OUT_W * 16) } } }
     private val tmpB by lazy { Array(4) { Array(3) { ByteArray(OUT_W * 16) } } }
-    private val tmpI = Array(4) { IntArray(OUT_W * 16) }
+    private val tmpI by lazy { Array(4) { IntArray(OUT_W * 16) } }
     /** Milliseconds of the last [run]: copy of the input pixels, conversion to planes, NPU, conversion back to RGBA8. */
     val lastStages = DoubleArray(4)
 
@@ -107,7 +114,14 @@ class NpuEnhancer(
         (0 until 4).map { j -> pool.submit(Runnable { val lo = j * step; val hi = Math.min(n, lo + step); if (lo < hi) body(j, lo, hi) }) }.forEach { it.get() }
     }
 
-    override fun prepare() { loader.execute { initOrt() } }
+    /** ONNX Runtime is up, or it is known that it will not be ([prepare] ended). */
+    @Volatile private var prepared = false
+    override fun prepare() { loader.execute { initOrt(); prepared = true; loaded() } }
+    /** Render thread, when [select] gave nothing: only because [prepare] has not ended yet, and a model may take this picture then. */
+    fun undecided(dw: Float, dh: Float) = early && SrPolicy.pick(SrPolicy.SIZES, buckets.map { it.state }, dw, dh) >= 0
+    /** [prepare] had not ended when [select] looked: it can end between the two questions about one frame. */
+    private var early = true
+    private fun loaded() { render.post { if (!closed) onLoaded() } }
 
     private fun initOrt() {
         try {
@@ -121,6 +135,8 @@ class NpuEnhancer(
                 val b = buckets[i]
                 if (st == State.SLOW && b.state == State.IDLE) { b.state = State.SLOW; b.testMs = prof.bestMs(b.width, b.height)!!.toLong(); log("[player] SR ${b.width}x${b.height} skipped: device profile says ${b.testMs}ms per frame") }
             }
+            // a model that killed the app in its native code the last time is not opened again ([load])
+            for (f in ModelGuard.check(ctx)) log("[player] SR $f stopped: the app crashed in native code while it ran")
             env = OrtEnvironment.getEnvironment()
             if (closed) return
             // compiled copies made for another chip (restored from a backup of the other phone), before the chip was in the name,
@@ -131,8 +147,9 @@ class NpuEnhancer(
 
     /** Render thread. Picks the model for this picture and starts loading it if needed. */
     override fun select(dw: Float, dh: Float): Bucket? {
+        early = !prepared // (before [env]: once it is true, env does not change any more)
         val b = if (env != null && !closed) SrPolicy.pick(SrPolicy.SIZES, buckets.map { it.state }, dw, dh).let { if (it < 0) null else buckets[it] } else null
-        if (b != null && b.state == State.IDLE) { b.state = State.LOADING; loader.execute { load(b) } }
+        if (b != null && b.state == State.IDLE) { b.state = State.LOADING; loader.execute { load(b); loaded() } }
         cur = b
         return b
     }
@@ -151,6 +168,8 @@ class NpuEnhancer(
         for (m in tries) {
             val be = m.backend; val t = be.tag
             val bytes = modelBytes(m.file) ?: continue
+            // and no other model of this size in its place: they run on the same NPU, and this film must play
+            if (m.file in ModelGuard.stopped(ctx)) { log("[player] SR ${b.width}x${b.height} (${m.file}) not opened, it is stopped after a crash: GPU path"); b.state = State.STOPPED; return }
             // compiled for this chip only (Snapdragon 888 and 8 Elite differ); a ladder student has its own name next to x4v3's
             val tag = NpuCache.tag(t, b.width, b.height, Npu.SOC, m.cacheFamily)
             val ctxFile = java.io.File(ctx.filesDir, NpuCache.fileName(tag, bytes)) // named after the model's content: an update gets a new compiled copy
@@ -158,13 +177,17 @@ class NpuEnhancer(
             // meanwhile shows there, and the model is then opened again below
             NpuWarm.take(ctxFile.name)?.let { k ->
                 log("[player] SR ${b.width}x${b.height} session on $t (${m.file}) kept from the last film, ${memory()}")
-                try { if (tryModel(b, k.session, k.inBuf, k.inTensor, k.quant, m, ctxFile.name)) return }
-                catch (x: InterruptedException) { return } catch (x: Throwable) { k.close(); log("[player] SR ${b.width}x${b.height} kept model failed: ${x.message?.take(160)}") }
+                val mark = ModelGuard.begin(ctx, m.file, ctxFile.name)
+                try { if (tryModel(b, k.session, k.inBuf, k.inTensor, k.quant, m, ctxFile.name, mark)) return }
+                catch (x: InterruptedException) { return } catch (x: Throwable) { k.close(); ModelGuard.end(ctx, mark); log("[player] SR ${b.width}x${b.height} kept model failed: ${x.message?.take(160)}") }
             }
+            var mark: String? = null
             try {
                 // the few layers the NPU cannot run (seen on the phone: the float model) run on the CPU instead of failing the whole model
                 // first run compiles the graph for the NPU (slow) and saves it; later runs load the saved one
-                fun opts(dump: Boolean) = Npu.sessionOptions(be, contextFile = if (dump) ctxFile else null)
+                val room = android.os.StatFs(ctx.filesDir.path).availableBytes >= NpuCache.ROOM
+                if (!room) log("[player] SR ${b.width}x${b.height}: under ${NpuCache.ROOM shr 20} MB free on the phone, the compiled model is not saved")
+                fun opts(dump: Boolean) = Npu.sessionOptions(be, contextFile = if (dump && room) ctxFile else null)
                 var openMs = 0L
                 // one compile at a time in the app: a second player (surface recreated mid-compile: back to the app, PiP) or the frame
                 // bridge probe would compile the same model next to this one, delete its fresh file and fail to write the same one;
@@ -173,6 +196,7 @@ class NpuEnhancer(
                     if (closed) return // this player closed while another one was compiling
                     // older compiled copies of this model, and the separate .bin files older app versions wrote
                     ctx.filesDir.listFiles { f -> NpuCache.stale(f.name, tag, ctxFile.name) }?.forEach { it.delete() }
+                    mark = ModelGuard.begin(ctx, m.file, ctxFile.name)
                     val t0 = System.currentTimeMillis()
                     val made = if (ctxFile.exists() && ctxFile.length() > 0)
                         try { e.createSession(ctxFile.absolutePath, opts(false)) } catch (x: Exception) { ctxFile.delete(); e.createSession(bytes, opts(true)) }
@@ -184,9 +208,9 @@ class NpuEnhancer(
                 val quant = try { outQuant(s, bytes) } catch (x: Throwable) { s.close(); throw x }
                 val ib = ByteBuffer.allocateDirect(3 * b.width * b.height * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
                 val tin = try { OnnxTensor.createTensor(e, ib, longArrayOf(1, 3, b.height.toLong(), b.width.toLong())) } catch (x: Throwable) { s.close(); throw x }
-                if (tryModel(b, s, ib, tin, quant, m, ctxFile.name)) return
+                if (tryModel(b, s, ib, tin, quant, m, ctxFile.name, mark!!)) return
             } catch (x: InterruptedException) { return // player closing: keep the compiled copy
-            } catch (x: Throwable) { log("[player] SR ${b.width}x${b.height} on $t failed: ${x.message?.take(200)}"); ctxFile.delete() }
+            } catch (x: Throwable) { mark?.let { ModelGuard.end(ctx, it) }; log("[player] SR ${b.width}x${b.height} on $t failed: ${x.message?.take(200)}"); ctxFile.delete() }
         }
         b.state = State.FAILED
     }
@@ -198,10 +222,11 @@ class NpuEnhancer(
      * Loader thread: the speed test of a loaded model (on the render thread), then the hand-over to [b] (there too). The model is closed
      * unless it is handed over. True: [b] is settled (READY or SLOW) or the player closed; false: the test run threw, so the next model
      * (A16W8, fp16), or a fresh open of a kept one, gets its turn. Throws InterruptedException when the player closes meanwhile.
+     * [mark] ([ModelGuard]) ends with the model here, or goes to [b] with it.
      */
-    private fun tryModel(b: Bucket, s: OrtSession, ib: FloatBuffer, tin: OnnxTensor, quant: Pair<Float, Int>?, m: SrPolicy.ModelFile, key: String): Boolean {
+    private fun tryModel(b: Bucket, s: OrtSession, ib: FloatBuffer, tin: OnnxTensor, quant: Pair<Float, Int>?, m: SrPolicy.ModelFile, key: String, mark: String): Boolean {
         val t = m.backend.tag
-        fun drop() { try { s.close() } catch (x: Exception) { }; try { tin.close() } catch (x: Exception) { } }
+        fun drop() { try { s.close() } catch (x: Exception) { }; try { tin.close() } catch (x: Exception) { }; ModelGuard.end(ctx, mark) }
         if (closed) { drop(); return true } // the player closed while the model was compiling (it used to stay open: NPU memory held until the app died)
         // speed test on the render thread (it owns the shared output buffers): two runs, the first warms the NPU up. Burst asked for
         // explicitly: a model kept from the last film was left on a low power vote (close), and the film's runs keep this one.
@@ -235,14 +260,14 @@ class NpuEnhancer(
         // remembered in the device profile (fastest time kept), unless the phone is already warm: a hot phone measures slow.
         // A ladder student under its own name (npu-w8a8-lite), so the profile shows which model ran
         if (ThermalWatch.now(ctx) < Governor.MODERATE)
-            try { DeviceProfiles.recordNeural(ctx, b.width, b.height, if (m.cacheFamily.isEmpty()) t else "$t-${m.cacheFamily}", testMs.toDouble()) } catch (x: Exception) { }
+            try { DeviceProfiles.recordNeural(ctx, b.width, b.height, if (m.cacheFamily.isEmpty()) t else "$t-${m.cacheFamily}", testMs.toDouble()) } catch (x: Exception) { log("[player] SR time not kept: $x") }
         if (testMs > SrPolicy.LOAD_TEST_MAX_MS) { // slower than a 24 fps movie needs: never stutter, a smaller model or the GPU path takes over
             drop(); b.testMs = testMs; b.state = State.SLOW; return true
         }
         // handed over on the render thread, where close() runs: stored from here, a session could land after close() and stay open
         val handed = render.post {
             if (closed) { drop(); return@post }
-            b.session = s; b.inBuf = ib; b.inTensor = tin; b.backend = t; b.testMs = testMs; b.key = key; b.family = m.family
+            b.session = s; b.inBuf = ib; b.inTensor = tin; b.backend = t; b.testMs = testMs; b.key = key; b.family = m.family; b.file = m.file; b.mark = mark
             b.outScale = quant?.first ?: 0f; b.outZero = quant?.second ?: -1
             b.outLut = quant?.let { (sc, z) -> IntArray(256) { q -> Enhancer.Planes.pixel(q, sc, z) } }
             b.state = State.READY
@@ -280,16 +305,17 @@ class NpuEnhancer(
     }
 
     /**
-     * Render thread. RGBA8 input (rows top-first) -> NCHW float planes -> NPU -> RGBA8 output in [out], or, for an 8-bit model when
+     * Render thread. RGBA8 input (rows top-first) -> NCHW float planes -> NPU -> RGBA8 output in [out]'s buffer, or, for an 8-bit model when
      * [gpuPlanes] is on, its planes as they came out (the presenter converts them; valid until the next run).
      */
-    override fun run(slot: Enhancer.Slot, rgba: ByteBuffer, out: ByteBuffer): Enhancer.Planes? {
+    override fun run(slot: Enhancer.Slot, rgba: ByteBuffer, out: () -> ByteBuffer): Enhancer.Planes? {
         val bk = slot as Bucket
         val s = bk.session!!
         bk.lastUsed = System.nanoTime()
         val t0 = System.nanoTime()
         // bulk copy into plain arrays first: per-pixel buffer calls cost ~10x more on every frame
         val inb = bk.inBuf!!; val px = bk.width * bk.height; rgba.rewind()
+        if (this.rgba.size != px) { this.rgba = IntArray(px); planes = FloatArray(3 * px) }
         rgba.asIntBuffer().get(this.rgba, 0, px); rgba.rewind()
         val src = this.rgba; val pl = planes; val little = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
         val t1 = System.nanoTime()
@@ -310,11 +336,12 @@ class NpuEnhancer(
         val t3 = System.nanoTime()
         var handed: Enhancer.Planes? = null
         when {
-            !u8 -> floatsToRgba(out)
+            !u8 -> floatsToRgba(out())
             gpuPlanes -> handed = Enhancer.Planes(planeBuf!!, bk.outScale, bk.outZero)
-            else -> bytesToRgba(planeBuf!!, bk.outLut!!, out)
+            else -> bytesToRgba(planeBuf!!, bk.outLut!!, out())
         }
         val t4 = System.nanoTime()
+        if (bk.mark != null && ++bk.healthy >= ModelGuard.HEALTHY) bk.proven()
         lastStages[0] = (t1 - t0) / 1e6; lastStages[1] = (t2 - t1) / 1e6; lastStages[2] = (t3 - t2) / 1e6; lastStages[3] = (t4 - t3) / 1e6
         return handed
     }
@@ -322,40 +349,27 @@ class NpuEnhancer(
     /** Render thread: planes [run] handed over, converted here after all (the presenter could not show them). */
     fun toRgba(p: Enhancer.Planes, out: ByteBuffer) = bytesToRgba(p.buf, IntArray(256) { Enhancer.Planes.pixel(it, p.scale, p.zero) }, out)
 
-    /** Float planes -> RGBA8 (4 cores, 16 rows at a time). */
-    private fun floatsToRgba(out: ByteBuffer) {
-        val ob = outBuf!!; val n = OUT_W * OUT_H; val opx = out.asIntBuffer(); val tmp = tmp; val little = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
-        parallel(OUT_H) { j, r0, r1 ->
-            val sb = ob.duplicate(); val dst = opx.duplicate(); val tr = tmp[j]; val ti = tmpI[j]
-            var row = r0
-            while (row < r1) {
-                val rows = Math.min(16, r1 - row); val off = row * OUT_W; val len = rows * OUT_W
-                for (c in 0 until 3) { sb.position(c * n + off); sb.get(tr[c], 0, len) }
-                val rr = tr[0]; val gg = tr[1]; val bb = tr[2]
-                for (i in 0 until len) {
-                    val r = (rr[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
-                    val g = (gg[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
-                    val b = (bb[i] * 255f + 0.5f).toInt().coerceIn(0, 255)
-                    ti[i] = if (little) r or (g shl 8) or (b shl 16) or (255 shl 24) else (r shl 24) or (g shl 16) or (b shl 8) or 255
-                }
-                dst.position(off); dst.put(ti, 0, len)
-                row += rows
-            }
-        }
-    }
+    /** Float planes -> RGBA8. */
+    private fun floatsToRgba(out: ByteBuffer) = planesToRgba(out, tmp, { outBuf!!.duplicate() }, { sb, a, n -> sb.get(a, 0, n) }) { a, i -> (a[i] * 255f + 0.5f).toInt().coerceIn(0, 255) }
 
-    /** 8-bit planes -> RGBA8 through the 256-entry table ([Enhancer.Planes.pixel]: the same values the float output gave), 4 cores. */
-    private fun bytesToRgba(src: ByteBuffer, lut: IntArray, out: ByteBuffer) {
-        val n = OUT_W * OUT_H; val opx = out.asIntBuffer(); val tmpB = tmpB; val little = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
+    /** 8-bit planes -> RGBA8 through the 256-entry table ([Enhancer.Planes.pixel]: the same values the float output gave). */
+    private fun bytesToRgba(src: ByteBuffer, lut: IntArray, out: ByteBuffer) =
+        planesToRgba(out, tmpB, { src.duplicate() }, { sb, a, n -> sb.get(a, 0, n) }) { a, i -> lut[a[i].toInt() and 255] }
+
+    /**
+     * Three planes -> RGBA8, 4 cores, 16 rows at a time. Inline: [value] (the 0..255 of sample i) runs 11 million times a frame, so each
+     * caller gets this loop with its own arithmetic in it and no call.
+     */
+    private inline fun <S : Buffer, A> planesToRgba(out: ByteBuffer, tmp: Array<Array<A>>, crossinline view: () -> S, crossinline read: (S, A, Int) -> Unit, crossinline value: (A, Int) -> Int) {
+        val n = OUT_W * OUT_H; val opx = out.asIntBuffer(); val little = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
         parallel(OUT_H) { j, r0, r1 ->
-            val sb = src.duplicate(); val dst = opx.duplicate(); val tb = tmpB[j]; val ti = tmpI[j]
+            val sb = view(); val dst = opx.duplicate(); val rr = tmp[j][0]; val gg = tmp[j][1]; val bb = tmp[j][2]; val ti = tmpI[j]
             var row = r0
             while (row < r1) {
                 val rows = Math.min(16, r1 - row); val off = row * OUT_W; val len = rows * OUT_W
-                for (c in 0 until 3) { sb.position(c * n + off); sb.get(tb[c], 0, len) }
-                val rr = tb[0]; val gg = tb[1]; val bb = tb[2]
+                for (c in 0 until 3) { sb.position(c * n + off); read(sb, tmp[j][c], len) }
                 for (i in 0 until len) {
-                    val r = lut[rr[i].toInt() and 255]; val g = lut[gg[i].toInt() and 255]; val b = lut[bb[i].toInt() and 255]
+                    val r = value(rr, i); val g = value(gg, i); val b = value(bb, i)
                     ti[i] = if (little) r or (g shl 8) or (b shl 16) or (255 shl 24) else (r shl 24) or (g shl 16) or (b shl 8) or 255
                 }
                 dst.position(off); dst.put(ti, 0, len)
@@ -393,6 +407,7 @@ class NpuEnhancer(
             // one last run that leaves the NPU on a low power vote: a kept model must not hold it at burst clocks while no film plays.
             // A model that fails it is not kept
             val s = k.session!!
+            if (k.mark == null) k.mark = ModelGuard.begin(ctx, k.file, k.key) // this run is the NPU's native code too
             val idle = try { OrtSession.RunOptions().use { ro ->
                 ro.addRunConfigEntry(PERF_AFTER, "low_power_saver")
                 s.run(mapOf(s.inputNames.first() to k.inTensor!!), emptySet(), mapOf(s.outputNames.first() to output(k.outZero >= 0)), ro).close()

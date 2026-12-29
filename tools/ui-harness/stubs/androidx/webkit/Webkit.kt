@@ -29,10 +29,15 @@ object WebViewCompat {
     var lastOrigins: Set<String> = emptySet()
     /** tests: the call throws (a destroyed pop-up, a dead renderer) */
     @JvmField var failing = false
+    /** was destroy() called on it? (App.start: Robolectric's shadow knows) */
+    @JvmField var destroyed: (WebView) -> Boolean = { false }
     @JvmStatic fun addDocumentStartJavaScript(w: WebView, s: String, o: Set<String>): ScriptHandler {
         if (failing) throw IllegalStateException("renderer is gone")
         scripts.getOrPut(w) { ArrayList() }.add(s); lastOrigins = o
-        return object : ScriptHandler { override fun remove() { scripts[w]?.remove(s) } }
+        return object : ScriptHandler { override fun remove() {
+            if (destroyed(w)) throw InternalError("a script of a destroyed WebView removed: the real one ends the whole app (SIGSEGV in its own code)")
+            scripts[w]?.remove(s)
+        } }
     }
     @JvmStatic fun getCurrentWebViewPackage(c: Context): PackageInfo? = null
     /** the real call ties [w] to the profile for good; it must come before anything else is done with the WebView */

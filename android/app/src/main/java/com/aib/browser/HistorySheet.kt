@@ -126,18 +126,14 @@ internal fun MainActivity.showHistory() {
             if (pages.size > limit) Ui.Group(this, list, null).action("عرض المزيد") { limit += 40; fill(q) }
             if (hist.size() > 0) Ui.Group(this, list, null).action("مسح السجل", Ui.RED) {
                 // a one-tap wipe of 1,500 entries needs a confirmation
-                android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                Ui.Alert(this)
                     .setTitle("مسح السجل؟").setMessage("ستُحذف كل الصفحات المحفوظة في السجل وصورها المصغّرة من هذا الجوال.")
                     .setNegativeButton("إلغاء", null)
                     .setPositiveButton("مسح") { _, _ -> ActionLog.run("مسح السجل") { hist.clear(); fill("") } }
                     .show()
             }
         }
-        search.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(e: android.text.Editable?) { limit = 40; fill(e?.toString()?.trim() ?: "") }
-            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
-            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
-        })
+        Ui.onText(search) { limit = 40; fill(it.trim()) }
         fill("")
     }.show()
 }

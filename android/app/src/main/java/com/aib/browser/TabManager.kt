@@ -17,7 +17,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Main thread only, except [hostOf] (read by shouldInterceptRequest on WebView's network thread).
  */
-class TabManager(private val dir: File, private val listFile: File, private val create: (TabInfo) -> WebView, private val dispose: (WebView) -> Unit, private val log: (String) -> Unit) {
+class TabManager(private val dir: File, private val listFile: File, private val create: (TabInfo) -> WebView, private val dispose: (WebView) -> Unit, private val log: (String) -> Unit,
+                 private val notKept: (String, Exception) -> Unit = { what, e -> log("[AIB] $what: $e") }) {
     var list = TabList(); private set
     var limit = 3
     private val live = LinkedHashMap<Long, WebView>()
@@ -38,15 +39,20 @@ class TabManager(private val dir: File, private val listFile: File, private val 
         if (title != null) t.title = title
     }
 
-    /** Reads tabs.json; none yet (first start after the update) = one tab, the page of the old single-page session. */
-    fun load(sessUrl: String?) {
-        list = (try { TabList.fromJson(listFile.takeIf { it.exists() }?.readText()) } catch (e: Exception) { null })
-            ?: TabList().apply { add(sessUrl ?: "", select = true) }
+    /** Reads tabs.json (true); none yet (first start after the update) = one tab, the page of the old single-page session (false). */
+    fun load(sessUrl: String?): Boolean {
+        val lost = { e: Exception -> notKept("فتح علامات التبويب المحفوظة", e) }
+        val saved = try { TabList.fromJson(listFile.takeIf { it.exists() }?.readText(), lost) } catch (e: java.io.IOException) { lost(e); null }
+        list = saved ?: TabList().apply { add(sessUrl ?: "", select = true) }
         // a sleeping tab whose state file is gone still has its address
         dir.mkdirs()
         dir.listFiles()?.forEach { f -> if (f.name.removeSuffix(".bin").toLongOrNull()?.let { list.byId(it) } == null) f.delete() } // closed tabs
+        return saved != null
     }
-    fun persist() { try { val tmp = File(listFile.path + ".tmp"); tmp.writeText(list.toJson()); tmp.renameTo(listFile) } catch (e: Exception) { log("[AIB] tabs save failed: $e") } }
+    fun persist() {
+        try { WholeFile.write(listFile, list.toJson().toByteArray(), flush = false) } catch (e: Exception) { notKept(SAVE, e); return }
+        History.io.execute { try { WholeFile.settle(listFile) } catch (e: Exception) { log("[AIB] tab list not flushed: $e") } } // (or deleted meanwhile: cleared on exit)
+    }
 
     /** The live WebView of [t], or a new one. Returns (view, restored): restored = its saved back/forward list was put back. */
     fun open(t: TabInfo, restore: Boolean = true): Pair<WebView, Boolean> {
@@ -76,8 +82,8 @@ class TabManager(private val dir: File, private val listFile: File, private val 
     private fun saveState(id: Long, w: WebView) {
         try {
             val b = Bundle()
-            if (w.saveState(b) != null) { val f = stateFile(id); val tmp = File(f.path + ".tmp"); tmp.writeBytes(bundleToBytes(b)); tmp.renameTo(f) }
-        } catch (e: Exception) { log("[AIB] tab save failed: $e") }
+            if (w.saveState(b) != null) WholeFile.write(stateFile(id), bundleToBytes(b), flush = false)
+        } catch (e: Exception) { notKept(SAVE, e) }
     }
     /** The renderer of a background tab died: drop its WebView; the tab reopens from its address / last saved state when picked. */
     fun dropDead(w: WebView) { val id = byView[w] ?: return; release(id) }
@@ -96,13 +102,28 @@ class TabManager(private val dir: File, private val listFile: File, private val 
     }
 
     /** The old single-page session file becomes the saved state of tab [id] (the tab is put to sleep, e.g. when a link from another app opens a new tab at start). */
-    fun adoptState(id: Long, f: File) { try { if (f.exists()) f.copyTo(stateFile(id), overwrite = true) } catch (e: Exception) { } }
+    fun adoptState(id: Long, f: File) { try { if (f.exists()) WholeFile.copy(f, stateFile(id)) } catch (e: Exception) { notKept(SAVE, e) } }
+
+    /**
+     * [f] (session.bin) holds the page of tab [of], the one on screen when the browser last went to the background. It was closed
+     * without that since (a crash, no memory), or a private tab was on screen then, and the tab on screen now has another page or
+     * a newer one of its own: [f] goes back to its tab, unless that has a newer one, and becomes the page of the tab on screen
+     * (it is removed when that tab has none saved: its address opens). Returns true when [f] changed.
+     */
+    fun settle(of: Long, f: File): Boolean {
+        val cur = list.cur() ?: return false; val own = stateFile(cur.id)
+        if (of == cur.id && own.lastModified() <= f.lastModified()) return false
+        if (of != cur.id && list.byId(of) != null && f.lastModified() > stateFile(of).lastModified()) adoptState(of, f)
+        try { if (own.exists()) WholeFile.copy(own, f) else f.delete() } catch (e: Exception) { log("[AIB] session not settled: $e"); f.delete() }
+        return true
+    }
 
     fun destroyAll() { for (id in live.keys.toList()) release(id) }
 
     private fun stateFile(id: Long) = File(dir, "$id.bin")
 
     companion object {
+        private const val SAVE = "حفظ علامات التبويب"
         fun bundleToBytes(b: Bundle): ByteArray { val p = Parcel.obtain(); try { b.writeToParcel(p, 0); return p.marshall() } finally { p.recycle() } }
         fun bytesToBundle(bytes: ByteArray): Bundle {
             val p = Parcel.obtain()

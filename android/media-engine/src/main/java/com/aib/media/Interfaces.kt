@@ -36,9 +36,10 @@ interface Enhancer {
     fun select(dw: Float, dh: Float): Slot?
     /**
      * Runs one frame: [rgba] = slot.width x slot.height pixels. Returns null when the picture is in [out] (outWidth x outHeight RGBA8
-     * pixels), or the [Planes] holding it (a model with 8-bit output, handed over only when the presenter can show them).
+     * pixels), or the [Planes] holding it (a model with 8-bit output, handed over only when the presenter can show them: [out] is then
+     * not used, and asked for only when it is).
      */
-    fun run(slot: Slot, rgba: ByteBuffer, out: ByteBuffer): Planes?
+    fun run(slot: Slot, rgba: ByteBuffer, out: () -> ByteBuffer): Planes?
     /** The runtime safety net found this slot too slow for the video: never use it again in this session. */
     fun dropSlow(slot: Slot, emaMs: Double, budgetMs: Double)
     /** [run] threw (NPU driver reset, out of memory...): never use this slot again in this session, the GPU path takes over. */
@@ -70,14 +71,26 @@ interface Presenter {
     fun setViewSize(w: Int, h: Int)
     /** Final touch-up of every picture (denoise, scene tone). The default [Finish] changes nothing. */
     fun setFinish(f: Finish)
-    /** Looks at the source frame to follow the scene's brightness (a 2 KB readback): call every few frames, only matters when [Finish.tone]. */
-    fun sampleTone(source: FrameSource, matrix: FloatArray, nowMs: Long)
+    /** The picture filters without AI, for the frames the GPU path draws ([filter], [showFiltered]). The default [Filters] does nothing. */
+    fun setFilters(f: Filters)
+    /** Which filters run, or why none does: for the film's line in the phone report. */
+    val filterNote: String
+    /** Runs the filters that need the frame first ([Filters.stage]). [live] false: the same frame again. False: not on this GPU. */
+    fun filter(source: FrameSource, srcW: Int, srcH: Int, matrix: FloatArray, live: Boolean): Boolean
+    /** GPU path with [Filters]: the frame [filter] made ([staged]), or the source frame when only the last shader has filters. */
+    fun showFiltered(source: FrameSource, aspect: Float, srcW: Int, srcH: Int, matrix: FloatArray, staged: Boolean)
+    /** The picture halfway between the last frame and the one [filter] made; false when there is none (nothing was drawn). */
+    fun showBetween(source: FrameSource, aspect: Float, srcW: Int, srcH: Int, matrix: FloatArray): Boolean
+    /** Looks at the source frame ([filtered]: at the one [filter] made) to follow the scene's brightness (a 2 KB readback): call every few frames, only matters when [Finish.tone]. */
+    fun sampleTone(source: FrameSource, matrix: FloatArray, nowMs: Long, filtered: Boolean = false)
     /** Draws the source frame scaled into a w x h RGBA8 image (aspect kept, black bars) and returns its pixels, rows top-first. */
     fun readInput(source: FrameSource, w: Int, h: Int, aspect: Float, matrix: FloatArray): ByteBuffer
     /** Shows enhanced pixels (outWidth x outHeight RGBA8), cropped to the real picture. */
     fun showEnhanced(pixels: ByteBuffer, aspect: Float)
     /** The same for a model's 8-bit planes: the GPU turns them into the pixels [showEnhanced] would get from the CPU. */
     fun showPlanes(planes: Enhancer.Planes, aspect: Float)
+    /** The picture of the last [showEnhanced] / [showPlanes] again: the film stands still, only the view changed. */
+    fun showAgain(aspect: Float)
     /** GPU path: the source frame upscaled and sharpened by a shader. */
     fun showDirect(source: FrameSource, aspect: Float, srcW: Int, srcH: Int, matrix: FloatArray)
     /** Waits until the GPU finished (only for measurements). */

@@ -39,7 +39,4 @@ object HtpMap {
         bySoc.entries.firstOrNull { s.startsWith(it.key) }?.let { return it.value }
         return byPlatform[platform.orEmpty().trim().lowercase()] ?: 0
     }
-
-    /** HTP versions that have an NPU pack (one pack per version). */
-    val PACK_VERSIONS = listOf(68, 69, 73, 75, 79)
 }

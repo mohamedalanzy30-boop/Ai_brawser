@@ -21,15 +21,18 @@ object DeviceProfiles {
     private fun platform(): String = Build.BOARD ?: ""
 
     /** HTP version of this phone (0 = none / unknown), without reading the saved profile. */
-    fun htp(ctx: Context): Int = HtpMap.htpOf(Npu.SOC, platform())
+    fun htp(): Int = HtpMap.htpOf(Npu.SOC, platform())
+
+    /** The app's version code (0: the system does not say). */
+    fun appVersion(ctx: Context): Long = try {
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+    } catch (e: Exception) { 0L }
 
     /** App version + system build + installed pack: when this changes the profile is measured again. */
     fun measuredFor(ctx: Context): String {
-        val vc = try {
-            val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-            if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
-        } catch (e: Exception) { 0L }
-        val pack = if (Packs.enabled) Packs.installed(ctx, htp(ctx))?.sha256?.take(12) ?: "none" else "apk"
+        val vc = appVersion(ctx)
+        val pack = if (Packs.enabled) Packs.installed(ctx, htp())?.sha256?.take(12) ?: "none" else "apk"
         return "$vc|${Build.FINGERPRINT}|$pack"
     }
 
@@ -55,11 +58,12 @@ object DeviceProfiles {
             types?.isNotEmpty() == true
         } catch (e: Exception) { false }
         // neural times belong to the old app / system / pack: dropped. WebGPU is kept until the page engine reports again.
-        return DeviceProfile(Npu.SOC, htp(ctx), emptyMap(), old?.webGpu == true, hdr, minOf(w, h), want, System.currentTimeMillis())
+        return DeviceProfile(Npu.SOC, htp(), emptyMap(), old?.webGpu == true, hdr, minOf(w, h), want, System.currentTimeMillis())
     }
 
     private fun save(ctx: Context, p: DeviceProfile) {
-        try { val t = File(ctx.filesDir, "$FILE.tmp"); t.writeText(p.encode()); t.renameTo(File(ctx.filesDir, FILE)) } catch (e: Exception) { }
+        try { val t = File(ctx.filesDir, "$FILE.tmp"); t.writeText(p.encode()); java.nio.file.Files.move(t.toPath(), File(ctx.filesDir, FILE).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+        catch (e: Exception) { android.util.Log.w("AIB", "[player] device profile not kept: $e") } // measured again next time
     }
 
     @Synchronized private fun update(ctx: Context, f: (DeviceProfile) -> DeviceProfile) {

@@ -2,6 +2,7 @@ package com.aib.browser
 
 import android.graphics.Bitmap
 import android.net.Uri
+import com.aib.browser.shield.UrlCleaner
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -10,15 +11,37 @@ import java.io.File
  * Browsing history and page thumbnails, on the phone only (files/history.json, files/thumbs/<md5>.jpg).
  * Thread-safe: pages record from the main thread, the start page and address suggestions read from any thread.
  */
-class History(private val dir: File, private val log: (String) -> Unit) {
+/** [notKept]: the list could not be read or saved (what, why); null = one line in [log] */
+class History(private val dir: File, private val notKept: ((String, Exception) -> Unit)? = null, private val log: (String) -> Unit) {
     data class Page(val url: String, val title: String, val host: String, val time: Long, val visits: Int = 1)
 
     private val file = File(dir, "history.json")
-    private val items: JSONArray by lazy { try { JSONArray(file.readText()) } catch (e: Exception) { JSONArray() } }
-    private val io = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "history-io").apply { isDaemon = true } }
+    private val items: JSONArray by lazy { if (!file.exists()) JSONArray() else try { JSONArray(file.readText()) } catch (e: Exception) { lost("فتح السجل المحفوظ", e); JSONArray() } }
 
     fun pageKey(url: String) = url.substringBefore('#')
     private fun hostOf(url: String) = Uri.parse(url).host?.removePrefix("www.") ?: url
+    /** One suggestion per page: the same page with "www.", another scheme, a last slash or tracking parameters is not another. */
+    fun suggestKey(url: String) = SearchText.key(UrlCleaner.cleanUrl(Uri.parse(url))?.toString() ?: url)
+
+    /** What a page is found by. Kept while the page keeps its title, so that one new visit does not prepare the whole list again. */
+    private inner class Words(url: String, val title: String) {
+        val host = hostOf(url)
+        val text by lazy(LazyThreadSafetyMode.NONE) { SearchText.page(url, title.ifBlank { host }) }
+        val key by lazy(LazyThreadSafetyMode.NONE) { suggestKey(url) }
+    }
+    private class Entry(val page: Page, val words: Words)
+    private var words = HashMap<String, Words>()
+    /** Newest first, each page once (its latest visit); made again after a change ([save]). */
+    private var entries: List<Entry>? = null
+    private fun entries(): List<Entry> = entries ?: run {
+        val seen = HashSet<String>(); val kept = HashMap<String, Words>()
+        (items.length() - 1 downTo 0).map { items.getJSONObject(it) }.filter { seen.add(pageKey(it.optString("u"))) }.map { o ->
+            val u = o.optString("u"); val t = o.optString("t")
+            val w = words[u]?.takeIf { it.title == t } ?: Words(u, t)
+            kept[u] = w
+            Entry(Page(u, t.ifBlank { w.host }, w.host, o.optLong("d"), o.optInt("n", 1)), w)
+        }.also { entries = it; words = kept }
+    }
 
     @Synchronized fun size() = items.length()
 
@@ -28,8 +51,13 @@ class History(private val dir: File, private val log: (String) -> Unit) {
         if (!url.startsWith("http") || skip(Uri.parse(url).host)) return
         val n = items.length()
         val last = if (n > 0) items.getJSONObject(n - 1) else null
-        if (last != null && last.optString("u") == url) { if (!title.isNullOrBlank()) last.put("t", title); save(); return }
-        val now = System.currentTimeMillis(); val host = Uri.parse(url).host
+        val now = System.currentTimeMillis()
+        if (last != null && last.optString("u") == url) {
+            if (!title.isNullOrBlank()) last.put("t", title)
+            if (now - last.optLong("d") >= 600_000) last.put("n", last.optInt("n", 1) + 1) // opened again later; sooner it is the same visit, loading on
+            last.put("d", now); save(); return
+        }
+        val host = Uri.parse(url).host
         var visits = 1
         for (i in n - 1 downTo maxOf(0, n - 200)) {
             val o = items.getJSONObject(i)
@@ -41,18 +69,10 @@ class History(private val dir: File, private val log: (String) -> Unit) {
         save()
     }
 
-    /** Newest first, each page once (its latest visit); [q] filters by address or title. */
+    /** Newest first, each page once (its latest visit); [q]: only the pages whose address or title contains every word of it. */
     @Synchronized fun pages(q: String = "", limit: Int = Int.MAX_VALUE): List<Page> {
-        val seen = HashSet<String>(); val out = ArrayList<Page>()
-        for (i in items.length() - 1 downTo 0) {
-            val o = items.getJSONObject(i); val u = o.optString("u")
-            if (!seen.add(pageKey(u))) continue
-            val host = hostOf(u); val t = o.optString("t").ifBlank { host }
-            if (q.isNotEmpty() && !u.contains(q, true) && !t.contains(q, true)) continue
-            out.add(Page(u, t, host, o.optLong("d"), o.optInt("n", 1)))
-            if (out.size >= limit) break
-        }
-        return out
+        val query = SearchText.Query(q)
+        return entries().asSequence().filter { q.isBlank() || query.rank(it.words.text) > 0 }.map { it.page }.take(limit).toList()
     }
 
     /** Start page shortcuts: the sites visited most in the last 30 days (by visits, then by how recent), one page per site. */
@@ -69,13 +89,21 @@ class History(private val dir: File, private val log: (String) -> Unit) {
         return bySite.values.sortedWith(compareByDescending<Pair<Page, Int>> { it.second }.thenByDescending { it.first.time }).take(n).map { it.first }
     }
 
-    /** Address-bar suggestions: pages whose address or title contains every typed word, most visited first. */
+    /** Address-bar suggestions: pages whose address or title contains every typed word. First the site being typed, then words
+     *  that start with what is typed, then the rest; among equals the page visited often and lately. */
     @Synchronized fun suggest(q: String, n: Int): List<Page> {
-        val words = q.lowercase().split(' ').filter { it.isNotBlank() }
-        if (words.isEmpty()) return emptyList()
-        return pages().filter { p -> words.all { w -> p.url.lowercase().contains(w) || p.title.lowercase().contains(w) } }
-            .sortedWith(compareByDescending<Page> { if (it.host.startsWith(words[0])) 1 else 0 }.thenByDescending { it.visits }.thenByDescending { it.time })
-            .take(n)
+        val query = SearchText.Query(q)
+        if (query.isEmpty) return emptyList()
+        val now = System.currentTimeMillis()
+        val found = LinkedHashMap<String, Triple<Page, Int, Int>>() // page, rank, weight
+        for (e in entries()) {
+            val r = query.rank(e.words.text)
+            if (r == 0) continue
+            val w = SearchText.weight(e.page.visits, now - e.page.time); val f = found[e.words.key]
+            // the newest address stands for the page; visits by its other addresses count for it
+            found[e.words.key] = if (f == null) Triple(e.page, r, w) else Triple(f.first, maxOf(f.second, r), f.third + w)
+        }
+        return found.values.sortedWith(compareByDescending<Triple<Page, Int, Int>> { it.second }.thenByDescending { it.third }).take(n).map { it.first }
     }
 
     @Synchronized fun remove(url: String) {
@@ -98,7 +126,12 @@ class History(private val dir: File, private val log: (String) -> Unit) {
 
     @Synchronized fun clear() { while (items.length() > 0) items.remove(0); save(); io.execute { thumbDir.listFiles()?.forEach { it.delete() } } }
 
-    private fun save() { val txt = items.toString(); io.execute { try { file.writeText(txt) } catch (e: Exception) { } } }
+    private fun lost(what: String, e: Exception) = notKept?.invoke(what, e) ?: log("[AIB] $what: $e")
+    /** The file is replaced whole: the app killed in the middle of a write must not leave half a list, which reads as no history at all. */
+    private fun save() {
+        entries = null; val txt = items.toString()
+        io.execute { try { WholeFile.write(file, txt) } catch (e: Exception) { lost("حفظ السجل", e) } }
+    }
 
     /* ---------------- thumbnails: one JPEG per page (360x432, ~25 KB), at most [THUMB_MAX] files (~8 MB) ---------------- */
     val thumbDir = File(dir, "thumbs")
@@ -117,9 +150,7 @@ class History(private val dir: File, private val log: (String) -> Unit) {
             for (i in 1..63) { if (bmp.getPixel(i * 37 % bmp.width, i * 53 % bmp.height) != c0) { plain = false; break } }
             if (plain) return@execute
             thumbDir.mkdirs()
-            val f = thumbFile(url); val tmp = File(thumbDir, f.name + ".tmp")
-            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 72, it) }
-            tmp.renameTo(f)
+            WholeFile.write(thumbFile(url), flush = false) { if (!bmp.compress(Bitmap.CompressFormat.JPEG, 72, it)) throw java.io.IOException("JPEG not written") }
             if (++thumbSaves % 25 == 1) prune()
         } catch (e: Exception) { log("[AIB] thumbnail failed: $e") } finally { bmp.recycle() }
     }
@@ -141,6 +172,8 @@ class History(private val dir: File, private val log: (String) -> Unit) {
     }
 
     companion object {
+        /** One for the app, not one for each browser screen: a closed screen leaves no thread, and two never write the same file at once. */
+        internal val io = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "history-io").apply { isDaemon = true } }
         const val THUMB_W = 360
         const val THUMB_RATIO = 1.2f
         const val THUMB_MAX = 300

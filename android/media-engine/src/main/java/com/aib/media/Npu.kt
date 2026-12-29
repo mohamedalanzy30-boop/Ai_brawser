@@ -20,6 +20,12 @@ object Npu {
         companion object { fun ofTag(t: String?): Backend? = entries.firstOrNull { it.tag == t } }
     }
 
+    /**
+     * The ONNX Runtime and QNN versions in build.gradle.kts (NpuCacheTest compares them), part of a compiled copy's name: a graph compiled
+     * by other versions is compiled again instead of being loaded by libraries that did not make it.
+     */
+    const val RUNTIME = "ort1.29.0-qnn2.52.0"
+
     /** Chip name (e.g. SM8350 = Snapdragon 888, SM8750 = 8 Elite): an NPU-compiled model only runs on the chip it was compiled for. */
     val SOC: String by lazy {
         (if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else android.os.Build.HARDWARE)
@@ -51,7 +57,7 @@ object Npu {
     fun preload(dir: File, htp: Int): List<Pair<String, Boolean>> =
         PackCatalog.libsFor(htp).filter { !it.contains("Skel") }.map { n ->
             val f = File(dir, n)
-            n to (f.isFile && try { System.load(f.absolutePath); true } catch (e: Throwable) { false })
+            n to (f.isFile && try { System.load(f.absolutePath); true } catch (e: Throwable) { android.util.Log.w("AIB", "[player] pack library $n not loaded: $e"); false })
         }
 
     /** The NPU can be tried at all: HTP libraries in the APK (normal build) or in an installed pack. */

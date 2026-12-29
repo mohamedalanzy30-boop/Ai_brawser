@@ -36,7 +36,7 @@ internal class PrivateTabs(private val prefs: SharedPreferences, private val log
     fun attach(w: WebView) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             val n = name ?: (PREFIX + System.currentTimeMillis() + "-" + (++made)).also {
-                prefs.edit().putBoolean("privateLeft", true).commit()
+                if (!prefs.edit().putBoolean("privateLeft", true).commit()) log("[AIB] private profile not noted on the disk: a kill now leaves it for a later start")
                 // its service workers: the lists and the proxy gate of the normal profile (Workers)
                 loaded += it // (from here on WebView will not delete it in this process)
                 ProfileStore.getInstance().getOrCreateProfile(it).serviceWorkerController.setServiceWorkerClient(Workers.client); name = it

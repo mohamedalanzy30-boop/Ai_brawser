@@ -27,18 +27,18 @@ object ErrorPage {
     fun html(url: String, title: String, detail: String, tech: String, retry: Boolean = true, extra: String = "", head: String = ""): String {
         val host = android.net.Uri.parse(url).host ?: url
         return """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark">$head<title>${esc(title)}</title><style>
-html,body{margin:0;background:#0F1525;color:#fff;font:16px/1.5 system-ui,sans-serif}
-body{min-height:92vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;text-align:center}
-.c{max-width:420px}.i{width:84px;height:84px;margin:0 auto 18px;border-radius:26px;display:flex;align-items:center;justify-content:center;font-size:40px;
-background:linear-gradient(135deg,rgba(79,195,247,.25),rgba(155,107,242,.25));border:1px solid rgba(255,255,255,.14)}
-h1{font-size:20px;font-weight:600;margin:0 0 8px}p{color:#AEAEB2;margin:0 0 6px}.h{direction:ltr;color:#7CC4FF;word-break:break-all;font-size:14px}
-a.b{display:inline-block;margin-top:22px;padding:13px 34px;border-radius:24px;color:#fff;text-decoration:none;font-weight:600;
-background:linear-gradient(90deg,#4FC3F7,#5B7CF0,#9B6BF2);box-shadow:0 8px 24px rgba(91,124,240,.35)}
-a.b.s{background:rgba(255,255,255,.12);box-shadow:none;margin-top:12px}
-small{display:block;margin-top:18px;color:#6E6E73;direction:ltr;font-size:12px}</style></head>
-<body><div class="c"><div class="i">${if (retry) "📡" else "🔒"}</div><h1>${esc(title)}</h1><p>${esc(detail)}</p><p class="h">${esc(host)}</p>
-${if (retry) "<a class=\"b\" href=\"${esc(url)}\">إعادة المحاولة</a>" else ""}$extra<small>${esc(tech)}</small></div></body></html>"""
+<meta name="color-scheme" content="dark">$head<title>${esc(title)}</title><style>${PageLook.CSS}
+body{min-height:92vh;display:flex;align-items:center;justify-content:center;padding:24px 18px;text-align:center}
+.c{width:100%;max-width:440px;padding:30px 22px 22px;border-radius:36px}.i{width:92px;height:92px;margin:0 auto 18px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--on)}
+.i .ic{width:44px;height:44px;stroke-width:1.5}
+h1{font-size:22px;line-height:1.45;font-weight:700;margin:0 0 8px}p{color:var(--soft);line-height:1.75;margin:0 0 8px}.h{direction:ltr;color:var(--on);overflow-wrap:anywhere;font-size:15px}
+.acts{display:grid;gap:12px;margin-top:22px}.acts:empty{display:none}
+.b{--swell:1.03;display:flex;align-items:center;justify-content:center;min-height:54px;padding:8px 24px;border-radius:27px;color:var(--ink);text-decoration:none;font-weight:600}
+.b.p{color:var(--onink);background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,0) 52%),linear-gradient(100deg,#7FDCFF,#5DB9F8 55%,#B79BFF)}
+.b.s{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.06) 52%)}
+small{display:block;margin-top:18px;color:var(--soft);direction:ltr;font-size:12.5px;overflow-wrap:anywhere}</style></head>
+<body>${PageLook.GROUND}<div class="c g"><div class="i g">${PageLook.icon(if (retry) "offline" else "lock")}</div><h1>${esc(title)}</h1><p>${esc(detail)}</p><p class="h">${esc(host)}</p>
+<div class="acts">${if (retry) "<a class=\"b p g press\" href=\"${esc(url)}\">إعادة المحاولة</a>" else ""}$extra</div><small>${esc(tech)}</small></div></body></html>"""
     }
 
     /**
@@ -63,6 +63,6 @@ ${if (retry) "<a class=\"b\" href=\"${esc(url)}\">إعادة المحاولة</a
         val head = if (phase == Phase.APPLYING) "<meta http-equiv=\"refresh\" content=\"2\">" else ""
         val retry = phase != Phase.APPLYING
         return html(url, title, detail, "proxy ${phase.name.lowercase()} / ${why.name.lowercase()}", retry = retry,
-            extra = "<br><a class=\"b s\" href=\"${ProxyNet.OFF_URL}\">إيقاف الوسيط</a>", head = head)
+            extra = "<a class=\"b s g press\" href=\"${ProxyNet.OFF_URL}\">إيقاف الوسيط</a>", head = head)
     }
 }

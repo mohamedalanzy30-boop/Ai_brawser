@@ -54,6 +54,28 @@ class DataBackupTest {
         a.hist.clear()
     }
 
+    /** A document provider that only notes how its file was opened. */
+    class ModeDocs : android.content.ContentProvider() {
+        companion object { var mode: String? = null }
+        override fun openFile(uri: Uri, mode: String): android.os.ParcelFileDescriptor? { Companion.mode = mode; throw java.io.FileNotFoundException() }
+        override fun onCreate() = true
+        override fun query(u: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): android.database.Cursor? = null
+        override fun getType(uri: Uri): String? = null
+        override fun insert(uri: Uri, values: android.content.ContentValues?): Uri? = null
+        override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
+        override fun update(uri: Uri, v: android.content.ContentValues?, s: String?, a: Array<out String>?) = 0
+    }
+
+    /** Android 10+ keeps the end of a longer old file with plain "w": entries of the older backup stayed in the new one. */
+    @Test fun exportingOverAnOlderBackupEmptiesItFirst() {
+        val a = App.start().get()
+        ModeDocs.mode = null
+        org.robolectric.Robolectric.buildContentProvider(ModeDocs::class.java).create("aib.test.docs")
+        App.call(a, "writeBackup", Uri.parse("content://aib.test.docs/old.json"))
+        waitFor(a, "export snackbar") { onScreen(a, "لم يُحفظ الملف") }
+        assertEquals("wt", ModeDocs.mode)
+    }
+
     @Test fun exportThenImportOnAFreshInstallBringsEverythingBack() {
         val a = App.start().get()
         Bookmarks.save(a, BookmarkList().add("https://a.example/", "A", now = 1_000).add("https://b.example/p", "ب", now = 2_000))
@@ -174,7 +196,7 @@ class DataBackupTest {
             Regex("""\.put(?:Boolean|Int|Float|Long|String)\((?:"([A-Za-z0-9_]+)"|(?:MediaGlue\.)?(PREF_[A-Z0-9_]+))|[^A-Za-z]set\("([A-Za-z0-9_]+)"""")
                 .findAll(f.readText()).map { m -> m.groupValues[1].ifEmpty { m.groupValues[3] }.ifEmpty { consts.getValue(m.groupValues[2]) } }.toList()
         }.toSet()
-        val own = setOf("clearPending", "welcomed", "crashSeen", "listsAt", "restoreAt", "restoreUrl", "sessSeek", "sessUrl", "blockedTotal", "out10Try", "out10Off", "privateLeft", "webViewWarned", "updateAt", "updateRun", "updateTold")
+        val own = setOf("clearPending", "welcomed", "crashSeen", "listsAt", "restoreAt", "restoreUrl", "sessSeek", "sessTab", "sessUrl", "blockedTotal", "out10Try", "out10Off", "privateLeft", "webViewWarned", "updateAt", "updateRun", "updateTold")
         @Suppress("UNCHECKED_CAST") val backed = (App.call(a, "backupSettings") as List<Backup.Setting>).map { it.key }.toSet()
         assertEquals("written but neither backed up nor the app's own", emptySet<String>(), written - backed - own)
         assertEquals("backed up but never written (a typo?)", emptySet<String>(), backed - written)

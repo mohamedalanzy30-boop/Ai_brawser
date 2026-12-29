@@ -59,10 +59,10 @@ internal fun MainActivity.showWelcome() {
         feature(R.drawable.ic_lock, Ui.LINK, "خصوصيتك لك", "لا إحصاءات ولا تقارير ولا معرّف. السجل والصور المصغّرة على جوالك فقط.")
         feature(R.drawable.ic_play, Ui.LABEL, "أكمل من حيث توقفت", "علامات التبويب والأفلام تعود كما تركتها، حتى لو أغلق Android التطبيق.")
         col.addView(Ui.text(this, "كل الأدوات في زر ✨ أسفل الشاشة، والضغط عليه مطوّلاً يفتح الإعدادات.", 13f, Ui.SECONDARY).apply { gravity = Gravity.CENTER; setPadding(dp(12), dp(14), dp(12), dp(14)) }, LinearLayout.LayoutParams(-1, -2))
-        col.addView(Ui.text(this, "ابدأ التصفح", 17f, bold = true).apply {
+        col.addView(Ui.text(this, "ابدأ التصفح", 17f, Ui.INK, bold = true).apply {
             gravity = Gravity.CENTER; isClickable = true; contentDescription = "ابدأ التصفح"
             background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Ui.RIPPLE),
-                android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, Ui.BRAND).apply { cornerRadius = dp(26).toFloat() }, null)
+                android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, Ui.BRAND_LIGHT).apply { cornerRadius = dp(26).toFloat() }, null)
             setOnClickListener { dlg.dismiss() }
             Ui.liquidPress(this)
         }, LinearLayout.LayoutParams(-1, dp(52)))
@@ -96,7 +96,8 @@ internal fun MainActivity.showMenu() {
             Ui.Action(R.drawable.ic_share, "مشاركة", onClick = then { shareText(web.title ?: url, url) }),
             Ui.Action(R.drawable.ic_find, "بحث في الصفحة", onClick = then { showFind() }),
             Ui.Action(R.drawable.ic_desktop, "نسخة سطح المكتب", on = policy(host).desktop == true, onClick = then { toggleDesktop() }),
-            Ui.Action(if (marked) R.drawable.ic_star_fill else R.drawable.ic_star, if (marked) "في الإشارات" else "إشارة مرجعية", on = marked, onClick = then { toggleBookmark() }),
+            Ui.Action(if (marked) R.drawable.ic_star_fill else R.drawable.ic_star, if (marked) "في الإشارات" else "إشارة مرجعية", on = marked,
+                desc = if (marked) "إزالة من الإشارات المرجعية" else "إضافة إلى الإشارات المرجعية", onClick = then { toggleBookmark() }),
             Ui.Action(R.drawable.ic_save, "حفظ الصفحة", onClick = then { savePage() }),
             Ui.Action(R.drawable.ic_print, "طباعة / PDF", onClick = then { printPage() }),
             Ui.Action(R.drawable.ic_download, "التحميلات", onClick = then { showDownloads() }),
@@ -108,6 +109,7 @@ internal fun MainActivity.showMenu() {
             Ui.Action(R.drawable.ic_history, "السجل", onClick = then { showHistory() }),
         ))
         Ui.Group(this, col, null).apply {
+            if (web.canGoForward()) link("تقدّم") { dlg.dismiss(); historyGo(1) } // (also a swipe over the address)
             if (page) link("وضع القراءة") { dlg.dismiss(); openReader() }
             if (page) link("إعدادات هذا الموقع") { dlg.dismiss(); showSiteSettings() }
             if (page) link("الإشارات المرجعية", Bookmarks.load(this@showMenu).items.size.let { if (it > 0) "$it" else "" }) { dlg.dismiss(); showBookmarks() }
@@ -141,9 +143,9 @@ internal fun MainActivity.showSettings() {
             toggle("HDR ديناميكي لكل مشهد في المشغّل (فكرة HDR10+)", on("tone")) { set("tone", it); applyConfig() }
             toggle("تحسين الصور", on("images")) { set("images", it); applyConfig() }
         }
-        Ui.Group(this, col, "الدقة المستهدفة").segmented(targetLabels, targets.indexOf(prefs.getInt("target", 0)).coerceAtLeast(0)) { i -> prefs.edit().putInt("target", targets[i]).apply(); applyConfig() }
+        Ui.Group(this, col, "الدقة المستهدفة (للصور)").segmented(targetLabels, targets.indexOf(prefs.getInt("target", 0)).coerceAtLeast(0)) { i -> prefs.edit().putInt("target", targets[i]).apply(); applyConfig() }
         Ui.Group(this, col, "إزالة الضوضاء وتكسّر الضغط (في المشغّل)").segmented(denoiseLabels, denoise.indexOfFirst { it == prefs.getFloat("denoise", 0.35f) }.let { if (it < 0) 2 else it }) { i -> prefs.edit().putFloat("denoise", denoise[i]).apply(); applyConfig() }
-        Ui.Group(this, col, "المشغّل", "المشغّل الأصلي يرفع الدقة على المعالج العصبي في جوالك.").apply {
+        Ui.Group(this, col, "المشغّل", "المشغّل الأصلي يرفع الدقة على المعالج العصبي في جوالك، وفيه دائماً السرعة والقفل والنافذة المصغّرة والإيماءات.").apply {
             toggle("فتح الأفلام تلقائياً في المشغّل الأصلي", on("autoNative")) { set("autoNative", it); applyConfig() }
             toggle("أدوات إضافية فوق مشغّل الموقع (سرعة، قفل، إيماءات)", on("gestures")) { set("gestures", it); applyConfig() }
             toggle("سطوع أعلى في ملء الشاشة", on("brightness")) { set("brightness", it) }
@@ -173,7 +175,7 @@ internal fun MainActivity.showSettings() {
             val at = prefs.getLong("listsAt", 0)
             link("تحديث قوائم الحظر الآن", if (at > 0) java.text.SimpleDateFormat("d/M", java.util.Locale.US).format(java.util.Date(at)) else "${adHosts.size}") { updateLists(true) }
             action("مسح الكوكيز وبيانات المواقع الآن", Ui.RED) {
-                android.app.AlertDialog.Builder(this@showSettings, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                Ui.Alert(this@showSettings)
                     .setTitle("مسح بيانات المواقع؟").setMessage("ستخرج من حساباتك في المواقع، وتُحذف الكوكيز والبيانات المخزنة. السجل يبقى.")
                     .setNegativeButton("إلغاء", null)
                     .setPositiveButton("مسح") { _, _ -> clearSiteData { Toast.makeText(this@showSettings, "تم مسح بيانات المواقع", Toast.LENGTH_SHORT).show() } }
@@ -186,7 +188,7 @@ internal fun MainActivity.showSettings() {
         Ui.Group(this, col, "محرك البحث", "محرّكا DuckDuckGo و Startpage لا يبنيان ملفاً عن عمليات بحثك.").segmented(engineLabels, engine()) { i -> prefs.edit().putInt("engine", i).apply() }
         Ui.Group(this, col, "بدون إنترنت").apply {
             link("حفظ هذه الصفحة") { dlg.dismiss(); savePage() }
-            media.lastOrNull { !it.hls }?.let { m -> link("تحميل الفيديو الحالي") { dlg.dismiss(); download(m.url, web.settings.userAgentString, null, "video/mp4") } }
+            pageMedia().lastOrNull { !it.hls }?.let { m -> link("تحميل الفيديو الحالي") { dlg.dismiss(); download(m.url, web.settings.userAgentString, null, "video/mp4") } }
             link("التحميلات") { dlg.dismiss(); showDownloads() }
             link("الصفحات المحفوظة", "${savedDir.listFiles()?.size ?: 0}") { dlg.dismiss(); showSaved() }
         }
@@ -195,6 +197,7 @@ internal fun MainActivity.showSettings() {
         }
         Ui.Group(this, col, "عام").apply {
             link("المتصفح الافتراضي", if (isDefaultBrowser()) "AI Browser" else "متصفح آخر") { dlg.dismiss(); askDefaultBrowser() }
+            toggle("الزجاج السائل: الصفحة تنكسر خلف أزرار المتصفح", on("liveGlass")) { set("liveGlass", it); updateGlass() }
             toggle("الوضع الداكن لكل المواقع", on("dark")) { set("dark", it); applyDark(); web.reload() }
             toggle("إخفاء نوافذ الكوكيز", on("cookies")) { set("cookies", it); registerScript(); web.reload() }
             toggle("لا تشغّل الفيديو تلقائياً (توفير البيانات)", on("noAutoplay")) { set("noAutoplay", it); for (w in liveViews()) w.settings.mediaPlaybackRequiresUserGesture = it }
@@ -282,14 +285,14 @@ internal fun MainActivity.isSavedPage(url: String?): Boolean {
  *  (back and forward, a tab or session put back) and again when each page starts (PageClient). */
 internal fun MainActivity.fileAccessFor(w: WebView, url: String?) { w.settings.allowFileAccess = isSavedPage(url) }
 
-/** An address to load in the page on screen: a saved page opens as a file, any other file: address is never loaded (it would
- *  become "http://file:///…"); the rest as typed (go). */
+/** An address to load again in the page on screen: a saved page opens as a file, a web page as ever. Any other (a file elsewhere,
+ *  blob:, data:, about:) can not be opened again and is not something to search for: the start page. */
 internal fun MainActivity.openAddress(url: String) {
     fileAccessFor(web, url)
     when {
         isSavedPage(url) -> web.loadUrl(url)
-        url.startsWith("file:", true) -> go(StartPage.URL)
-        else -> go(url)
+        url.startsWith("http://", true) || url.startsWith("https://", true) -> go(url)
+        else -> go(StartPage.URL)
     }
 }
 

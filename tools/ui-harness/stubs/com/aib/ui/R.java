@@ -4,4 +4,7 @@ public final class R {
   public static final class drawable {
     public static final int ic_chevron = 0x7f020001;
   }
+  public static final class style {
+    public static final int AibSheet = 0x7f040001;
+  }
 }

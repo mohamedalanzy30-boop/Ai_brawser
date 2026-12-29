@@ -35,16 +35,18 @@ object Saver {
         return Target(null, f, f.outputStream(), f.name, mime)
     }
 
-    /** Closes the file; [ok] = complete (published to the Downloads app) or not (deleted). Returns the file's address to open, or null. */
+    /** Closes the file; [ok] = complete (published to the Downloads app) or not (deleted). Returns the file's address to open, or null.
+     *  Throws when a complete file cannot be closed: its last bytes had no room. It is deleted then too. */
     fun finish(c: Context, t: Target, ok: Boolean): Uri? {
-        try { t.out.close() } catch (e: Exception) { }
-        if (t.uri != null) {
-            if (!ok) { try { c.contentResolver.delete(t.uri, null, null) } catch (e: Exception) { }; return null }
-            c.contentResolver.update(t.uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-            return t.uri
+        val cut = try { t.out.close(); null } catch (e: java.io.IOException) { e }
+        if (!ok || cut != null) {
+            if (t.uri != null) try { c.contentResolver.delete(t.uri, null, null) } catch (e: Exception) { } else t.file?.delete()
+            if (ok && cut != null) throw cut
+            return null
         }
-        if (!ok) t.file?.delete()
-        return null // app folder on Android 9 and older: its path is shown in the message, opened from a file manager
+        if (t.uri == null) return null // app folder on Android 9 and older: its path is shown in the message, opened from a file manager
+        c.contentResolver.update(t.uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        return t.uri
     }
 
     /** Decodes a data: address ("data:[mime][;base64],payload"). Returns the mime type and the bytes. */

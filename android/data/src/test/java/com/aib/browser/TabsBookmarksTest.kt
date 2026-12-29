@@ -7,6 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TabsBookmarksTest {
+    /** nothing saved, or a list with nothing in it, is no damage; half a file is */
+    @Test fun onlyADamagedListIsReported() {
+        fun damaged(s: String?): Int { var n = 0; TabList.fromJson(s) { n++ }; BookmarkList.fromJson(s) { n++ }; return n }
+        assertEquals(0, damaged(null)); assertEquals(0, damaged("")); assertEquals(1, damaged("[]")) // (an array is no tab list)
+        var n = 0; assertNull(TabList.fromJson("""{"cur":0,"tabs":[]}""") { n++ }); assertEquals(0, n)
+        assertNull(TabList.fromJson("""{"cur":0,"tabs":[{"id":1,"u":"https://a.com""") { n++ }); assertEquals(1, n)
+    }
+
     @Test fun addOpensAfterCurrentAndSelects() {
         val l = TabList()
         val a = l.add("https://a.com", now = 1)

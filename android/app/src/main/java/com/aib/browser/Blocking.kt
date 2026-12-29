@@ -11,7 +11,15 @@ import com.aib.browser.shield.Stealth
 /* Ad, tracker and adult blocking for MainActivity: the bundled host lists, their weekly update, and the stand-in
  * answers that keep sites from noticing (Stealth), the blocked-page notice and Google fonts. */
 
-internal fun MainActivity.loadList(name: String): Set<String> = try { assets.open(name).bufferedReader().useLines(HostLists::hostSet) } catch (e: Exception) { emptySet() }
+internal fun MainActivity.loadList(name: String): Set<String> = try { assets.open(name).bufferedReader().useLines(HostLists::hostSet) } catch (e: Exception) {
+    addLog("[AIB] list $name not read: $e"); emptySet()
+}
+
+/** The updated list goes to the phone and into use; false (said in the log) when it could not be saved: the lists stay as they were. */
+@Synchronized internal fun MainActivity.saveList(set: Set<String>): Boolean = try {
+    WholeFile.write(updatedList) { out -> val w = out.bufferedWriter(); for (d in set) { w.write(d); w.write("\n") }; w.flush() }
+    adHosts = HostLists.hostSet(set.asSequence()); prefs.edit().putLong("listsAt", System.currentTimeMillis()).apply(); true
+} catch (e: Exception) { addLog("[AIB] list save failed: $e"); ActionLog.problem(ActionLog.Kind.FAIL, "حفظ قوائم الحظر", ActionLog.describe(e)); false }
 
 internal fun MainActivity.loadLists() {
     adListUntil = System.nanoTime() + 3_000_000_000L // requests wait for the ad list at most this long (awaitAdList)
@@ -20,7 +28,7 @@ internal fun MainActivity.loadLists() {
         try { if (adultOn) { adultHosts = loadList("adulthosts.txt"); addLog("[AIB] adult filter: ${adultHosts.size} hosts") } } finally { adultReady.countDown() }
         try {
             // the list updated on the phone (if any) is newer than the one bundled at build time
-            adHosts = updatedList.takeIf { it.length() > 0 }?.let { f -> try { f.bufferedReader().useLines(HostLists::hostSet) } catch (e: Exception) { null } }
+            adHosts = updatedList.takeIf { it.length() > 0 }?.let { f -> try { f.bufferedReader().useLines(HostLists::hostSet) } catch (e: Exception) { addLog("[AIB] updated list not read: $e"); null } }
                 ?.takeIf { it.size > 10000 } ?: loadList("adhosts.txt")
             addLog("[AIB] ad blocker: ${adHosts.size} hosts")
         } finally { adsReady.countDown() } // (the first page's requests were waiting: an unreadable list must not keep them waiting)
@@ -54,13 +62,7 @@ internal fun MainActivity.updateLists(manual: Boolean) {
             c.disconnect()
         } catch (e: Exception) { addLog("[AIB] list update failed: ${src.substringAfterLast('/')} ${e.javaClass.simpleName}") } // the class only: a message may name the proxy
         // a partial download must never shrink protection: keep the old list unless the new one is complete enough
-        val good = HostLists.updateIsComplete(ok, set.size, adHosts.size)
-        if (good) try {
-            val tmp = java.io.File(filesDir, "adhosts.tmp")
-            tmp.bufferedWriter().use { w -> for (d in set) { w.write(d); w.write("\n") } }
-            tmp.renameTo(updatedList)
-            adHosts = set; prefs.edit().putLong("listsAt", System.currentTimeMillis()).apply()
-        } catch (e: Exception) { addLog("[AIB] list save failed: $e") }
+        val good = HostLists.updateIsComplete(ok, set.size, adHosts.size) && saveList(set)
         addLog("[AIB] block lists ${if (good) "updated" else "not updated"}: ${set.size} hosts from $ok/${listSources.size} sources")
         updating = false
         if (manual) ui.post { Toast.makeText(this, if (good) "تم تحديث قوائم الحظر: ${set.size} نطاق" else "تعذّر التحديث، القوائم الحالية باقية", Toast.LENGTH_SHORT).show() }
@@ -90,9 +92,10 @@ internal fun MainActivity.fakeResponse(req: WebResourceRequest): WebResourceResp
 /** viewport meta: without it the page is laid out 980px wide and zoomed out (tiny text); the address bar shows the blocked host */
 internal fun MainActivity.blockedHtml(host: String?): String {
     val h = android.text.TextUtils.htmlEncode(host ?: "")
-    return "<!doctype html><html dir='rtl' lang='ar'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head>" +
-        "<body style='margin:0;background:#0F1525;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:90vh;text-align:center'>" +
-        "<div><div style='font-size:48px'>🛡️</div><p style='font-size:18px;margin:16px 0 8px'>هذا الموقع محجوب</p><p dir='ltr' style='color:#98989d;margin:0'>$h</p></div></body></html>"
+    return "<!doctype html><html dir='rtl' lang='ar'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><style>${PageLook.CSS}" +
+        "body{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px;text-align:center}main{width:100%;max-width:420px;padding:28px 20px}" +
+        "main .ic{width:40px;height:40px;color:var(--on)}h1{font-size:20px;line-height:1.45;margin:14px 0 6px}p{margin:0;color:var(--soft);overflow-wrap:anywhere}</style></head>" +
+        "<body>${PageLook.GROUND}<main class='g'>${PageLook.icon("shield")}<h1>هذا الموقع محجوب</h1><p dir='ltr'>$h</p></main></body></html>"
 }
 
 internal fun MainActivity.blockedPage(host: String?, w: WebView = web) =
