@@ -52,7 +52,7 @@ object FakePhone {
         ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MODEL", "SM8750"); ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MANUFACTURER", "QTI")
         for ((n, c) in listOf("EGL_NO_DISPLAY" to android.opengl.EGLDisplay::class.java, "EGL_NO_CONTEXT" to android.opengl.EGLContext::class.java, "EGL_NO_SURFACE" to android.opengl.EGLSurface::class.java)) // (made by native code on a phone)
             ReflectionHelpers.setStaticField(android.opengl.EGL14::class.java, n, ReflectionHelpers.callConstructor(c, ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 0L)))
-        GlSaysYes.floatTargets = true; Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; CpuNpu.starting = null; CpuNpu.compiling = null; storage(true)
+        GlSaysYes.floatTargets = true; GlSaysYes.finishMs = 0; Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; CpuNpu.starting = null; CpuNpu.compiling = null; storage(true)
         TinyPack.model = { if (it == "realesr-x4v3-640x360-w8a8qat.onnx") bytes("tiny-u8.onnx") else null }
     }
     fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
@@ -255,5 +255,18 @@ class PipelineTest {
         open(); p.aiWanted = false; p.setVideoSize(640, 360, 1f); play(3)
         var line = ""; p.timeFilters { line = it }
         assertTrue(until { line.isNotEmpty() }); assertTrue(line, Regex("filters at 1920x1080, ms per frame: none [0-9.]+ chroma [0-9.]+ .*steady [0-9.]+ all [0-9.]+").matches(line))
+    }
+
+    /** an emulator's GPU took 5 s a frame: five frames of every filter held it for 77 s without a pause, and Android restarts itself after 60 */
+    @Test fun theSelfTestDoesNotHoldASlowGpuForLong() {
+        fun frames(ms: Long): Pair<Int, String> {
+            var line = ""; GlSaysYes.finishes.set(0); GlSaysYes.finishMs = ms; p.timeFilters { line = it }
+            assertTrue(until { line.isNotEmpty() }); GlSaysYes.finishMs = 0; return GlSaysYes.finishes.get() to line
+        }
+        open(); p.aiWanted = false; p.setVideoSize(640, 360, 1f); play(3)
+        val (slow, line) = frames(2000)
+        assertEquals("one frame that makes the filter's shaders and one that counts, for each of the 12", 24, slow)
+        assertTrue(line, Regex("none 20[0-9]{2}[.].* all 20[0-9]{2}[.][0-9]").containsMatchIn(line))
+        assertEquals("a phone's GPU still draws all 16", 12 * 16, frames(20).first)
     }
 }
