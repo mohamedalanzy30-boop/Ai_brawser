@@ -45,9 +45,10 @@ class ModelMetaTest {
      * with one more appended (protobuf joins repeated fields), so the walk gets past the big graph field to the end.
      */
     @Test fun realModel() {
-        val b = File("../../tools/srq/models/lsdir-640x360-w8a8.onnx").readBytes()
         val own = mapOf("onnx.infer" to "onnxruntime.quant", "aib.out_scale" to "0.00392156862745098", "aib.out_zero" to "0")
-        assertEquals(own, ModelMeta.props(b))
+        fun file(end: String) = File("../../tools/srq/models/lsdir-640x360-w8a8$end.onnx").readBytes()
+        for (chip in listOf("-v68", "-v79")) assertEquals(chip, own, ModelMeta.props(file(chip)))
+        val b = file(""); assertEquals(own, ModelMeta.props(b))
         val more = ByteArrayOutputStream().also { o -> o.write(b); bytesField(o, 14, entry("last", "one")) }.toByteArray()
         assertEquals(own + ("last" to "one"), ModelMeta.props(more))
     }

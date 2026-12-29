@@ -1,4 +1,5 @@
-"""Checks precompile.py on the app's own model at 64x64 (run in the venv precompile.py needs; about 30 s, no phone).
+"""Checks precompile.py on the app's own model at 64x64 (run in the venv precompile.py needs; about 30 s, no phone), and that the compiled
+files the app ships (tools/srq/models/*-v68.onnx, *-v79.onnx) are what it makes of that model.
 
 For each phone chip, on Qualcomm's HTP simulator: the precompiled file gives exactly the picture the model gives when it is compiled at
 load time, it holds only what the app's ONNX Runtime 1.29 knows, and it keeps the 8-bit output's metadata.
@@ -22,8 +23,14 @@ def main():
     img = np.stack([x / 63, y / 63, (x // 8 + y // 8) % 2 * 0.6 + 0.2], -1) + np.random.default_rng(1).normal(0, 0.02, (64, 64, 3))
     img = img.clip(0, 1).astype(np.float32)
     with tempfile.TemporaryDirectory() as d:
+        shipped = os.path.join(HERE, 'models/lsdir-640x360-w8a8.onnx')
+        subprocess.run([sys.executable, os.path.join(HERE, 'precompile.py'), shipped, d], check=True)
+        for htp in precompile.CHIPS:
+            name = f'lsdir-640x360-w8a8-v{htp}.onnx'
+            assert open(os.path.join(d, name), 'rb').read() == open(os.path.join(HERE, 'models', name), 'rb').read(), f'{name} is not made of this model: run precompile.py again'
+        print('the compiled files in models/ are of the model there')
         src = os.path.join(d, 'model.onnx')
-        m = onnx.load(os.path.join(HERE, 'models/lsdir-640x360-w8a8.onnx'))
+        m = onnx.load(shipped)
         for v, size in ((m.graph.input[0], 64), (m.graph.output[0], 256)):  # convolutions only: the same weights take any size
             v.type.tensor_type.shape.dim[2].dim_value = v.type.tensor_type.shape.dim[3].dim_value = size
         del m.graph.value_info[:]

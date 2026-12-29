@@ -111,6 +111,9 @@ android {
             // If the NPU cannot run a model fast enough (the player tests it first), the GPU path takes over.
             excludes += listOf("**/libQnnDsp*.so", "**/libQnnGpu.so", "**/libQnnHtpV69*.so",
                 "**/libQnnHtpV73*.so", "**/libQnnHtpV75*.so", "**/libQnnHtpV81*.so", "**/libQnnHtpV85*.so")
+            // Qualcomm's model compiler, over half of the installed app until 0.2.166: the APK's models are compiled ahead of time for
+            // the two phones (tools/srq/precompile.py). Another qnn-runtime needs them made again (NpuCacheTest)
+            excludes += "**/libQnnHtpPrepare.so"
             if (packs) excludes += "**/libQnn*.so" // lean build: every HTP library comes from the pack
         }
     }

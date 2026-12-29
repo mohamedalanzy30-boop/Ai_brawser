@@ -1,4 +1,5 @@
-"""The player's video model, from its public weights to the file the app ships (tools/srq/models/lsdir-640x360-w8a8.onnx).
+"""The player's video model, from its public weights to the quantized file (tools/srq/models/lsdir-640x360-w8a8.onnx) that
+../precompile.py turns into the two the app ships.
 
   LSDIR_WORK=<folder with films/> python build.py OUT_DIR [--wide 1] [--steps 500]
 

@@ -222,11 +222,12 @@ class SrPolicyTest {
         assertEquals(null, Npu.Backend.ofTag(""))
     }
 
-    /** One video model in the app: a size has one file, and no two sizes share one. */
+    /** One video model in the app: the file compiled for this phone's NPU, then (NPU packs) the one for any chip; no two sizes share one. */
     @Test fun oneModelForEverySize() {
-        assertEquals(listOf(SrPolicy.ModelFile("lsdir", Npu.Backend.W8A8, "lsdir-640x360-w8a8.onnx")), SrPolicy.modelFiles(640, 360))
-        val all = SrPolicy.SIZES.flatMap { (w, h) -> SrPolicy.modelFiles(w, h).map { it.file } }
-        assertEquals(SrPolicy.SIZES.size, all.toSet().size); assertEquals(all.size, all.toSet().size)
+        assertEquals(listOf(SrPolicy.ModelFile("lsdir", Npu.Backend.W8A8, "lsdir-640x360-w8a8-v79.onnx", ready = true), SrPolicy.ModelFile("lsdir", Npu.Backend.W8A8, "lsdir-640x360-w8a8.onnx")), SrPolicy.modelFiles(640, 360, 79))
+        assertEquals("lsdir-640x360-w8a8-v68.onnx", SrPolicy.modelFiles(640, 360, 68).first().file)
+        val all = SrPolicy.SIZES.flatMap { (w, h) -> SrPolicy.modelFiles(w, h, 79).map { it.file } }
+        assertEquals(2 * SrPolicy.SIZES.size, all.toSet().size); assertEquals(all.size, all.toSet().size)
         assertEquals(1280 to 720, SrPolicy.MAX_IN_W to SrPolicy.MAX_IN_H)
         assertEquals(SrPolicy.SIZES.last(), SrPolicy.MAX_IN_W to SrPolicy.MAX_IN_H)
     }
