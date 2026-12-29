@@ -67,7 +67,9 @@ class FilmBufferTest {
     /** memory runs short while the film plays: it gives back, plays on with what it needs, and loads ahead again afterwards */
     @Test fun shortOfMemoryTheFilmGivesBackAndPlaysOn() {
         phoneCanSpare(1200); open(10); val before = fill(); assertTrue("$before MB", before > 250)
-        phoneCanSpare(-100); looks(); player.seekTo(player.currentPosition + 190_000); looks(); val short = fill()
+        phoneCanSpare(-100); looks(); player.seekTo(player.currentPosition + 190_000)
+        // (its own threads do this: wait for it, then see that it stays so)
+        Player.until(60_000) { held() < before * 0.6 }; looks(); val short = fill()
         assertTrue("$before MB before, $short MB when the phone has none left", short < before * 0.6); assertTrue("only ${ahead()} s ahead", ahead() >= 30)
         assertEquals("the film goes on", androidx.media3.common.Player.STATE_READY, player.playbackState); assertEquals(null, player.playerError)
         phoneCanSpare(1200); looks(); assertTrue("it loads ahead again", fill() > 250)
