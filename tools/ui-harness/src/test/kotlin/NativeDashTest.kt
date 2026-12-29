@@ -9,6 +9,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /**
  * DASH (plan 4): a page that plays a DASH film (dash.js, Shaka: the video's source is a blob:) loads its .mpd manifest and then
@@ -61,5 +64,44 @@ class NativeDashTest {
         App.set(a, "lastNativeAt", 0L); App.set(a, "nativeOpen", false)
         App.call(a, "openNative", "https://cdn.films.example/f/film.mp4?from=x.mpd", 0.0, 0.0)
         opened(a)!!.let { assertFalse(it.getBooleanExtra("dash", false)); assertFalse(it.getBooleanExtra("hls", false)) }
+    }
+
+    /** a link to another page of the same site: WebView says a new document began, 5 s after the last request of the one before */
+    private fun next(w: WebView, url: String) {
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(5)); shadowOf(w).webViewClient.onPageStarted(w, url, null); ShadowLooper.idleMainLooper()
+    }
+
+    /** found by the release check on the CI emulator: the DASH page opened the HLS film of the page before it */
+    @Test fun aPageGetsItsOwnFilmNotTheOneOfThePageBefore() {
+        val (a, w) = page(); next(w, "https://films.example/watch/1")
+        loaded(a, w, "https://cdn.films.example/1/master.m3u8"); loaded(a, w, "https://cdn.films.example/1/ar.vtt")
+        next(w, "https://films.example/watch/2")
+        loaded(a, w, "https://cdn.films.example/2/manifest.mpd"); loaded(a, w, "https://cdn.films.example/2/ar.vtt")
+        App.call(a, "openNative", "blob:https://films.example/2", 0.0, 0.0)
+        opened(a)!!.let { assertEquals("https://cdn.films.example/2/manifest.mpd", it.getStringExtra("url")); assertTrue(it.getBooleanExtra("dash", false)); assertEquals(listOf("https://cdn.films.example/2/ar.vtt"), it.getStringArrayListExtra("subs")) }
+        // back on the first page, which loads the same playlist again
+        App.set(a, "lastNativeAt", 0L); App.set(a, "nativeOpen", false)
+        next(w, "https://films.example/watch/1"); loaded(a, w, "https://cdn.films.example/1/master.m3u8")
+        App.call(a, "openNative", "blob:https://films.example/1", 0.0, 0.0)
+        opened(a)!!.let { assertEquals("https://cdn.films.example/1/master.m3u8", it.getStringExtra("url")); assertEquals("subtitles of another film", emptyList<String>(), it.getStringArrayListExtra("subs")) }
+    }
+
+    /** the page before loaded the playlist and this one only plays it (from its own storage): the list still finds the film */
+    @Test fun aPageThatLoadsNothingItselfGetsTheFilmOfThePageBefore() {
+        val (a, w) = page(); next(w, "https://films.example/watch/1")
+        loaded(a, w, "https://cdn.films.example/1/master.m3u8"); loaded(a, w, "https://cdn.films.example/1/ar.vtt")
+        next(w, "https://films.example/play/1")
+        App.call(a, "openNative", "blob:https://films.example/1", 0.0, 0.0)
+        opened(a)!!.let { assertEquals("https://cdn.films.example/1/master.m3u8", it.getStringExtra("url")); assertEquals(listOf("https://cdn.films.example/1/ar.vtt"), it.getStringArrayListExtra("subs")) }
+    }
+
+    /** a request of the new page can reach the app a moment before WebView says that the page began */
+    @Test fun aPlaylistAskedForAsThePageBeginsIsThePagesOwn() {
+        val (a, w) = page(); next(w, "https://films.example/watch/1")
+        loaded(a, w, "https://cdn.films.example/1/master.m3u8")
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(5)); loaded(a, w, "https://cdn.films.example/2/manifest.mpd")
+        ShadowSystemClock.advanceBy(Duration.ofMillis(100)); shadowOf(w).webViewClient.onPageStarted(w, "https://films.example/watch/2", null); ShadowLooper.idleMainLooper()
+        App.call(a, "openNative", "blob:https://films.example/2", 0.0, 0.0)
+        assertEquals("https://cdn.films.example/2/manifest.mpd", opened(a)!!.getStringExtra("url"))
     }
 }
