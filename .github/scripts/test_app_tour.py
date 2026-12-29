@@ -685,6 +685,12 @@ expect(len(t.native_crashes()) == 1, "without a tombstone, libc's line alone sti
 scan((SIGNAL + TOMB, SIGNAL + TOMB, False))
 expect(len(t.native_crashes()) == 1, "the log read twice gives one native crash, not two")
 
+WATCHDOG = "12-20 04:00:04.000 W/Watchdog(514): *** WATCHDOG KILLING SYSTEM PROCESS: Blocked in monitor com.android.server.wm.WindowManagerService on foreground thread\n"
+scan((FILL + WATCHDOG + FILL, FILL + WATCHDOG, False))
+expect(t.system_death() == [WATCHDOG.strip()], "when Android itself goes down, its watchdog's reason is found, once")
+scan((FILL + CRASH, FILL, False))
+expect(t.system_death() == [], "an app's crash is not Android's end")
+
 
 def with_download(text, fn):
     """fn() with a phone whose Downloads folder answers [text] for the newest backup"""
