@@ -37,7 +37,7 @@ abstract class ReportActivity(private val title: String) : Activity() {
             .also { row.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
         btn("نسخ") {
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(title, synchronized(report) { report.toString() }))
-            show("(copied)")
+            show(if (unfinished.isFile) "(نُسخ، لكن الاختبار لم ينتهِ بعد: انتظر كلمة done ثم انسخ مرة ثانية)" else "(copied)")
         }
         btn("إغلاق") { finish() }
         logView = TextView(this).apply { textSize = 11f; setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE; textDirection = TextView.TEXT_DIRECTION_LTR }

@@ -80,7 +80,8 @@ def network(name, path):
 
 def run(path, frame):
     """The model's output as it is (8-bit numbers or float), and the same as pixels 0..255."""
-    o = ort.InferenceSession(path, providers=['CPUExecutionProvider'])
+    so = ort.SessionOptions(); so.add_session_config_entry('session.x64quantprecision', '1')  # exact 8-bit sums on a processor without VNNI (CI)
+    o = ort.InferenceSession(path, so, providers=['CPUExecutionProvider'])
     y = o.run(None, {o.get_inputs()[0].name: (frame.astype(np.float32) / 255).transpose(2, 0, 1)[None]})[0][0].transpose(1, 2, 0)
     assert y.shape == (OUT_H, OUT_W, 3), (path, y.shape)
     meta = o.get_modelmeta().custom_metadata_map  # a W8A8 output is not a pixel yet: u8_output.py wrote how to get there
@@ -88,13 +89,48 @@ def run(path, frame):
     return y, np.clip((y.astype(np.float32) - zero) * scale if y.dtype == np.uint8 else y, 0, 1) * 255
 
 
+def add_first(path):
+    """x4 networks end with DepthToSpace(features) + the input enlarged by repeating pixels. The same sum, made before DepthToSpace."""
+    m = onnx.load(path); g = m.graph
+    add, d2s = g.node[-1], next(n for n in g.node if n.op_type == 'DepthToSpace')
+    big = next(n for n in g.node if n.op_type == 'Resize')
+    mode = {x.name: helper.get_attribute_value(x) for x in d2s.attribute}
+    assert add.op_type == 'Add' and {*add.input} == {d2s.output[0], big.output[0]} and mode['mode'] == b'CRD', path
+    n = mode['blocksize'] ** 2
+    g.initializer.append(numpy_helper.from_array(np.repeat(np.arange(3), n), 'each_pixel'))
+    for x in (add, d2s, big):
+        g.node.remove(x)
+    g.node.extend([helper.make_node('Gather', [big.input[0], 'each_pixel'], ['input_repeated'], name='repeat', axis=1),
+                   helper.make_node('Add', [d2s.input[0], 'input_repeated'], ['sum'], name='sum'),
+                   helper.make_node('DepthToSpace', ['sum'], [g.output[0].name], name='spread', blocksize=mode['blocksize'], mode='CRD')])
+    onnx.checker.check_model(m); onnx.save(m, path)
+
+
 def pixels(path):
-    """One more QuantizeLinear (scale 1/255, zero 0) after a 16-bit output: q is then the pixel, cut off at 0 and 255."""
-    m = onnx.load(path); g = m.graph; out = g.output[0]
-    last = next(n for n in g.node if out.name in n.output); last.output[0] = out.name + '_16bit'
+    """A16W8 model -> 8-bit output whose numbers are the pixels (scale 1/255, zero 0, cut off at 0 and 255).
+
+    The step from 16 to 8 bits comes before the last DepthToSpace. After it, ONNX Runtime's change of layout for the NPU leaves a
+    Transpose with 16 bits in and 8 out, which the NPU refuses (seen on the phone, 2026-12-29).
+    """
+    m = onnx.load(path); g = m.graph; out = g.output[0].name
+    at = max(i for i, n in enumerate(g.node) if n.op_type == 'DepthToSpace'); d2s, tail = g.node[at], list(g.node)[at + 1:]
+    assert all(n.op_type in ('QuantizeLinear', 'DequantizeLinear') for n in tail), path
+    stale = {o for n in tail for o in n.output} | {d2s.output[0]}
+    for v in [v for v in g.value_info if v.name in stale]:
+        g.value_info.remove(v)
     g.initializer.extend([numpy_helper.from_array(np.array(1 / 255, np.float32), 'px_scale'), numpy_helper.from_array(np.array(0, np.uint8), 'px_zero')])
-    g.node.append(helper.make_node('QuantizeLinear', [last.output[0], 'px_scale', 'px_zero'], [out.name], name='to_pixels'))
-    out.type.tensor_type.elem_type = TensorProto.UINT8
+    if g.output[0].type.tensor_type.elem_type == TensorProto.UINT8:  # it already ends with that step (film x2)
+        g.node.remove(tail.pop())
+    for n in (d2s, *tail):
+        g.node.remove(n)
+    tail[0].input[0] = d2s.input[0]; tail[-1].output[0] = 'px16'; d2s.input[0] = 'px'; d2s.output[0] = 'px_spread'
+    g.node.extend([*tail, helper.make_node('QuantizeLinear', ['px16', 'px_scale', 'px_zero'], ['px_8bit'], name='to_pixels'),
+                   helper.make_node('DequantizeLinear', ['px_8bit', 'px_scale', 'px_zero'], ['px'], name='from_pixels'), d2s,
+                   helper.make_node('QuantizeLinear', ['px_spread', 'px_scale', 'px_zero'], [out], name='pixels')])
+    g.output[0].type.tensor_type.elem_type = TensorProto.UINT8
+    used = {i for n in g.node for i in n.input}
+    for i in [i for i in g.initializer if i.name not in used]:
+        g.initializer.remove(i)
     onnx.checker.check_model(m); onnx.save(m, path)
 
 
@@ -125,7 +161,7 @@ def main():
         Image.fromarray(f).save(os.path.join(a.out, f'in-{w}x{h}.png'))
         x0, y0 = (OUT_W - CROP_W) // 2, (OUT_H - CROP_H) // 2
         Image.fromarray(y[y0:y0 + CROP_H, x0:x0 + CROP_W]).save(os.path.join(a.out, name + '.png'))
-        close = '' if ref is None else f', {-10 * np.log10(max(np.mean((px - run(ref, f)[1]) ** 2), 1e-9) / 65025):.1f} dB from its float model'
+        close = '' if ref is None else f', {-10 * np.log10(max(np.mean((px - run(ref, f)[1]) ** 2), 1e-9) / 65025):.1f} dB from {"the file it came from" if ref == a.film else "its float model"}'
         print(f'{order}-{name}: {w}x{h}, A{bits}W8, {os.path.getsize(dst) / 1e6:.2f} MB{close}', flush=True)
 
     with open(os.path.join(a.out, 'CREDITS.txt'), 'w') as f:
@@ -134,7 +170,11 @@ def main():
     tool(os.path.join(HERE, 'u8_output.py'), a.today, today)
     put('00', 'today', 8, today)
     if a.film:
-        put('01', 'film_x2', 16, a.film)
+        film = os.path.join(tmp, 'film.onnx')
+        with open(a.film, 'rb') as i, open(film, 'wb') as o:
+            o.write(i.read())
+        pixels(film)
+        put('01', 'film_x2', 16, film, a.film)
     from export import export_fixed, video_float
     for name in a.only.split(','):
         (w, h), bits = MODELS[name][4:]
@@ -145,6 +185,8 @@ def main():
             cal = ['--calib-model', export_fixed(net, 640, 360, os.path.join(tmp, name + '-cal.onnx'))]
         else:  # x4, shrunk to the screen's size on the NPU like the player's x4v3; quantize.py measures on its own 640x360 copy
             video_float(net, w, h, fl)
+            if 16 in bits:
+                add_first(fl)
         for b in bits:
             q = os.path.join(tmp, f'{name}-{b}.onnx')
             tool(os.path.join(HERE, 'quantize.py'), '--act', str(b), *cal, '--frames', f'{a.frames}:640x360', f'{fl}:{q}')

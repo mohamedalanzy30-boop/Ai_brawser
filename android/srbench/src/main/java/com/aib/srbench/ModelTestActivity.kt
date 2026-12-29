@@ -77,7 +77,7 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
         (models - good.toSet()).filter { it.failed == null }.forEach { say("${it.name}: over ${1000 / FPS} ms, no battery test") }
 
         say("\n== battery: $FPS frames a second, $WINDOW_S s each, two rounds (about ${(good.size * 2 + 3) * WINDOW_S / 60 + 1} minutes) ==")
-        say("اترك الهاتف على هذه الشاشة ولا تلمسه حتى النهاية.")
+        say("هذا هو القياس الأهم، ولم ينتهِ الاختبار بعد. اترك الهاتف على هذه الشاشة ولا تلمسه حتى تظهر كلمة done. يظهر سطر جديد كل $WINDOW_S ثانية.")
         if (plugged()) { say("افصل الشاحن ليبدأ قياس الطاقة…"); while (plugged()) Thread.sleep(1000); Thread.sleep(5000) }
         val idle = ArrayList<Double>()
         fun rest() = measure(null)?.let { idle.add(it.watts); say("%-22s %.2f W  (%d readings, %d different)".format("no model", it.watts, it.n, it.distinct)) }
