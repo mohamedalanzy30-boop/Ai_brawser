@@ -28,8 +28,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** the NPU's place taken by the desktop CPU */
 @Implements(Npu::class) class CpuNpu {
-    companion object { @Volatile var saved: File? = null; @Volatile var full = false; val opened = AtomicInteger() }
-    @Implementation fun prepare(ctx: android.content.Context) {}
+    companion object { @Volatile var saved: File? = null; @Volatile var full = false; val opened = AtomicInteger(); @Volatile var starting: java.util.concurrent.CountDownLatch? = null }
+    @Implementation fun prepare(ctx: android.content.Context) { starting?.await() }
     @Implementation fun hasLibs(ctx: android.content.Context) = true
     @Implementation fun sessionOptions(b: Npu.Backend, contextFile: File?, allowCpuFallback: Boolean, cpuThreads: Int, backendPath: String): OrtSession.SessionOptions {
         saved = contextFile; opened.incrementAndGet()
@@ -155,6 +155,17 @@ class PipelineTest {
         p.aiWanted = false; play(20)
         assertTrue("$log", log.any { "filters: chroma+deband (640x360" in it }); assertTrue(status.last(), status.last().endsWith("فلاتر"))
         p.stop(); assertTrue(until { runs.size == 1 }); assertTrue(runs[0], "filters chroma+deband" in runs[0])
+    }
+
+    /** the film's first frames can come before ONNX Runtime is up: whether a model will draw them is not known yet, so the filters wait */
+    @Test fun theFiltersWaitUntilTheNeuralPathHasStarted() {
+        val up = java.util.concurrent.CountDownLatch(1); CpuNpu.starting = up
+        try {
+            open(); p.filters = Filters(chroma = true, deband = true); p.setVideoSize(640, 360, 1f); play(5)
+            assertTrue("filters on a film the model is about to draw: $log", log.none { "[player] filters" in it })
+            p.setVideoSize(1920, 1080, 1f); play(2)
+            assertTrue("no model takes 1080p, so nothing to wait for: $log", log.any { "filters: chroma+deband (1920x1080" in it })
+        } finally { up.countDown(); CpuNpu.starting = null }
     }
 
     /** a picture in between: two for every frame of the decoder, and the frame itself last */

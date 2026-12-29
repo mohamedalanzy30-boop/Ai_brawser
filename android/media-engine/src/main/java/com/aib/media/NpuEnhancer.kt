@@ -109,7 +109,11 @@ class NpuEnhancer(
         (0 until 4).map { j -> pool.submit(Runnable { val lo = j * step; val hi = Math.min(n, lo + step); if (lo < hi) body(j, lo, hi) }) }.forEach { it.get() }
     }
 
-    override fun prepare() { loader.execute { initOrt(); loaded() } }
+    /** ONNX Runtime is up, or it is known that it will not be ([prepare] ended). */
+    @Volatile private var prepared = false
+    override fun prepare() { loader.execute { initOrt(); prepared = true; loaded() } }
+    /** Render thread, when [select] gave nothing: only because [prepare] has not ended yet, and a model may take this picture then. */
+    fun undecided(dw: Float, dh: Float) = !prepared && SrPolicy.pick(SrPolicy.SIZES, buckets.map { it.state }, dw, dh) >= 0
     private fun loaded() { render.post { if (!closed) onLoaded() } }
 
     private fun initOrt() {
