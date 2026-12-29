@@ -784,7 +784,7 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode == IMPORT_HTML_REQ) { data?.data?.takeIf { resultCode == RESULT_OK }?.let { readBookmarksFile(it) }; return }
-        if (requestCode == FILE_REQ) { fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data)); fileCallback = null; return }
+        if (requestCode == FILE_REQ) { filesPicked(if (resultCode == RESULT_OK) data else null); return }
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
     }
 

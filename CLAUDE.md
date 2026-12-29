@@ -66,6 +66,7 @@ Reply to Basil in Arabic. **لا تبنِ ولا تنشر التطبيق (releas
 - `catch` فارغ للتنظيف وحده (close وremove وunregister). ما عداه يكتب السبب في السجل.
 - السجل له خيط واحد للتطبيق كله لا لكل شاشة (`History.io`)، و`pickIo` تنتهي خيوطه بعد 20 ث بلا عمل.
 - الاختبارات: `WholeFileTest` و`KeptTest` (ui-harness).
+- **ملفات الرفع:** جواب منتقي الملفات غير موثوق (أي تطبيق)، وWebView يقرأ ما يسمّيه بصلاحيات المتصفح: `filesPicked` (`PageChrome.kt`) يمرّر عناوين `content:` وحدها، ويقرأ `ClipData` (عدة ملفات) ثم `data`. لا تستعمل `FileChooserParams.parseResult`. الاختبار `PickedFilesTest`.
 
 ## فلاتر المشغّل بلا AI (2026-12-24، #46؛ لم تُجرَّب على هاتف)
 - **القسمة (قرار باسل 2026-12-24):** AI للجودات المنخفضة (الـAPK يشحن 640x360 وحده)، والفلاتر لكل فيلم لا يرسمه نموذج. لا يمرّ إطار بالاثنين، ولا تعمل الفلاتر أثناء تحميل نموذج سيرسم الفيلم، ولا قبل أن يجهز ONNX Runtime (`filtering` في `SrPipeline.draw`، `NpuEnhancer.undecided`).
