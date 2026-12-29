@@ -245,8 +245,9 @@ class SrPipeline(ctx: Context, private val out: Surface, private val log: (Strin
                     if (staged && f.smooth) presenter.showBetween(source, 16 / 9f, TIMED_W, TIMED_H, stMatrix)
                     presenter.showFiltered(source, 16 / 9f, TIMED_W, TIMED_H, stMatrix, staged); presenter.finish()
                     if (f.stage && !staged) { line.append(" $name ${presenter.filterNote}"); break }
-                    if (i >= 4) { ms += (System.nanoTime() - t) / 1e6; n++ } // (the first ones make shaders and textures)
-                    if (i >= 4 && System.nanoTime() - start > 1_000_000_000L) break
+                    // the first ones make shaders and textures; a GPU that takes a second for them (an emulator's) is not held for four
+                    if (i >= 4 || i >= 1 && t - start > 1_000_000_000L) { ms += (System.nanoTime() - t) / 1e6; n++ }
+                    if (n > 0 && System.nanoTime() - start > 1_000_000_000L) break
                 }
                 if (n > 0) line.append(" $name ${"%.1f".format(java.util.Locale.US, ms / n)}")
             }

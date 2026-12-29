@@ -2395,6 +2395,11 @@ def crash_scan():
         aside += re.findall(pat, after)
     return tuple(list(dict.fromkeys(x)) for x in (mine, anr, aside))
 
+def system_death():
+    """Why Android itself went down and took every app with it («DeadSystemException»): its watchdog's lines, or the kernel's."""
+    pat = r".*(?:WATCHDOG KILLING SYSTEM|Blocked in (?:handler|monitor)|WATCHDOG GOODBYE|Out of memory: Kill|system_server.*signal).*"
+    return list(dict.fromkeys(x[:600] for entry in LOGS for x in re.findall(pat, open(entry["path"], encoding="utf-8", errors="replace").read())))[:12]
+
 def native_crashes():
     """The app's crashes in native code, from the same logs: they write no «FATAL EXCEPTION», only libc's «Fatal signal» line and
     crash_dump's tombstone (tag DEBUG)."""
@@ -2580,6 +2585,8 @@ def report(gone):
             RESULTS.append(("No crash and no freeze in the whole tour", "PASS", "no FATAL EXCEPTION or ANR for the app in logcat", 0))
         for c in mine:
             log("----- crash -----\n" + c)
+        if any("DeadSystemException" in c for c in mine):
+            log("----- Android itself went down -----\n" + ("\n".join(system_death()) or "no reason in the log"))
         natives = native_crashes()
         if natives:
             # reported, not failed: every tour since run 163 at least has one, on main too, and failing would hold back releases.
