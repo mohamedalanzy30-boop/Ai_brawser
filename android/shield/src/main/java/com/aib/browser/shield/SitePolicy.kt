@@ -115,14 +115,15 @@ class SitePolicies(val map: Map<String, SitePolicy> = emptyMap()) {
     }
 
     companion object {
-        fun fromJson(s: String?): SitePolicies {
+        /** [damaged] is told when there are rules that cannot be read. */
+        fun fromJson(s: String?, damaged: () -> Unit = {}): SitePolicies {
             if (s.isNullOrBlank()) return SitePolicies()
             return try {
                 val o = JSONObject(s)
                 val m = LinkedHashMap<String, SitePolicy>()
                 for (k in o.keys()) o.optJSONObject(k)?.let { m[k] = SitePolicy.fromJson(it) }
                 SitePolicies(m)
-            } catch (e: Exception) { SitePolicies() }
+            } catch (e: Exception) { damaged(); SitePolicies() }
         }
     }
 }
@@ -131,6 +132,6 @@ class SitePolicies(val map: Map<String, SitePolicy> = emptyMap()) {
 object SitePolicyStore {
     @Volatile private var cache: SitePolicies? = null
     private fun prefs(c: Context) = c.getSharedPreferences("sites", Context.MODE_PRIVATE)
-    fun load(c: Context): SitePolicies = cache ?: SitePolicies.fromJson(prefs(c).getString("policies", null)).also { cache = it }
+    fun load(c: Context): SitePolicies = cache ?: SitePolicies.fromJson(prefs(c).getString("policies", null)) { android.util.Log.w("AIB", "[AIB] site rules not read: not JSON") }.also { cache = it }
     fun save(c: Context, p: SitePolicies) { cache = p; prefs(c).edit().putString("policies", p.toJson().toString()).apply() }
 }

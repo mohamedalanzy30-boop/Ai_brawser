@@ -53,12 +53,13 @@ class BookmarkList(items: List<Bookmark> = emptyList()) {
         fun key(u: String) = u.substringBefore('#').trimEnd('/')
         /** a folder's name as kept: one line of text without control characters, at most [FOLDER_MAX] characters ("" = none) */
         fun folderName(s: String?): String = (s ?: "").replace(Regex("\\s+"), " ").filterNot { it.isISOControl() }.trim().take(FOLDER_MAX).trim()
-        fun fromJson(s: String?): BookmarkList {
+        /** [damaged] is told when there is a list that cannot be read. */
+        fun fromJson(s: String?, damaged: () -> Unit = {}): BookmarkList {
             if (s.isNullOrBlank()) return BookmarkList()
             return try {
                 val a = JSONArray(s)
                 BookmarkList((0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { o -> o.optString("u").takeIf { it.isNotEmpty() }?.let { Bookmark(it, o.optString("t"), o.optLong("d"), folderName(o.optString("f"))) } } })
-            } catch (e: Exception) { BookmarkList() }
+            } catch (e: Exception) { damaged(); BookmarkList() }
         }
     }
 }
@@ -71,7 +72,7 @@ object Bookmarks {
     fun load(c: Context): BookmarkList {
         val s = prefs(c).getString("items", null) ?: return BookmarkList()
         last?.let { if (it.first === s) return it.second }
-        return BookmarkList.fromJson(s).also { last = s to it }
+        return BookmarkList.fromJson(s) { ActionLog.problem(ActionLog.Kind.FAIL, "فتح الإشارات المرجعية المحفوظة", "ليست JSON سليماً (${s.length} حرف)") }.also { last = s to it }
     }
     fun save(c: Context, l: BookmarkList) { prefs(c).edit().putString("items", l.toJson()).apply() }
     /** Star tapped: adds the page, or removes it if it was there. Returns true if the page is now bookmarked. */

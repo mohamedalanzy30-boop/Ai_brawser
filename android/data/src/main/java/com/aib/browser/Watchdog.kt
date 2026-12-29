@@ -52,7 +52,7 @@ object Watchdog {
                 val frames = Looper.getMainLooper().thread.stackTrace
                 ActionLog.problem(ActionLog.Kind.FREEZE, ActionLog.recentAction(stuck + 2_000) ?: "الواجهة",
                     "توقفت الشاشة عن الاستجابة ${stuck / 1000} ثوانٍ أو أكثر (Android يغلق التطبيق بعد 5 ثوانٍ عند اللمس)\n" + stack(frames))
-            } catch (e: Throwable) { }
+            } catch (e: Throwable) { android.util.Log.w("AIB", "freeze not logged: $e") }
         }
     }
 

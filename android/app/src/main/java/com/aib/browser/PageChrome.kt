@@ -166,13 +166,13 @@ internal fun MainActivity.openInApp(url: String, w: WebView, gesture: Boolean) {
         if (proxy.wanted && it.scheme?.lowercase() !in offlineSchemes) {
             addLog("[AIB] app hand-off held: a proxy is wanted (${it.scheme})")
             if (fb != null) load(fb, w)
-            else if (gesture && w === web) snack("الوسيط يعمل: التطبيق الآخر لا يمر عبره وسيرى عنوانك الحقيقي", "فتح على أي حال") { try { startActivity(it) } catch (e: Exception) { } }
+            else if (gesture && w === web) snack("الوسيط يعمل: التطبيق الآخر لا يمر عبره وسيرى عنوانك الحقيقي", "فتح على أي حال") { try { startActivity(it) } catch (e: Exception) { snack("لا يوجد تطبيق على جوالك يفتح هذا الرابط") } }
             return
         }
         try { startActivity(it) } catch (e: android.content.ActivityNotFoundException) {
             if (fb != null) load(fb, w) else if (gesture && w === web) snack("لا يوجد تطبيق على جوالك يفتح هذا الرابط")
         }
-    } catch (e: Exception) { }
+    } catch (e: Exception) { addLog("[AIB] app link not opened: ${e.javaClass.simpleName}") } // (its message holds the whole link)
 }
 
 /** A real pop-up window (sign-in with Google/Apple/...): shown as a sheet, closes itself when the page calls window.close(). */

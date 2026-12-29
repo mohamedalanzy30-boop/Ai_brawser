@@ -57,7 +57,7 @@ object Npu {
     fun preload(dir: File, htp: Int): List<Pair<String, Boolean>> =
         PackCatalog.libsFor(htp).filter { !it.contains("Skel") }.map { n ->
             val f = File(dir, n)
-            n to (f.isFile && try { System.load(f.absolutePath); true } catch (e: Throwable) { false })
+            n to (f.isFile && try { System.load(f.absolutePath); true } catch (e: Throwable) { android.util.Log.w("AIB", "[player] pack library $n not loaded: $e"); false })
         }
 
     /** The NPU can be tried at all: HTP libraries in the APK (normal build) or in an installed pack. */

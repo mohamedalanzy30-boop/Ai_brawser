@@ -11,12 +11,12 @@ import java.io.File
  * Browsing history and page thumbnails, on the phone only (files/history.json, files/thumbs/<md5>.jpg).
  * Thread-safe: pages record from the main thread, the start page and address suggestions read from any thread.
  */
-class History(private val dir: File, private val log: (String) -> Unit) {
+/** [notKept]: the list could not be read or saved (what, why); null = one line in [log] */
+class History(private val dir: File, private val notKept: ((String, Exception) -> Unit)? = null, private val log: (String) -> Unit) {
     data class Page(val url: String, val title: String, val host: String, val time: Long, val visits: Int = 1)
 
     private val file = File(dir, "history.json")
-    private val items: JSONArray by lazy { try { JSONArray(file.readText()) } catch (e: Exception) { JSONArray() } }
-    private val io = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "history-io").apply { isDaemon = true } }
+    private val items: JSONArray by lazy { if (!file.exists()) JSONArray() else try { JSONArray(file.readText()) } catch (e: Exception) { lost("فتح السجل المحفوظ", e); JSONArray() } }
 
     fun pageKey(url: String) = url.substringBefore('#')
     private fun hostOf(url: String) = Uri.parse(url).host?.removePrefix("www.") ?: url
@@ -126,10 +126,11 @@ class History(private val dir: File, private val log: (String) -> Unit) {
 
     @Synchronized fun clear() { while (items.length() > 0) items.remove(0); save(); io.execute { thumbDir.listFiles()?.forEach { it.delete() } } }
 
+    private fun lost(what: String, e: Exception) = notKept?.invoke(what, e) ?: log("[AIB] $what: $e")
     /** The file is replaced whole: the app killed in the middle of a write must not leave half a list, which reads as no history at all. */
     private fun save() {
         entries = null; val txt = items.toString()
-        io.execute { try { val tmp = File(dir, "history.json.tmp"); tmp.writeText(txt); check(tmp.renameTo(file)) } catch (e: Exception) { log("[AIB] history not saved: $e") } }
+        io.execute { try { WholeFile.write(file, txt) } catch (e: Exception) { lost("حفظ السجل", e) } }
     }
 
     /* ---------------- thumbnails: one JPEG per page (360x432, ~25 KB), at most [THUMB_MAX] files (~8 MB) ---------------- */
@@ -149,9 +150,7 @@ class History(private val dir: File, private val log: (String) -> Unit) {
             for (i in 1..63) { if (bmp.getPixel(i * 37 % bmp.width, i * 53 % bmp.height) != c0) { plain = false; break } }
             if (plain) return@execute
             thumbDir.mkdirs()
-            val f = thumbFile(url); val tmp = File(thumbDir, f.name + ".tmp")
-            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 72, it) }
-            tmp.renameTo(f)
+            WholeFile.write(thumbFile(url)) { if (!bmp.compress(Bitmap.CompressFormat.JPEG, 72, it)) throw java.io.IOException("JPEG not written") }
             if (++thumbSaves % 25 == 1) prune()
         } catch (e: Exception) { log("[AIB] thumbnail failed: $e") } finally { bmp.recycle() }
     }
@@ -173,6 +172,8 @@ class History(private val dir: File, private val log: (String) -> Unit) {
     }
 
     companion object {
+        /** One for the app, not one for each browser screen: a closed screen leaves no thread, and two never write the same file at once. */
+        private val io = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "history-io").apply { isDaemon = true } }
         const val THUMB_W = 360
         const val THUMB_RATIO = 1.2f
         const val THUMB_MAX = 300

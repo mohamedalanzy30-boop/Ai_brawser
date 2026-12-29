@@ -29,7 +29,7 @@ object ExitReport {
             lines.addLast("${clock.format(java.util.Date())} $line"); while (lines.size > MAX_LINES) lines.removeFirst()
             lines.joinToString("\n")
         }
-        io.execute { try { File(d, "player-last.txt").writeText(snapshot) } catch (e: Exception) { } }
+        io.execute { try { File(d, "player-last.txt").writeText(snapshot) } catch (e: Exception) { android.util.Log.w("AIB", "player log not kept: $e") } }
     }
 
     /** Memory events of the running process (onTrimMemory, tabs put to sleep), the last few kept on disk: a kill for lack of memory leaves no trace of its own, this says what the app held and whether Android had already asked it to give memory back. */
@@ -42,7 +42,7 @@ object ExitReport {
                 memLines.addLast("$at $line, ${ownMemory()}"); while (memLines.size > 8) memLines.removeFirst()
                 memLines.joinToString("\n")
             }
-            try { File(d, "mem-last.txt").writeText(snapshot) } catch (e: Exception) { }
+            try { File(d, "mem-last.txt").writeText(snapshot) } catch (e: Exception) { android.util.Log.w("AIB", "memory log not kept: $e") }
         }
     }
 
@@ -72,7 +72,7 @@ object ExitReport {
                     val inPlayer = player != null && !player.trimEnd().endsWith("[player] closed") // the player was open when the process died
                     ActionLog.problem(kind, if (inPlayer) "مشغّل الذكاء الاصطناعي" else "التطبيق", describe(end, kind, player))
                 }
-            } catch (e: Throwable) { }
+            } catch (e: Throwable) { android.util.Log.w("AIB", "the last end of the app not read: $e") }
         }, "exit-report-check").start()
     }
 

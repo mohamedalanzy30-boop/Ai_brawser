@@ -42,7 +42,7 @@ class ThermalWatch(private val ctx: Context, private val handler: Handler) {
         }
         // system broadcasts: delivered to a not-exported receiver too
         val f = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED).apply { addAction(Intent.ACTION_POWER_CONNECTED) }
-        try { if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(receiver, f, Context.RECEIVER_NOT_EXPORTED) else ctx.registerReceiver(receiver, f) } catch (e: Exception) { }
+        try { if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(receiver, f, Context.RECEIVER_NOT_EXPORTED) else ctx.registerReceiver(receiver, f) } catch (e: Exception) { android.util.Log.w("AIB", "[player] power saving not watched: $e") }
         handler.post(poll)
     }
 

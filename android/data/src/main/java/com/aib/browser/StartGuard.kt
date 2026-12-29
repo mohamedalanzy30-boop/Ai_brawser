@@ -39,7 +39,7 @@ object StartGuard {
     fun markCrash(c: Context) {
         @android.annotation.SuppressLint("ApplySharedPref") // the process ends right after: apply() would be lost
         fun write() = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("crash", true).commit()
-        try { write() } catch (e: Throwable) { }
+        try { write() } catch (e: Throwable) { android.util.Log.w("AIB", "crash not marked: $e") }
     }
 
     /** Native crash / ANR / low-memory kill of the run that started at [since] (Android 11+ keeps the reason). */

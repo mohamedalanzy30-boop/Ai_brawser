@@ -121,7 +121,7 @@ for f in $FRAMES; do
   grep -qE "^$f tap=yes rtc=yes policy=relay( |\$)" "$G" || wfail "$f did not get both guards: $(grep "^$f " "$G" || echo 'no line')"
 done
 grep -qE "^page .* inj=tap\+rtc\$" "$G" || wfail "the injection itself did not run in the page: $(grep '^page ' "$G" || echo 'no line')"
-grep -qx "ad blocked" "$G" || wfail "the ad request was not blocked: $(grep '^ad ' "$G" || echo 'no line')"
+grep -qx "ad blocked" "$G" || wfail "the ad request was not blocked: $(grep '^ad ' "$G" || echo 'no line') ($(grep -m1 -o 'ad list late' "$OUT/webtest-guards-logcat.txt" || echo 'the list was read in time'))"
 # the bar's liquid glass is drawn by a shader this Android has to accept (refused: the app paints plain glass; webtest-guards.png shows it)
 grep -q 'AIBGlass.*shader ready' "$OUT/webtest-guards-logcat.txt" || wfail "the liquid glass shader: $(grep 'AIBGlass' "$OUT/webtest-guards-logcat.txt" | head -n 3 || true)"
 # with the guards left out the same page must see them missing in every frame, or the lines above prove nothing

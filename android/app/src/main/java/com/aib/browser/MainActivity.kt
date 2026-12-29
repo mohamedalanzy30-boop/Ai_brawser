@@ -184,6 +184,7 @@ class MainActivity : Activity() {
     internal val adultReady = java.util.concurrent.CountDownLatch(1)
     /** Same for the ad list (320k hosts, read after the adult one): requests of a page with ad blocking on wait for it (awaitAdList, at most 3 s from [adListUntil]). */
     internal val adsReady = java.util.concurrent.CountDownLatch(1)
+    internal val adsLate = java.util.concurrent.atomic.AtomicBoolean()
     @Volatile internal var adListUntil = 0L // System.nanoTime() after which nobody waits for the ad list any more
     /** Click-hijack rules and what pages reported (TapGuard / TapGate.kt). */
     internal val tapGuard = com.aib.browser.shield.TapGuard { android.os.SystemClock.uptimeMillis() }
@@ -319,7 +320,7 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(ev)
     }
     /** fetches candidate playlists (StreamPick) off the UI thread */
-    internal val pickIo = java.util.concurrent.Executors.newFixedThreadPool(4)
+    internal val pickIo = java.util.concurrent.ThreadPoolExecutor(4, 4, 20, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue()).apply { allowCoreThreadTimeOut(true) } // (idle threads end: each browser screen has its own four)
     @Volatile internal var picking = false
 
     /** title of the page on screen (the bridge thread must not touch the WebView) */
@@ -346,7 +347,7 @@ class MainActivity : Activity() {
         if (android.os.Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(videoPlaying).setSeamlessResizeEnabled(true)
         return b.build()
     }
-    internal fun updatePipParams() { try { setPictureInPictureParams(pipParams()) } catch (e: Exception) { } }
+    internal fun updatePipParams() { try { setPictureInPictureParams(pipParams()) } catch (e: Exception) { addLog("[AIB] small window not set up: $e") } }
     internal fun enterPip() { if (videoPlaying) try { enterPictureInPictureMode(pipParams()) } catch (e: Exception) { addLog("[AIB] PiP failed: $e"); ActionLog.problem(ActionLog.Kind.FAIL, "صورة داخل صورة", ActionLog.describe(e)) } }
     override fun onUserLeaveHint() { super.onUserLeaveHint(); if (android.os.Build.VERSION.SDK_INT < 31 && videoPlaying) enterPip() }
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: android.content.res.Configuration) {
@@ -518,7 +519,7 @@ class MainActivity : Activity() {
         // what was chosen goes now, before any page loads: the saved tabs before they are read, the rest below (ExitClear.kt)
         val exitPending = prefs.getBoolean("clearPending", false) && exitClearOn()
         if (exitPending && on("clearTabsOnExit")) forgetTabs()
-        tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private).also { fileAccessFor(it, t.url) } }, ::disposeWebView, ::addLog)
+        tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private).also { fileAccessFor(it, t.url) } }, ::disposeWebView, ::addLog, ::notKept)
         tabs.limit = liveTabLimit()
         val cur = if (tabs.load(prefs.getString("sessUrl", null))) tabs.list.cur() else null
         // the saved session is another tab's page, or an older one than this tab's own
@@ -582,7 +583,7 @@ class MainActivity : Activity() {
         // "clear on exit": the app was closed without a clean exit (swiped from recents, or killed), so clear now, before any page loads
         if (exitPending) {
             prefs.edit().putBoolean("clearPending", false).apply()
-            try { clearExitData { ui.post { first() } } } catch (e: Exception) { first() }
+            try { clearExitData { ui.post { first() } } } catch (e: Exception) { notKept("المسح عند الخروج", e); first() }
         } else { prefs.edit().putBoolean("clearPending", false).apply(); first() }
         // CI / adb: am start -n com.aib.browser/.ShellStart --ez aib_selftest true
         val selfTest = fromShell && intent?.getBooleanExtra("aib_selftest", false) == true
@@ -662,7 +663,7 @@ class MainActivity : Activity() {
         if (exitClearOn()) try {
             if (on("clearTabsOnExit")) closeAllTabs() // the browser stays in the background: its tabs go now, a new start page waits (ExitClear.kt)
             clearExitData(); prefs.edit().putBoolean("clearPending", false).apply()
-        } catch (e: Exception) { }
+        } catch (e: Exception) { notKept("المسح عند الخروج", e) }
         if (toBackground) moveTaskToBack(false) else finish()
     }
 
@@ -810,7 +811,7 @@ class MainActivity : Activity() {
     internal val savedDir by lazy { java.io.File(filesDir, "saved").apply { mkdirs() } }
 
     /* ======================= browsing history and page thumbnails (on the phone only, see History; HistorySheet.kt) ======================= */
-    internal val hist by lazy { History(filesDir, ::addLog) }
+    internal val hist by lazy { History(filesDir, ::notKept, ::addLog) }
     internal val privateTabs by lazy { PrivateTabs(prefs, ::addLog) }
     /** a page of a private tab, or a pop-up opened from one: nothing about it is kept (PrivateTabs). Any thread. */
     internal fun isPrivate(w: WebView?): Boolean = w != null && privateTabs.owns(w)
@@ -881,11 +882,29 @@ class MainActivity : Activity() {
         if (isPrivate(web)) return // a private tab on screen: the saved session stays the last ordinary page
         try {
             val b = Bundle(); if (web.saveState(b) == null) return
-            val p = android.os.Parcel.obtain(); try { b.writeToParcel(p, 0); sessFile.writeBytes(p.marshall()) } finally { p.recycle() }
+            WholeFile.write(sessFile, TabManager.bundleToBytes(b), flush = false)
             val e = prefs.edit().putString("sessUrl", web.url).putLong("sessTab", tabs.list.cur()!!.id)
             if (sessPage != null && sessPage == web.url && sessPos > 0) e.putString("sessSeek", "${sessPos}|$sessPage") else e.remove("sessSeek")
             e.apply()
-        } catch (x: Exception) { addLog("[AIB] session save failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "حفظ الجلسة", ActionLog.describe(x)) }
+        } catch (x: Exception) { notKept("حفظ الجلسة", x) }
+    }
+    private val told = HashSet<String>(); private val untold = LinkedHashSet<String>()
+    /** Something of the person's ([what]) did not reach the disk, or could not be read back: the reason goes to the problems log, and
+     *  they are told once (a full disk would say it at every page), now or when they are back at the browser. Any thread. */
+    private fun notKept(what: String, e: Exception) {
+        val why = if (e is org.json.JSONException) "JSONException" else ActionLog.describe(e) // (its message is the text it read: the person's pages)
+        addLog("[AIB] $what failed: ${why.substringBefore('\n')}"); ActionLog.problem(ActionLog.Kind.FAIL, what, why)
+        ui.post { if (told.add(what)) { untold.add(what); ui.postDelayed(tellUntold, 1_000) } }
+    }
+    /** (a second later, and after what is being said: the notices of the start, a download) */
+    private val tellUntold: Runnable = object : Runnable {
+        override fun run() {
+            ui.removeCallbacks(this)
+            if (!resumed || untold.isEmpty()) return // (onResume)
+            if (content.findViewWithTag<View>("aib-snack") != null) { ui.postDelayed(this, 1_000); return }
+            val msg = "تعذّر ${untold.joinToString(" و")}" + if (filesDir.usableSpace < 5_000_000L) ": لا مساحة في الهاتف" else ""
+            untold.clear(); snack(msg, "سجل المشاكل") { showProblems() }
+        }
     }
     private fun restoreSession(): Boolean {
         val seek = prefs.getString("sessSeek", null)?.split("|", limit = 2)
@@ -935,7 +954,7 @@ class MainActivity : Activity() {
         val line = "trim level $level: free ${mi.availMem shr 20} of ${mi.totalMem shr 20} MB (low=${mi.lowMemory}), live pages $before -> ${tabs.liveViews().size}, ${if (resumed) "on screen" else "in background"}"
         addLog("[AIB] $line"); ExitReport.noteMemory(line)
     }
-    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this; playerOpen(); updateGlass(); lookAtPage() } // (playerOpen: a film closed without a result frees the player here) // (two browser screens: the one in front)
+    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this; playerOpen(); updateGlass(); lookAtPage(); tellUntold.run() } // (playerOpen: a film closed without a result frees the player here) // (two browser screens: the one in front)
     override fun onPause() { resumed = false; pausedAt = android.os.SystemClock.elapsedRealtime(); ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { ui.removeCallbacks(updateTask); saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
          if (exitClearOn() && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
@@ -958,5 +977,5 @@ class MainActivity : Activity() {
     /** This copy finished in onCreate (launcher icon over a task a link started): nothing was set up, so nothing to clear or close. */
     private var steppedAside = false
 
-    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); try { unregisterReceiver(saverChanged) } catch (e: Exception) { }; downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; try { wipePrivate() } catch (e: Exception) { }; super.onDestroy() } // (private tabs end with their screen: what their sites stored goes now)
+    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); try { unregisterReceiver(saverChanged) } catch (e: Exception) { }; downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { notKept("المسح عند الخروج", e) }; for (j in blobJobs.values) j.target?.let { Saver.finish(this, it, false) }; blobJobs.clear(); ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; try { wipePrivate() } catch (e: Exception) { }; super.onDestroy() } // (private tabs end with their screen: what their sites stored goes now)
 }

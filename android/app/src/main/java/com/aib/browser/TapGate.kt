@@ -134,5 +134,8 @@ internal fun MainActivity.tapNotice(owner: WebView, url: String) {
 internal fun MainActivity.awaitAdList() {
     if (adsReady.count == 0L || Looper.myLooper() == Looper.getMainLooper()) return
     val left = adListUntil - System.nanoTime()
-    if (left > 0) try { adsReady.await(left, TimeUnit.NANOSECONDS) } catch (e: InterruptedException) { }
+    val inTime = left > 0 && try { adsReady.await(left, TimeUnit.NANOSECONDS) } catch (e: InterruptedException) { true }
+    if (!inTime && adsLate.compareAndSet(false, true)) { // (once: the requests of the first page may show ads)
+        addLog("[AIB] the ad list was not read in 3 s: the first requests go out without it"); android.util.Log.w("AIB", "[AIB] ad list late")
+    }
 }
