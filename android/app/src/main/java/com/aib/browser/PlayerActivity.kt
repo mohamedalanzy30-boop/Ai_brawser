@@ -84,6 +84,7 @@ class PlayerActivity : Activity() {
             val k = ActionLog.Kind.FALLBACK; val sr = "رفع الدقة بالمعالج العصبي"
             when {
                 s.contains("SR init error") -> ActionLog.problem(k, sr, "تعذّر تشغيل المعالج العصبي، يعمل التحسين على كرت الشاشة\n$s")
+                s.endsWith(" stopped: the app crashed in native code while it ran") -> ActionLog.problem(k, sr, MediaGlue.STOPPED_WHY + "\n$s")
                 s.contains("NPU error while playing") -> ActionLog.problem(k, sr, "تعطّل المعالج العصبي أثناء الفيلم، أكمل التحسين على كرت الشاشة\n$s")
                 s.contains(" did not finish in ") -> ActionLog.problem(k, sr, "المعالج العصبي لم يُنهِ اختبار السرعة، يعمل التحسين على كرت الشاشة\n$s")
                 s.contains("too slow") -> ActionLog.problem(k, sr, "المعالج العصبي أبطأ من الفيلم، انتقل لحجم أصغر أو كرت الشاشة\n$s")

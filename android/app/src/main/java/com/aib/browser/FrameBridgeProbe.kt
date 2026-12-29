@@ -141,6 +141,7 @@ class FrameBridgeProbe(private val act: Activity, val web: WebView, private val 
                 neuralLabel = "neural (${b.label} ${b.width}x${b.height} -> ${e.outWidth}x${e.outHeight}, load test ${b.testMs} ms)"; settleNeural(null) }
             b.state == SrPolicy.State.SLOW -> settleNeural("n/a (640x360 model slower than ${SrPolicy.LOAD_TEST_MAX_MS} ms at its load test: ${b.testMs} ms)")
             b.state == SrPolicy.State.FAILED -> settleNeural("n/a (640x360 model failed to load, see the error log)")
+            b.state == SrPolicy.State.STOPPED -> settleNeural("n/a (640x360 model stopped after a crash: Settings allow it again)")
             waited > 600_000 -> settleNeural("n/a (model still compiling after 10 minutes: run the measurement again, the compiled model is kept)")
             else -> { e.select(W.toFloat(), H.toFloat()); work?.postDelayed({ pollNeural() }, 500) }
         }

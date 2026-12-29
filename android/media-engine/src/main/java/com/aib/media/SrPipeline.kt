@@ -153,7 +153,7 @@ class SrPipeline(ctx: Context, private val out: Surface, private val log: (Strin
         // neural path for sources up to 720p, each through the model of its own size; 1080p+ is already sharp on this screen
         val b = if (neural) { enhancer.retryDropped(rate.budgetMs); enhancer.select(vw * par, vh.toFloat()) } else { enhancer.clearSelection(); null }
         if (b !== cur) { cur = b; gate.reset() }
-        val filtering = filters.any && !pip && (if (b == null) !(neural && enhancer.undecided(vw * par, vh.toFloat())) else b.state == SrPolicy.State.SLOW || b.state == SrPolicy.State.FAILED)
+        val filtering = filters.any && !pip && (if (b == null) !(neural && enhancer.undecided(vw * par, vh.toFloat())) else SrPolicy.over(b.state))
         val t0 = System.nanoTime()
         val toneNow = live && finish.tone && frames % 3 == 0 // every 3rd frame: scene cuts still snap within ~0.1 s
         if (toneNow && !filtering) presenter.sampleTone(source, stMatrix, now / 1_000_000)
@@ -204,7 +204,7 @@ class SrPipeline(ctx: Context, private val out: Surface, private val log: (Strin
             laterMs = 0.0
             film.gpuFrame(ms, budget)
             // settled = no model is still being prepared for this picture
-            onFrameTimed?.invoke("GPU", ms, b, b == null || b.state == SrPolicy.State.SLOW || b.state == SrPolicy.State.FAILED)
+            onFrameTimed?.invoke("GPU", ms, b, b == null || SrPolicy.over(b.state))
         }
         presenter.swap()
         if (live) film.heat(thermal.status)

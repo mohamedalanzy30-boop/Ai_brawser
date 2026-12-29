@@ -59,7 +59,8 @@ class PipelineTest {
         TinyPack.model = { if (it == "realesr-x4v3-640x360-w8a8qat.onnx") bytes("tiny-u8.onnx") else null }
     }
     private fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
-    @After fun end() { if (::p.isInitialized) p.stop(); NpuWarm.drop("test over"); println(log.joinToString("\n")) }
+    private val pid = android.os.Process.myPid()
+    @After fun end() { org.robolectric.shadows.ShadowProcess.setPid(pid); if (::p.isInitialized) p.stop(); NpuWarm.drop("test over"); println(log.joinToString("\n")) }
 
     private fun open(): SrPipeline {
         p = SrPipeline(RuntimeEnvironment.getApplication(), Surface(SurfaceTexture(1)), { log.add(it) }, out10 = false) { status.add(it) }
@@ -125,6 +126,50 @@ class PipelineTest {
         val t = ReflectionHelpers.getField<Thread>(p, "thread"); p.stop(); assertTrue(until { !t.isAlive })
         open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready })
         assertEquals("opened again: $log", 1, CpuNpu.opened.get()); assertTrue(log.any { "kept from the last film" in it })
+    }
+
+    /* ---- the app died inside the NPU's native code: the mark on the disk is all that is left of that film ---- */
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val marks get() = app.getSharedPreferences("npu_guard", 0).all.filterKeys { it.startsWith("mark.") }.values.map { it.toString() }
+    /** this process is gone, for [reason]; the next one has another id, and nothing of the old one runs or is kept */
+    private fun processDies(reason: Int) {
+        val pid = android.os.Process.myPid(); val at = marks.maxOf { it.split("|")[1].toLong() }
+        val info = org.robolectric.shadows.ShadowActivityManager.ApplicationExitInfoBuilder.newBuilder().setProcessName(app.packageName).setPid(pid).setReason(reason).setTimestamp(at + 500).build()
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.ActivityManager::class.java)).addApplicationExitInfo(info)
+        org.robolectric.shadows.ShadowProcess.setPid(pid + 1); CpuNpu.opened.set(0); synchronized(log) { log.clear() }
+    }
+    private fun closed() { val t = ReflectionHelpers.getField<Thread>(p, "thread"); p.stop(); assertTrue(until { !t.isAlive }) }
+
+    @Test fun aModelThatKilledTheAppIsNotOpenedForTheNextFilm() {
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready }); play(5)
+        assertEquals("$marks", 1, marks.size); CpuNpu.saved!!.writeBytes(ByteArray(10))
+        val first = p; processDies(android.app.ApplicationExitInfo.REASON_CRASH_NATIVE)
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().state == SrPolicy.State.STOPPED }); play(16)
+        assertEquals("opened again after it killed the app: $log", 0, CpuNpu.opened.get())
+        assertTrue("the film goes on, and says why: $status", status.last().endsWith("النموذج العصبي موقوف بعد عطل → تحسين GPU"))
+        assertTrue("its compiled copy may be what crashed", !CpuNpu.saved!!.exists()); assertTrue("$marks", marks.isEmpty())
+        assertEquals(listOf("realesr-x4v3-640x360-w8a8qat.onnx"), com.aib.media.ModelGuard.stopped(app))
+        // Settings: the person allows it again
+        com.aib.media.ModelGuard.allow(app); closed(); open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().ready })
+        first.stop()
+    }
+
+    @Test fun aKillForLackOfMemoryStopsNothing() {
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready }); assertEquals(1, marks.size)
+        val first = p; processDies(android.app.ApplicationExitInfo.REASON_LOW_MEMORY)
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().ready })
+        assertEquals(1, CpuNpu.opened.get()); assertEquals(emptyList<String>(), com.aib.media.ModelGuard.stopped(app)); first.stop()
+    }
+
+    /** the mark goes after a second or two of healthy frames, when the film closes before that, and when the model is refused */
+    @Test fun aHealthyModelLeavesNoMark() {
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready }); assertEquals(1, marks.size)
+        play(com.aib.media.ModelGuard.HEALTHY + 1); assertEquals("after healthy frames", emptyList<String>(), marks)
+        closed(); assertEquals("after the run that leaves it at rest", emptyList<String>(), marks)
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready }); assertEquals("the kept model runs too", 1, marks.size)
+        closed(); assertEquals("closed at once", emptyList<String>(), marks)
+        TinyPack.model = { n -> if (n.contains("640x360")) ByteArray(2000) { 7 } else null }
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().state == SrPolicy.State.FAILED }); assertEquals("refused", emptyList<String>(), marks)
     }
 
     @Test fun aFullPhoneStillGetsItsModel() {

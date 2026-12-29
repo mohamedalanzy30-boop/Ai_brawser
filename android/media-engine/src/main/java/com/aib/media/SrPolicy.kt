@@ -46,8 +46,10 @@ object SrPolicy {
     /** Blank-frame test at load time: a model slower than this per frame is never used (24 fps movie = 41.7 ms + margin). */
     const val LOAD_TEST_MAX_MS = 55L
 
-    /** States of one model size. */
-    object State { const val IDLE = "idle"; const val LOADING = "loading"; const val READY = "ready"; const val SLOW = "slow"; const val FAILED = "failed" }
+    /** States of one model size. STOPPED: its model killed the app the last time ([ModelGuard]); the picture stays on the GPU, [pick] does not go on to a larger model. */
+    object State { const val IDLE = "idle"; const val LOADING = "loading"; const val READY = "ready"; const val SLOW = "slow"; const val FAILED = "failed"; const val STOPPED = "stopped" }
+    /** no model of this size will draw in this player */
+    fun over(state: String) = state == State.SLOW || state == State.FAILED || state == State.STOPPED
 
     /**
      * The smallest model that takes the picture without shrinking it; one that shrinks it at most 15 % if nothing fits.
@@ -238,6 +240,7 @@ object SrPolicy {
         chosen == null -> "${vw}×${vh}  العصبي غير متاح لهذا الحجم → تحسين GPU"
         chosenState == State.READY -> "✨ ${vw}×${vh} → 1440p عصبي ($backendLabel ${chosen.first}×${chosen.second})  ${emaMs.toInt()}ms"
         chosenState == State.LOADING || chosenState == State.IDLE -> "${vw}×${vh}  تجهيز النموذج العصبي ${chosen.first}×${chosen.second}…"
+        chosenState == State.STOPPED -> "${vw}×${vh}  النموذج العصبي موقوف بعد عطل → تحسين GPU"
         else -> "${vw}×${vh}  العصبي غير متاح → تحسين GPU"
     }
 }

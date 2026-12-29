@@ -44,6 +44,8 @@ class SrPolicyTest {
         assertEquals(3, pick(960f, 540f, st))
         assertEquals(3, pick(1280f, 720f, st)) // 720p model slow: the 660p one, shrunk 8 %
         assertEquals(-1, pick(640f, 360f, sizes.map { State.SLOW }))
+        // stopped after a crash: the film stays on the GPU, no larger model is opened on the same NPU for it
+        assertEquals(0, pick(640f, 360f, idle().toMutableList().also { it[0] = State.STOPPED }))
     }
 
     @Test fun fitRectKeepsAspect() {
@@ -210,6 +212,7 @@ class SrPolicyTest {
         assertEquals("640×360  العصبي أبطأ من الفيديو على هذا الحجم → تحسين GPU", SrPolicy.statusText(640, 360, true, null, null, "", true, 0.0))
         assertEquals("✨ 640×360 → 1440p عصبي (NPU 8bit 640×360)  25ms", SrPolicy.statusText(640, 360, true, 640 to 360, State.READY, "NPU 8bit", false, 25.4))
         assertEquals("640×360  تجهيز النموذج العصبي 640×360…", SrPolicy.statusText(640, 360, true, 640 to 360, State.LOADING, "", false, 0.0))
+        assertEquals("640×360  النموذج العصبي موقوف بعد عطل → تحسين GPU", SrPolicy.statusText(640, 360, true, 640 to 360, State.STOPPED, "", false, 0.0))
     }
 
     @Test fun backendLabelsMatchTheStatusLine() {
