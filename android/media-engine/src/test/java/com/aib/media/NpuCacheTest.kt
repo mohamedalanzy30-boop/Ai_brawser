@@ -58,6 +58,15 @@ class NpuCacheTest {
         assertEquals("ort${used("com.microsoft.onnxruntime:onnxruntime-android-qnn")}-qnn${used("com.qualcomm.qti:qnn-runtime")}", Npu.RUNTIME)
     }
 
+    /** The files compiled ahead of time come from the QNN the app ships: another one need not open them, and the phone has no compiler to make its own. */
+    @Test fun theReadyModelsAreOfTheRuntimeThatShips() {
+        val qnn = Npu.RUNTIME.substringAfter("-qnn")
+        for (htp in listOf(68, 79)) {
+            val f = java.io.File("../../tools/srq/models/${SrPolicy.modelFiles(640, 360, htp).first().file}")
+            assertTrue("$f: make it again with tools/srq/precompile.py", "v$qnn." in f.readBytes().toString(Charsets.ISO_8859_1))
+        }
+    }
+
     /** The app has one model since x4v3 went: the copies the phone compiled of x4v3 (no family in the name; tens of MB) go with it. */
     @Test fun copiesOfTheModelBeforeAreRemoved() {
         val before = "sr_ctx_npu-w8a8_640x360_SM8750_0123456789abcdef_${Npu.RUNTIME}.onnx"

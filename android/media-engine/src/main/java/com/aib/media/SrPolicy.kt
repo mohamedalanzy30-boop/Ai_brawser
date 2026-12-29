@@ -17,13 +17,21 @@ object SrPolicy {
     /** Sources taller than this (1080p and up) are already sharp on this screen: GPU path. 20 lines over 720p, as 680 was for 660p. */
     const val NEURAL_MAX_H = 740
 
-    /** The video model's file for one size: [family] names it in the log, the per-film line, the device profile and the compiled copy. */
-    data class ModelFile(val family: String, val backend: Npu.Backend, val file: String)
+    /**
+     * The video model's file for one size: [family] names it in the log, the per-film line, the device profile and the compiled copy.
+     * [ready]: compiled for one NPU ahead of time (tools/srq/precompile.py), so the phone opens it as it is, without Qualcomm's compiler.
+     */
+    data class ModelFile(val family: String, val backend: Npu.Backend, val file: String, val ready: Boolean = false)
     /** The one video model: 4xLSDIRCompactC3 (tools/srq/lsdir), 8-bit weights and output, 8-bit activations but for the last layer (16). */
     const val LSDIR = "lsdir"
 
-    /** The files tried for one model size: one. The APK carries 640x360; the same network at another size can come from an NPU pack. */
-    fun modelFiles(w: Int, h: Int) = listOf(ModelFile(LSDIR, Npu.Backend.W8A8, "$LSDIR-${w}x$h-w8a8.onnx"))
+    /**
+     * The files tried for one model size on a phone with NPU version [htp] (HtpMap): the one compiled for it, which is what the APK carries
+     * (640x360, for 68 and 79), then the same network for any chip. That one needs Qualcomm's compiler on the phone (libQnnHtpPrepare.so,
+     * 129 MB of the installed app until 0.2.166): only the lean build's packs bring it.
+     */
+    fun modelFiles(w: Int, h: Int, htp: Int) = listOf(
+        ModelFile(LSDIR, Npu.Backend.W8A8, "$LSDIR-${w}x$h-w8a8-v$htp.onnx", ready = true), ModelFile(LSDIR, Npu.Backend.W8A8, "$LSDIR-${w}x$h-w8a8.onnx"))
 
     /** Blank-frame test at load time: a model slower than this per frame is never used (24 fps movie = 41.7 ms + margin). */
     const val LOAD_TEST_MAX_MS = 55L
