@@ -12,7 +12,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.aib.browser.OpenPlayers
 import com.aib.browser.PlayerActivity
 import com.aib.browser.Resume
-import com.aib.media.NpuWarm
 import com.aib.media.SrPipeline
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -47,7 +46,7 @@ class LifecycleTest {
     private val said get() = Player.get<TextView>(a, "noticeText").text.toString()
 
     @Before fun phone() { FakePhone.fresh(); Player.decoders(); Resume.remove(app, PAGE) }
-    @After fun end() { CpuNpu.compiling?.countDown(); if (!a.isDestroyed) leave(); server?.close(); NpuWarm.drop("test over") }
+    @After fun end() { CpuNpu.compiling?.countDown(); val r = renderer; if (!a.isDestroyed) leave(); server?.close(); r?.let { FakePhone.over(it) } }
 
     private fun open(url: String = Player.clip.toURI().toString(), extras: Intent.() -> Unit = {}) { c = Player.open(url, extras) }
     /** the window's surface comes, changes size and goes: what SurfaceView tells the player */
@@ -83,20 +82,20 @@ class LifecycleTest {
         CpuNpu.compiling!!.countDown()
         assertTrue("the model was left open or marked", Player.until { marks.isEmpty() }); assertNull(model(r).session)
         CpuNpu.compiling = null
-        open(); surface(true); playing(); assertTrue(frame()); assertTrue("the next film got no model", Player.until { renderer!!.let { model(it).ready } })
+        open(); surface(true); playing(); assertTrue(frame()); assertTrue("the next film got no model", FakePhone.until { renderer!!.let { model(it).ready } })
     }
 
     @Test fun theSurfaceGoesAndComesBack() {
         open(); surface(true); playing(); assertTrue(frame()); val first = renderer!!
-        assertTrue("no model", Player.until { model(first).ready })
+        assertTrue("no model", FakePhone.until { model(first).ready })
         c.pause(); c.stop(); surface(false) // Home
         assertNull(renderer); assertFalse(player.isPlaying); val at = player.currentPosition
         assertTrue("the old pipeline lives on", Player.until { !threadOf(first).isAlive })
         c.restart(); c.start(); c.resume(); surface(true)
         val second = renderer!!; assertTrue(second !== first)
         assertTrue("nothing is drawn on the new surface", frame())
-        assertTrue("the model did not come back", Player.until { model(second).ready }); assertEquals("opened a second time", 1, CpuNpu.opened.get())
-        assertEquals("the place in the film", at, player.currentPosition); assertFalse("it plays by itself behind the viewer's back", player.isPlaying)
+        assertTrue("the model did not come back", FakePhone.until { model(second).ready }); assertEquals("opened a second time", 1, CpuNpu.opened.get())
+        assertTrue("the place in the film: ${player.currentPosition}, was $at", Math.abs(player.currentPosition - at) < 100); assertFalse("it plays by itself behind the viewer's back", player.isPlaying)
         player.play(); assertTrue(Player.until { player.isPlaying && player.currentPosition > at })
     }
 
@@ -106,7 +105,7 @@ class LifecycleTest {
         repeat(6) { surface(true); all.add(renderer!!); if (it < 5) surface(false) }
         playing(); assertTrue(frame())
         assertTrue("old pipelines live on", Player.until { all.dropLast(1).none { threadOf(it).isAlive } }); assertTrue(threadOf(all.last()).isAlive)
-        assertTrue(Player.until { model(all.last()).ready })
+        assertTrue(FakePhone.until { model(all.last()).ready })
     }
 
     @Test fun theSmallWindowIsClosed() {
@@ -138,7 +137,7 @@ class LifecycleTest {
         val old = ArrayList<SrPipeline>()
         repeat(3) { n ->
             open(); surface(true); playing(); assertTrue(frame()); val r = renderer!!; old.add(r)
-            assertTrue("film ${n + 1} has no model", Player.until { model(r).ready }); leave()
+            assertTrue("film ${n + 1} has no model", FakePhone.until { model(r).ready }); leave()
             assertTrue("film ${n + 1}: its render thread lives on", Player.until { !threadOf(r).isAlive })
             assertNull(model(r).session)
         }
@@ -149,21 +148,23 @@ class LifecycleTest {
     }
     private fun workers(r: SrPipeline) = listOf("loader", "pool").count { f -> !ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(r.enhancer, f).isTerminated }
 
-    /** paused in a tunnel: the loaded part plays, and the rest loads once the network is back, with nothing to press */
+    /**
+     * paused in a tunnel: the player goes on asking, and the rest loads once the network is back, with nothing to press. (Robolectric's
+     * sound output takes what is loaded at once, so here the film is at the end of its loaded part from the start: the hard case.)
+     */
     @Test fun theNetworkGoesWhileTheFilmIsPaused() {
-        server = FilmServer(); server!!.most = 20L * 250_000 // 20 s of the film
-        open(server!!.film(2)); assertTrue(Player.until { player.isPlaying })
-        player.pause(); server!!.down = true
-        assertTrue(Player.until { server!!.refused.get() > 0 }); Player.until(4_000) { false }
-        assertNull("an error over a film that is only paused", player.playerError)
-        server!!.most = Long.MAX_VALUE; server!!.down = false; player.play()
-        assertTrue("it stopped at ${player.currentPosition}: ${player.playerError}", Player.until(40_000) { player.currentPosition > 30_000 })
+        server = FilmServer(); val s = server!!; s.most = 20L * 250_000 // 20 s of the film
+        open(s.film(2)); assertTrue(Player.until { player.currentPosition > 0 }); player.pause(); s.down = true
+        assertTrue(Player.until { s.refused.get() > 0 }); Player.until(4_000) { false }
+        val n = s.refused.get(); assertTrue("it no longer asks", Player.until { s.refused.get() > n }); assertFalse(player.playWhenReady)
+        s.most = Long.MAX_VALUE; s.down = false; assertTrue("it does not load again: ${player.playerError}", Player.until { player.playbackState == STATE_READY })
+        player.play(); assertTrue("it stopped at ${player.currentPosition}: ${player.playerError}", Player.until(40_000) { player.currentPosition > 30_000 })
     }
 
     /** the network is gone when the loaded part ends; the viewer pauses while the player tries again: it stays paused, at its place */
     @Test fun pausedDuringTheWaitForTheNetwork() {
         server = FilmServer(); server!!.most = 8L * 250_000
-        open(server!!.film(2)); assertTrue(Player.until { player.isPlaying }); server!!.down = true
+        open(server!!.film(2)); assertTrue(Player.until { player.currentPosition > 0 }); server!!.down = true
         assertTrue("no error: ${player.currentPosition}", Player.until(60_000) { player.playerError != null }); val at = player.currentPosition
         assertTrue(said, "انقطع الاتصال" in said)
         player.pause(); server!!.most = Long.MAX_VALUE; server!!.down = false

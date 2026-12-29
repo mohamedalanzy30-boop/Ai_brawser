@@ -56,6 +56,14 @@ object FakePhone {
         TinyPack.model = { if (it == "realesr-x4v3-640x360-w8a8qat.onnx") bytes("tiny-u8.onnx") else null }
     }
     fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
+    /** waits for the pipeline's threads; its clock runs at a fifth of the real one, so a slow test machine does not make a slow model */
+    fun until(done: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + 30_000
+        while (System.currentTimeMillis() < end) { SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 1); ShadowLooper.idleMainLooper(); if (done()) return true; Thread.sleep(5) }
+        return done()
+    }
+    /** the film is over: its pipeline ends on its own thread, and the model it may leave for the next film does not reach the next test */
+    fun over(p: SrPipeline) { p.stop(); val t = ReflectionHelpers.getField<Thread>(p, "thread"); check(until { !t.isAlive }) { "the render thread lives on" }; NpuWarm.drop("test over") }
 }
 
 /** SrPipeline and NpuEnhancer as the player runs them, on their own threads: loading, hand-over, paused redraws, the kept model. */
@@ -65,16 +73,18 @@ class PipelineTest {
     private val log = Collections.synchronizedList(ArrayList<String>()); private val status = Collections.synchronizedList(ArrayList<String>())
     private val runs = Collections.synchronizedList(ArrayList<String>())
     private lateinit var p: SrPipeline
+    /** every pipeline of the test: one left by a «dead» process must not hand its model to the next test */
+    private val opened = ArrayList<SrPipeline>()
     private fun bytes(n: String) = FakePhone.bytes(n)
 
     @Before fun chip() = FakePhone.fresh()
     private fun storage(room: Boolean) = FakePhone.storage(room)
     private val pid = android.os.Process.myPid()
-    @After fun end() { org.robolectric.shadows.ShadowProcess.setPid(pid); if (::p.isInitialized) p.stop(); NpuWarm.drop("test over"); println(log.joinToString("\n")) }
+    @After fun end() { org.robolectric.shadows.ShadowProcess.setPid(pid); opened.forEach { FakePhone.over(it) }; println(log.joinToString("\n")) }
 
     private fun open(): SrPipeline {
         p = SrPipeline(RuntimeEnvironment.getApplication(), Surface(SurfaceTexture(1)), { log.add(it) }, out10 = false) { status.add(it) }
-        p.governorOn = false; p.onRunEnd = { runs.add(it) }
+        opened.add(p); p.governorOn = false; p.onRunEnd = { runs.add(it) }
         val ready = AtomicInteger(); p.start { ready.set(1) }
         assertTrue("render thread did not start", until { ready.get() == 1 }); return p
     }
@@ -85,12 +95,7 @@ class PipelineTest {
     }
     /** [ms] of the pipeline's clock (Robolectric's), with real time for its threads to work in between */
     private fun pass(ms: Int) { for (i in 0 until ms / 10) { SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 10); ShadowLooper.idleMainLooper(); Thread.sleep(2) }; Thread.sleep(20) }
-    /** waits for the pipeline's threads; its clock runs at a fifth of the real one, so a slow test machine does not make a slow model */
-    private fun until(done: () -> Boolean): Boolean {
-        val end = System.currentTimeMillis() + 30_000
-        while (System.currentTimeMillis() < end) { SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 1); ShadowLooper.idleMainLooper(); if (done()) return true; Thread.sleep(5) }
-        return done()
-    }
+    private fun until(done: () -> Boolean) = FakePhone.until(done)
     /** a film: the next frame comes 40 ms after the last one was drawn */
     private fun play(frames: Int, each: (Int) -> Unit = {}) { for (i in 0 until frames) { each(i); val n = Screen.swaps.get(); frame(); until { Screen.swaps.get() > n }; pass(40) } }
     private fun swapsAfter(ms: Int = 400, f: () -> Unit): Int { pass(200); val n = Screen.swaps.get(); f(); pass(ms); return Screen.swaps.get() - n }
