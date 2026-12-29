@@ -19,6 +19,10 @@ for p in com.google.android.gms com.google.android.gsf com.android.vending; do
   echo "pm disable-user $p: $(adb shell pm disable-user --user 0 "$p" 2>&1 | tr -d '\r' | head -n 1)"
 done
 echo "disabled packages: $(adb shell pm list packages -d | tr -d '\r' | tr '\n' ' ')"
+# No window of another app in front of these tests, as in the tour (app-tour.py, prepare()): one that stops answering is ended at
+# once instead of behind «... isn't responding», which takes the keys and taps meant for our app; and the «Enable Google Play
+# services» cards that follow from the lines above stay in the shade. Our own app's ANR is still in Android's dropbox (below).
+adb shell "settings put global hide_error_dialogs 1; settings put global heads_up_notifications_enabled 0"
 adb install -r -g "$APK" || { echo "::error::install failed"; exit 1; }
 adb logcat -c || true
 # plan 2.6: each film's line in files/films.txt carries the battery at its start and end (read from the sticky battery broadcast).
@@ -71,12 +75,22 @@ fi
 # plan 2.6: Back closes the self-test's player (its report panel is up; PlayerActivity.onDestroy stops the pipeline), which writes the
 # film's line on its render thread: on battery at 77% from start to end, the line must say so
 if [ "$done" = 1 ]; then
+  in_front() { adb shell dumpsys window | tr -d '\r' | sed -n 's/^ *mCurrentFocus=//p' | tail -n 1; }
+  for ((t = 0; t < 20; t++)); do front=$(in_front); [[ "$front" == *" $PKG/"* ]] && break; sleep 1; done
+  echo "in front as Back is pressed: ${front:-nothing}"
   adb shell input keyevent 4; film=""
   for ((t = 0; t < 20; t++)); do
     film=$(adb shell run-as "$PKG" cat files/films.txt 2> /dev/null | tr -d '\r' | grep ' selftest ' | tail -n 1)
     [ -n "$film" ] && break; sleep 1
   done
   echo "the self-test's film line: ${film:-none in files/films.txt}"
+  if [ -z "$film" ]; then # did Back not reach the player, or did the player not close?
+    echo "in front now: $(in_front)"
+    echo "----- the log since the report -----"
+    adb logcat -d -v time | tr -d '\r' | sed '0,/SELFTEST DONE/d' | tee "$OUT/logcat-back.txt" | grep -E "$PKG|AIB|ActivityManager|ActivityTaskManager|InputDispatcher|WindowManager|AndroidRuntime|DEBUG" | tail -n 80
+    echo "----- not responding -----"; adb shell dumpsys dropbox --print data_app_anr | tr -d '\r' | grep -A 45 -E '^Process: |^"main" ' | head -n 120
+    adb exec-out screencap -p > "$OUT/after-back.png" || true
+  fi
   case "$film" in
     *", battery 77->77% (on battery)"*) echo "battery in the film line passed" ;;
     *) echo "::error::the self-test's film line does not say 'battery 77->77% (on battery)': ${film:-no selftest line in files/films.txt}"; status=1 ;;
