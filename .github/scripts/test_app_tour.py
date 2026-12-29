@@ -57,6 +57,10 @@ def status_of(url, headers=None):
 
 s, h, b = get(B + "/p/home")
 expect(s == 200 and b"Next page" in b and h["Cache-Control"] == "no-store", "a page is served, never cached")
+for name, kind in (("film.m3u8", "application/vnd.apple.mpegurl"), ("hls-000.ts", "video/mp2t"), ("film.mpd", "application/dash+xml"), ("init-stream0.m4s", "video/iso.segment")):
+    with open(os.path.join(media, name), "wb") as f:
+        f.write(b"x")
+    expect(get(f"{B}/media/{name}")[1]["Content-Type"] == kind, f"{name} is served as {kind}")
 s, h, b = get(B + "/p/article")
 expect(s == 200 and b"The tour bridge opens" in b and b"/img/article.svg" in b and b"SIDEBAR-TEXT" in b, "the article page for reading mode is served")
 s, h, b = get(B + "/img/article.svg", {"Referer": B + "/p/article"})
@@ -696,6 +700,56 @@ found, asked = with_download('{"format":"aib-backup","version":1}', t.exported_b
 expect(found and "/sdcard/Download/ai-browser-*.json" in asked[0], "a complete backup in Downloads is found")
 expect(not any(with_download(x, t.exported_backup)[0] for x in ("", "cat: no such file", '{"format":"aib-backup"', '{"format":"other"}', "[1]")),
        "no file, half a file or another file is not a backup")
+
+# ------------------------------------------------------------------------------------------------ the release check (--release)
+t.REPORTS.append((time.time(), "waited", "two"))
+expect(t.wait_got("waited", 0, 0.5, lambda v: v == "home") == [], "another report than the wanted one is no answer")
+expect(t.wait_got("waited", 0, 0.5, lambda v: v == "two") == ["two"] and t.wait_got("waited", 0, 0.5) == ["two"], "the wanted one, or any, is")
+
+CLIP = os.path.join(HERE, "../../android/app/src/main/assets/selftest/clip360.mp4")
+
+
+def picture(name, *filters):
+    path = os.path.join(media, name)
+    t.run(["ffmpeg", "-y", "-v", "error", *filters, "-frames:v", "1", path])
+    return path
+
+
+in_player = "scale=1920:1080,pad=2400:1080:240:0"  # as a phone's wide screen shows it
+expect(len(t.colour_bars(picture("playing.png", "-ss", "3", "-i", CLIP, "-vf", in_player))) == 6, "the film's six colour bars are read from a playing player")
+expect(len(t.colour_bars(picture("paused.png", "-ss", "3", "-i", CLIP, "-vf", in_player + ",eq=brightness=-0.15"))) >= 4, "and through the paused player's shade")
+expect(not t.colour_bars(picture("black.png", "-f", "lavfi", "-i", "color=black:s=2400x1080")) and not t.colour_bars(None), "a black player, or no screenshot, shows none")
+
+
+def playing(clock, asked=5, dark=False, after="com.aib.browser/.MainActivity"):
+    """film_plays("hls") on a fake phone: the film's clock before and after, the pieces the player asked for, a black picture"""
+    names = ("films_ready", "open_url", "wait_got", "page_box", "tap_xy", "player_up", "shot", "colour_bars", "key", "dump", "film_seconds",
+             "watch_until", "seen", "leave_player", "resumed", "diag")
+    real = {n: getattr(t, n) for n in names}
+    fakes = {"open_url": lambda *a: 0.0, "wait_got": lambda *a: ["ready 640"], "page_box": lambda *a: node(), "player_up": lambda *a: True,
+             "colour_bars": lambda p: set() if dark else set(t.BARS.values()), "dump": lambda *a, **k: [], "film_seconds": lambda n: clock[0],
+             "watch_until": lambda second, at: clock[1], "seen": lambda *a: [1] * asked, "resumed": lambda: after}
+    sleep = t.time.sleep
+    t.time.sleep = lambda s: None
+    for n in names:
+        setattr(t, n, fakes.get(n, lambda *a, **k: None))
+    try:
+        return t.film_plays("hls", "/media/hls-0")[0]
+    except t.Fail as e:
+        return str(e)
+    finally:
+        t.time.sleep = sleep
+        for n, f in real.items():
+            setattr(t, n, f)
+
+
+expect(playing((5, 16)) == "PASS", "a film whose clock runs, with its picture and its own requests, passes")
+expect("from second 5 to 5" in playing((5, 5)), "a film that stands still fails")
+expect("colour bars seen: none" in playing((5, 16), dark=True), "a black picture fails")
+expect("0 requests" in playing((5, 16), asked=0), "a player that never asked for the stream's pieces fails")
+expect("no film clock" in playing((None, None)), "a player without a clock fails")
+expect("did not return" in playing((5, 16), after="com.aib.browser/.PlayerActivity"), "Back that stays in the player fails")
+expect([c[0] for c in t.RELEASE_CHECKS if c[2]] == [c[0] for c in t.RELEASE_CHECKS][-3:], "the release check plays its three films last")
 
 
 print("ALL OK" if ok else "SOME FAILED")
