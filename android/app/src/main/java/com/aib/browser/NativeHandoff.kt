@@ -28,9 +28,20 @@ private val mediaExt = Regex("\\.(mp4|m4v|webm|mkv|mov)$", RegexOption.IGNORE_CA
 private val subExt = Regex("\\.(vtt|webvtt|srt)$", RegexOption.IGNORE_CASE)
 private val subSegment = Regex("(?i)(seg|segment|chunk|frag)[^/]*$|[_-]\\d{1,5}\\.(vtt|webvtt)$") // pieces of an HLS subtitle stream, not whole files
 
-/** Uptime from which a request of [view] is its present page's own. The lists live on through the pages of a site, so without this a
- *  page got the film (or the subtitles) of the one before. The page's first requests can come just before WebView says it began. */
-private fun MainActivity.ownSince(view: WebView) = (docStartAt[view] ?: 0L) - 500
+/** Uptime from which a request of [view] is its present page's own ([pageBegan]). The lists live on through the pages of a site, so
+ *  without this a page got the film (or the subtitles) of the one before. */
+internal fun MainActivity.ownSince(view: WebView) = ownAt[view] ?: 0L
+
+/** WebView says that a page of [view] began. It says so on the screen's thread, seconds late when that is busy, while the page's
+ *  requests come on another: what the page loads itself counts from the request for the page ([askedAt]). A page nobody asked the
+ *  app for (about:, blob:): from now, and half a second before. */
+internal fun MainActivity.pageBegan(view: WebView) {
+    val now = android.os.SystemClock.uptimeMillis()
+    docStartAt[view] = now; ownAt[view] = askedAt.remove(view) ?: (now - 500)
+}
+
+/** The page that just began in [view] is of another site: the films of the one left behind are forgotten (not what this page asked for already). */
+internal fun MainActivity.leftSite(view: WebView) { val since = ownSince(view); mediaOf(view).removeIf { it.at < since }; subsOf(view).removeIf { it.at < since } }
 
 /** What the page on screen loaded itself; nothing (it plays what the page before it loaded): everything the site's pages loaded. */
 internal fun MainActivity.pageMedia(): List<Media> { val since = ownSince(web); return media.filter { it.at >= since }.ifEmpty { media } }
@@ -38,7 +49,7 @@ internal fun MainActivity.pageMedia(): List<Media> { val since = ownSince(web); 
 /** Adds [m]; an address that only an earlier page asked for counts as this page's now. False: this page has it already. */
 private fun MainActivity.note(list: MutableList<Media>, m: Media, view: WebView, most: Int): Boolean {
     if (list.any { it.url == m.url && it.at >= ownSince(view) }) return false
-    list.removeAll { it.url == m.url }; list.add(m); while (list.size > most) list.removeAt(0)
+    list.removeIf { it.url == m.url }; list.add(m); while (list.size > most) list.removeAt(0)
     return true
 }
 
@@ -53,7 +64,6 @@ internal fun MainActivity.noteMedia(view: WebView, req: WebResourceRequest) {
     val dash = path.endsWith(".mpd", true)
     if (!hls && !dash && !mediaExt.containsMatchIn(path)) return
     val now = android.os.SystemClock.uptimeMillis()
-    mediaAt[view] = now // (the click-hijack guard asks whether the page it is on has loaded a film: TapGate.kt)
     val first = media.isEmpty()
     if (note(media, Media(u.toString(), req.requestHeaders["Referer"], hls, dash, now), view, 30) && first) ui.post { if (view === web) filmFound() }
 }

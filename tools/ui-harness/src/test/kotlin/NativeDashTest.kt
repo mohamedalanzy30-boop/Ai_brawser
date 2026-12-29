@@ -104,4 +104,29 @@ class NativeDashTest {
         App.call(a, "openNative", "blob:https://films.example/2", 0.0, 0.0)
         assertEquals("https://cdn.films.example/2/manifest.mpd", opened(a)!!.getStringExtra("url"))
     }
+
+    /** found by the release check (CI run 222): the screen's thread was busy, and WebView's word that the page began came after the page
+     *  had asked for its film: the film counted as the page before's, and that page's own opened */
+    @Test fun aPageKeepsItsFilmWhenWebViewSaysLateThatItBegan() {
+        val (a, w) = page(); next(w, "https://films.example/watch/1")
+        loaded(a, w, "https://cdn.films.example/1/master.m3u8"); loaded(a, w, "https://cdn.films.example/1/video.m3u8")
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+        shadowOf(w).webViewClient.shouldInterceptRequest(w, App.req("https://films.example/watch/2")) // the page itself, then what it loads
+        ShadowSystemClock.advanceBy(Duration.ofMillis(600)); loaded(a, w, "https://cdn.films.example/2/manifest.mpd")
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(4)); shadowOf(w).webViewClient.onPageStarted(w, "https://films.example/watch/2", null); ShadowLooper.idleMainLooper()
+        App.call(a, "openNative", "blob:https://films.example/2", 0.0, 0.0)
+        assertEquals("https://cdn.films.example/2/manifest.mpd", opened(a)?.getStringExtra("url"))
+    }
+
+    /** the same on the way to another site, whose first page empties the list: of the films of the site left behind only */
+    @Test fun theFirstPageOfAnotherSiteKeepsItsFilmToo() {
+        val (a, w) = page(); next(w, "https://films.example/watch/1"); loaded(a, w, "https://cdn.films.example/1/master.m3u8")
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+        shadowOf(w).webViewClient.shouldInterceptRequest(w, App.req("https://other.example/play"))
+        ShadowSystemClock.advanceBy(Duration.ofMillis(600)); loaded(a, w, "https://cdn.other.example/manifest.mpd"); loaded(a, w, "https://cdn.other.example/ar.vtt")
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(4)); shadowOf(w).webViewClient.onPageStarted(w, "https://other.example/play", null); ShadowLooper.idleMainLooper()
+        assertEquals("the other site's film is forgotten", 1, (App.call(a, "mediaOf", w) as Collection<*>).size)
+        App.call(a, "openNative", "blob:https://other.example/1", 0.0, 0.0)
+        opened(a)!!.let { assertEquals("https://cdn.other.example/manifest.mpd", it.getStringExtra("url")); assertEquals(listOf("https://cdn.other.example/ar.vtt"), it.getStringArrayListExtra("subs")) }
+    }
 }

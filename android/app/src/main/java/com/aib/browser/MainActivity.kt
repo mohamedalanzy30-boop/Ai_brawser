@@ -204,11 +204,13 @@ class MainActivity : Activity() {
      * replace: window, top and location (every member of Location is unforgeable, the list's items too).
      */
     private val NONCE_JS = """(function(w,l){try{var t=w.top===w,p=t||l.ancestorOrigins[0];return t||typeof p==='string'&&p!=='null'&&l.protocol!=='about:'&&p!==l.origin?'$tapNonce':''}catch(e){return''}})(window,location)"""
-    /** Per tab (written on the UI thread; noteMedia reads the first on any): when its current document started (uptime ms), and when a script after a tap that was not on a link started the chain it is in (TapGate.kt). */
+    /** Per tab (written on the UI thread): when its current document started (uptime ms), and when a script after a tap that was not on a link started the chain it is in (TapGate.kt). */
     internal val docStartAt: MutableMap<WebView, Long> = java.util.Collections.synchronizedMap(java.util.WeakHashMap())
     internal val suspectAt = java.util.WeakHashMap<WebView, Long>()
-    /** When each tab last loaded a film (a playlist or video file: noteMedia, any thread), and when the page on screen last said a film plays. */
-    internal val mediaAt = java.util.concurrent.ConcurrentHashMap<WebView, Long>()
+    /** Per tab: when its next page was asked for (any thread), and from when on a request is its present page's own (pageBegan). */
+    internal val askedAt = java.util.concurrent.ConcurrentHashMap<WebView, Long>()
+    internal val ownAt = java.util.concurrent.ConcurrentHashMap<WebView, Long>()
+    /** When the page on screen last said a film plays. */
     @Volatile internal var playingAt = 0L
     /* ---- list updates: the same public lists the build uses, fetched weekly on Wi-Fi (plain downloads, nothing about you is sent) ---- */
     internal val updatedList by lazy { java.io.File(filesDir, "adhosts.txt") }
@@ -620,7 +622,7 @@ class MainActivity : Activity() {
         frameBridge?.takeIf { it.web === w }?.cancel() // (it has a script on this view too)
         proxy.dropGuard(w); privateTabs.drop(w)
         scriptHandlers.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
-        mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); afterError.remove(w); mediaAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)
+        mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); afterError.remove(w); askedAt.remove(w); ownAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)
         (w.parent as? ViewGroup)?.removeView(w)
         try { w.stopLoading(); w.destroy() } catch (e: Exception) { }
     }

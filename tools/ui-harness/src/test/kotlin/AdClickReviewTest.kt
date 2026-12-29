@@ -94,6 +94,18 @@ class AdClickReviewTest {
         assertTrue(nav(a, AD, gesture = false))
     }
 
+    /** WebView's word that a page began waits for the screen's thread; the page's requests do not (another thread) */
+    @Test fun aFilmAskedForBeforeWebViewSaysThePageBeganIsThisPagesFilm() {
+        val a = start("www.films.example"); val w = App.web(a)
+        shadowOf(w).webViewClient.shouldInterceptRequest(w, App.req("https://www.films.example/watch/1")); later(600); loadStream(a)
+        later(3_000); pageStarted(a, "https://www.films.example/watch/1"); hit(a, none); later(10_000)
+        assertTrue("a script takes the film's page to an ad", nav(a, AD, gesture = false))
+        // the next page has no film; the one before still asks for its live playlist while the new page is on its way
+        shadowOf(w).webViewClient.shouldInterceptRequest(w, App.req("https://www.films.example/download/1")); later(300); loadStream(a)
+        later(1_000); pageStarted(a, "https://www.films.example/download/1"); later(10_000)
+        assertFalse("10 s countdown: a script sends the person to the file host", nav(a, "https://filehost.example/get/abc", gesture = false))
+    }
+
     @Test fun aFilmThePlayerReportedBeforeThePageStartedIsNotThisPagesFilm() {
         val a = start("www.films.example"); App.set(a, "videoPlaying", true); App.set(a, "playingAt", android.os.SystemClock.uptimeMillis())
         hit(a, none); assertTrue("plays on this page", nav(a, AD, gesture = false))
