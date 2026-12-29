@@ -697,12 +697,15 @@ def hide_ime():
 
 
 def scroll(nodes, down=True, alt=0):
-    """one swipe inside the biggest list on screen (a sheet), or the middle of the screen. [alt] > 0 swipes from another place of the
-    screen, above where a keyboard sits: a swipe that starts on the keyboard moves nothing"""
+    """one swipe inside the biggest list on screen (a sheet), or the middle of the screen. [alt]: the last swipe moved nothing. 1: the
+    same again, slowly: `input swipe` counts its time from before the finger goes down and waits until the app has taken that, so when
+    the app needs longer than the swipe lasts the finger goes up without having moved, and that is a tap (in the proxy's editor such
+    a tap opened the keyboard over the buttons the search was for; 6 first swipes of 17 on a slow emulator). 2 and 3: slowly from
+    another place of the screen, above where a keyboard sits: a swipe that starts on the keyboard moves nothing"""
     boxes = [n for n in nodes if n.scrollable and n.w > 200 and n.h > 200 and n.cls != "android.webkit.WebView"]
-    if alt:
+    if alt > 1:
         w, h = screen_size()
-        x, y1, y2 = (w // 2 if alt == 1 else w // 4), h * 0.50, h * 0.20
+        x, y1, y2 = (w // 2 if alt == 2 else w // 4), h * 0.50, h * 0.20
     elif boxes:
         b = max(boxes, key=lambda n: n.w * n.h)
         x, y1, y2 = b.cx, b.y1 + b.h * 0.78, b.y1 + b.h * 0.25
@@ -710,10 +713,11 @@ def scroll(nodes, down=True, alt=0):
         x, y1, y2 = 540, 1700, 700
     if not down:
         y1, y2 = y2, y1
-    adb("shell", f"input swipe {int(x)} {int(y1)} {int(x)} {int(y2)} 450")
+    adb("shell", f"input swipe {int(x)} {int(y1)} {int(x)} {int(y2)} {SLOW_SWIPE if alt else 450}")
     time.sleep(0.9)
 
 
+SLOW_SWIPE = 2500  # ms; an app that takes longer than this for one touch is close to what Android calls hung (5 s)
 SCROLL_LIMIT = 26  # swipes a search may make: the settings sheet is 13 screens long
 
 
@@ -732,8 +736,8 @@ def tap(label, timeout=10.0, scroll_to=False, long=False, after=1.0, must=True, 
             return n
         sig = tuple(labels(nodes)[-6:])
         # the screen did not change after a swipe: the end of the list, or a swipe that began on something that took it (a keyboard);
-        # two more tries from other places tell them apart
-        if scroll_to and swipes < SCROLL_LIMIT and (sig != last or stuck < 2):
+        # three more tries, slower and from other places, tell them apart
+        if scroll_to and swipes < SCROLL_LIMIT and (sig != last or stuck < 3):
             stuck = stuck + 1 if sig == last else 0
             last = sig
             scroll(nodes, alt=stuck)
@@ -1904,7 +1908,7 @@ def proxy_all():
         raise Fail("the proxy editor did not open")
     tap_xy(host[0].cx, host[0].cy)
     type_checked("localhost")
-    port = visible("8080", exact=True)
+    port = wait_for("8080", 6, exact=True)  # not on screen yet at the first look on a slow emulator
     if not port:
         raise Fail("no port field")
     tap_xy(port[0].cx, port[0].cy)

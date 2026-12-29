@@ -145,7 +145,7 @@ expect(b"Tour home" in via_proxy("/p/home"), "the proxy can be started again")
 # ------------------------------------------------------------------------------------------------ the tab button
 def node(**kw):
     e = {"text": kw.get("text", ""), "content-desc": kw.get("desc", ""), "class": kw.get("cls", "android.widget.FrameLayout"),
-         "clickable": "true" if kw.get("clickable") else "false", "bounds": kw.get("bounds", "[0,0][10,10]")}
+         "clickable": "true" if kw.get("clickable") else "false", "scrollable": kw.get("scrollable", "false"), "bounds": kw.get("bounds", "[0,0][10,10]")}
     return t.Node(e, None)
 
 
@@ -181,7 +181,7 @@ class FakeClock:
 
 def scroll_search(row_at, dump_cost, timeout=10.0, list_ends=10 ** 6, alt_needed=False):
     """a sheet whose «the row» shows after [row_at] swipes; the list stops moving after [list_ends] swipes. [alt_needed]: a swipe
-    from the sheet's own place moves nothing (it starts on a keyboard); only one from another place (alt > 0) does"""
+    from the sheet's own place moves nothing (it starts on a keyboard); only one from another place (alt > 1) does"""
     state = {"swipes": 0, "moved": 0, "taps": [], "alts": []}
 
     def fake_dump(tries=3):
@@ -195,7 +195,7 @@ def scroll_search(row_at, dump_cost, timeout=10.0, list_ends=10 ** 6, alt_needed
     def fake_scroll(nodes, down=True, alt=0):
         state["swipes"] += 1
         state["alts"].append(alt)
-        if alt or not alt_needed:
+        if alt > 1 or not alt_needed:
             state["moved"] += 1
         FakeClock.now += 1.4
 
@@ -217,9 +217,44 @@ st, msg = scroll_search(row_at=30, dump_cost=1.0)
 expect(not st["taps"] and "not on screen" in msg and st["swipes"] == t.SCROLL_LIMIT, "a row that never comes stops at the swipe limit and says so")
 st, msg = scroll_search(row_at=99, dump_cost=1.0, list_ends=4)
 expect(not st["taps"] and "not on screen" in msg and 4 <= st["swipes"] <= 8, "at the end of the list (the screen stops changing) the search ends, it does not swipe on")
-expect(st["alts"][-2:] == [1, 2], "before it gives up on a screen that stopped changing, it swipes from two other places of the screen")
+expect(st["alts"][-3:] == [1, 2, 3], "before it gives up on a screen that stopped changing, it swipes slowly, then from two other places of the screen")
 st, msg = scroll_search(row_at=2, dump_cost=1.0, alt_needed=True)
-expect(st["taps"] and not msg and 1 in st["alts"], "a swipe that begins on a keyboard moves nothing: the search swipes again from another place and finds the row")
+expect(st["taps"] and not msg and 2 in st["alts"], "a swipe that begins on a keyboard moves nothing: the search swipes again from another place and finds the row")
+
+
+def slow_app(first_touch):
+    """the proxy's editor in an app that needs [first_touch] ms for a finger's first touch, with Android's own `input swipe`: its time
+    starts before that touch, so a shorter swipe never moves and is a tap. Returns what was tapped that way and whether the row was found"""
+    state = {"moved": 0, "tapped": [], "keyboard": False}
+
+    def fake_dump(tries=3):
+        FakeClock.now += 5
+        box = node(cls="android.widget.ScrollView", scrollable="true", bounds="[0,598][1059,2253]")
+        rows = [node(text=f"label {state['moved']}-{state['keyboard']}-{i}") for i in range(6)]
+        return [box] + rows + ([node(text="the row", bounds="[0,2100][1000,2200]")] if state["moved"] and not state["keyboard"] else [])
+
+    def fake_adb(*a, **k):
+        x1, y1, x2, y2, ms = map(int, a[1].split()[2:7])
+        if ms > first_touch:
+            state["moved"] += 1
+        else:
+            state["tapped"].append(y1)
+            state["keyboard"] |= 1101 <= y1 <= 1260  # a field of the editor
+        return 0, b"", b""
+
+    real = (t.time, t.dump, t.adb, t.tap_xy, t.screen_size)
+    t.time, t.dump, t.adb, t.tap_xy, t.screen_size = FakeClock, fake_dump, fake_adb, lambda x, y: None, lambda: (1080, 2400)
+    try:
+        found = t.tap("the row", 6, scroll_to=True, exact=True, must=False)
+    finally:
+        t.time, t.dump, t.adb, t.tap_xy, t.screen_size = real
+    return state, bool(found)
+
+
+st, found = slow_app(first_touch=100)
+expect(found and not st["tapped"], "an app that answers at once: one swipe finds the row")
+st, found = slow_app(first_touch=900)
+expect(found and not st["keyboard"], "an app that takes 0.9 s for a touch turns a short swipe into a tap: the next one is slow, and no field is tapped")
 
 
 # ------------------------------------------------------------------------------------------------ the keyboard
