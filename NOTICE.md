@@ -82,7 +82,7 @@ Other network use that does not store third-party content: Google/DuckDuckGo/Sta
 
 ## 4. Development and CI only (not shipped)
 
-- Gradle 9.9.3 (Apache-2.0), Android Gradle Plugin 9.5.3, Kotlin Gradle plugin 2.5.0, R8, lint
+- Gradle 9.9.4 (Apache-2.0), Android Gradle Plugin 9.5.3, Kotlin Gradle plugin 2.5.0, R8, lint
 - JUnit 4.13.2 (EPL-1.0), `org.json:json:20260814` (JSON license) for unit tests, Robolectric 4.13 (MIT) in `tools/ui-harness`
 - Playwright 1.63.0 (Apache-2.0) in `engine-tests`, `npm`
 - Python tools: PyTorch, onnx, onnxruntime 1.29.0, numpy, Pillow, imageio-ffmpeg (bundles an ffmpeg binary), used by `tools/` and CI only
