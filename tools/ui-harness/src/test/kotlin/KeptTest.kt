@@ -81,6 +81,16 @@ class KeptTest {
         assertEquals(900, session.length())
     }
 
+    /** the session cannot be read to its end (here it is a folder): the tab keeps the page it had */
+    @Test fun aSessionThatCannotBeCopiedLeavesTheTabsOwnPage() {
+        val a = App.start(scripts = true).get(); val tabs = App.get<TabManager>(a, "tabs"); val id = tabs.list.cur()!!.id
+        val own = File(files, "tabs/$id.bin"); own.parentFile!!.mkdirs(); own.writeBytes(ByteArray(5000) { 1 })
+        val session = File(files, "session.bin"); session.delete(); assertTrue(session.mkdir())
+        tabs.adoptState(id, session)
+        assertTrue("the tab's page is gone", own.isFile && own.length() == 5000L)
+        told(a, "حفظ علامات التبويب")
+    }
+
     /* ---------------- what cannot be saved ---------------- */
 
     @Test fun tabsThatCannotBeSavedAreSaid() {
