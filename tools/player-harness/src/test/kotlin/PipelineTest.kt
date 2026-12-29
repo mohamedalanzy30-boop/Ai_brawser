@@ -280,16 +280,20 @@ class PipelineTest {
         assertTrue(until { line.isNotEmpty() }); assertTrue(line, Regex("filters at 1920x1080, ms per frame: none [0-9.]+ chroma [0-9.]+ .*steady [0-9.]+ all [0-9.]+").matches(line))
     }
 
-    /** an emulator's GPU took 5 s a frame: five frames of every filter held it for 77 s without a pause, and Android restarts itself after 60 */
+    /**
+     * An emulator's GPU took 5 s a frame. Five frames of every filter held it for 77 s without a pause, and Android restarts itself after
+     * 60; and one frame drawn in one go kept the app's own window waiting behind it, which Android calls a hung app after about 4 s.
+     */
     @Test fun theSelfTestDoesNotHoldASlowGpuForLong() {
-        fun frames(ms: Long): Pair<Int, String> {
-            var line = ""; GlSaysYes.finishes.set(0); GlSaysYes.finishMs = ms; p.timeFilters { line = it }
-            assertTrue(until { line.isNotEmpty() }); GlSaysYes.finishMs = 0; return GlSaysYes.finishes.get() to line
-        }
-        open(); p.aiWanted = false; p.setVideoSize(640, 360, 1f); play(3)
-        val (slow, line) = frames(2000)
-        assertEquals("one frame that makes the filter's shaders and one that counts, for each of the 12", 24, slow)
-        assertTrue(line, Regex("none 20[0-9]{2}[.].* all 20[0-9]{2}[.][0-9]").containsMatchIn(line))
-        assertEquals("a phone's GPU still draws all 16", 12 * 16, frames(20).first)
+        open(); p.aiWanted = false; p.setViewSize(1080, 608); p.setVideoSize(640, 360, 1f); play(3)
+        fun time(): String { var line = ""; GlSaysYes.finishes.set(0); GlSaysYes.drawn = 0.0; GlSaysYes.longestMs = 0; p.timeFilters { line = it }; assertTrue(until { line.isNotEmpty() }); return line }
+        GlSaysYes.msPerMegapixel = 600
+        val from = android.os.SystemClock.uptimeMillis(); val line = time(); val whole = android.os.SystemClock.uptimeMillis() - from; GlSaysYes.msPerMegapixel = 0
+        val all = Regex(" all ([0-9.]+)").find(line)!!.groupValues[1].toDouble()
+        assertTrue("the model of a slow GPU: $line", all > 4000)
+        assertTrue("at most 4 s of work in one go: ${GlSaysYes.longestMs} ms of $line", GlSaysYes.longestMs < 4000)
+        assertTrue("$whole ms in all: $line", whole < 60_000)
+        GlSaysYes.finishMs = 20; time(); GlSaysYes.finishMs = 0
+        assertEquals("a phone's GPU still draws all 16, each in one go", 12 * 16, GlSaysYes.finishes.get())
     }
 }

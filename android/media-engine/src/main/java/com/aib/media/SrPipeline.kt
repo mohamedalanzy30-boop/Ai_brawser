@@ -236,20 +236,23 @@ class SrPipeline(ctx: Context, private val out: Surface, private val log: (Strin
             val each = listOf("none" to Filters(), "chroma" to Filters(chroma = true), "deband" to Filters(deband = true), "deinterlace" to Filters(deinterlace = true), "deflicker" to Filters(deflicker = true),
                 "local" to Filters(local = true), "dehaze" to Filters(dehaze = true), "grain" to Filters(grain = true), "fusion" to Filters(fusion = true), "smooth" to Filters(smooth = true), "steady" to Filters(steady = true),
                 "all" to Filters(true, true, true, true, true, true, true, true, true, true))
+            // Android calls the app hung when its window has waited about 4 s behind this GPU; a slow one (an emulator's: 5 s for a frame of all
+            // of them) is waited for after each part of a frame, so that the window's own drawing gets in between
+            var slow = false; val part = { if (slow) presenter.finish() }
             for ((name, f) in each) {
                 presenter.setFilters(f)
                 var ms = 0.0; var n = 0; val start = System.nanoTime()
                 for (i in 0 until 16) {
                     val t = System.nanoTime()
-                    val staged = f.stage && presenter.filter(source, TIMED_W, TIMED_H, stMatrix, true)
-                    if (staged && f.smooth) presenter.showBetween(source, 16 / 9f, TIMED_W, TIMED_H, stMatrix)
+                    val staged = f.stage && presenter.filter(source, TIMED_W, TIMED_H, stMatrix, true).also { part() }
+                    if (staged && f.smooth) presenter.showBetween(source, 16 / 9f, TIMED_W, TIMED_H, stMatrix).also { part() }
                     presenter.showFiltered(source, 16 / 9f, TIMED_W, TIMED_H, stMatrix, staged); presenter.finish()
                     if (f.stage && !staged) { line.append(" $name ${presenter.filterNote}"); break }
                     // the first ones make shaders and textures; a GPU that takes a second for them (an emulator's) is not held for four
                     if (i >= 4 || i >= 1 && t - start > 1_000_000_000L) { ms += (System.nanoTime() - t) / 1e6; n++ }
                     if (n > 0 && System.nanoTime() - start > 1_000_000_000L) break
                 }
-                if (n > 0) line.append(" $name ${"%.1f".format(java.util.Locale.US, ms / n)}")
+                if (n > 0) { line.append(" $name ${"%.1f".format(java.util.Locale.US, ms / n)}"); if (ms / n > SLOW_FRAME_MS) slow = true }
             }
             presenter.setFilters(fx)
         }
@@ -266,6 +269,7 @@ class SrPipeline(ctx: Context, private val out: Surface, private val log: (Strin
         /** PowerManager.THERMAL_STATUS_SEVERE */
         const val HOT = 3
         const val TIMED_W = 1920; const val TIMED_H = 1080
+        const val SLOW_FRAME_MS = 100
         const val SETTLED_FRAMES = 48
         /** No new frame for this long: the film stands still (3 frames at 24 fps). */
         const val STILL_MS = 125L
