@@ -45,7 +45,8 @@ jobs:
           ls -l "$RUNNER_TEMP"/pack/* "$RUNNER_TEMP/app"
       - name: NPU simulator (v79 and v68)
         run: |
-          python3 -m venv "$RUNNER_TEMP/qv" && "$RUNNER_TEMP/qv/bin/pip" install --quiet onnxruntime-qnn numpy
+          # the app's ONNX Runtime (media-engine) and the simulator release that belongs to it: newer ones accept models that the phone refuses
+          python3 -m venv "$RUNNER_TEMP/qv" && "$RUNNER_TEMP/qv/bin/pip" install --quiet --only-binary=:all: onnxruntime==1.29.0 onnxruntime-qnn==2.8.0 numpy
           "$RUNNER_TEMP/qv/bin/python" tools/srq/filmx2/htp_check.py "$RUNNER_TEMP/pack"
   check:
     runs-on: ubuntu-latest
