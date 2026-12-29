@@ -16,13 +16,13 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Real-ESRGAN general x4v3 on the Snapdragon NPU (ONNX Runtime QNN EP), one fixed-size model per source class.
+ * EfRLFN x4, fine-tuned for films (tools/srq/efrlfn), on the Snapdragon NPU (ONNX Runtime QNN EP), one fixed-size model per source class.
  * Each model takes the video at its own size and hands back the same 2560x1440 picture.
- * Moved from PlayerActivity.Renderer: model order W8A8 QAT -> A16W8 -> fp16, compiled copy per chip and model content ([NpuCache]),
+ * Moved from PlayerActivity.Renderer: W8A8 model, compiled copy per chip and model content ([NpuCache]),
  * blank-frame speed test (> 55 ms = not used), at most two models kept in memory.
  * Threads: [load] runs on its own loader thread; sessions are handed over, used and closed on the render thread only.
- * A model with 8-bit output (tools/srq/u8_output.py, the W8A8 one CI ships) hands its planes to the presenter ([gpuPlanes]) or
- * converts them here through a 256-entry table; a float model (A16W8, fp16, older packs) is converted here as before.
+ * A model with 8-bit output (tools/srq/u8_output.py, the one the app ships) hands its planes to the presenter ([gpuPlanes]) or
+ * converts them here through a 256-entry table; a model with float output is converted here as before.
  *
  * @param render the render thread: the speed test runs there because it owns the shared output buffers
  * @param modelBytes loads a model by file name (app assets today; downloaded packs later), null if absent
@@ -58,7 +58,7 @@ class NpuEnhancer(
         var backend = ""; var testMs = 0L; var lastUsed = 0L
         /** Set when this size is dropped while playing, for [retryDropped]. */
         val dropped = SrPolicy.Dropped()
-        /** The model family in use (SrPolicy.ModelFile.family: x4v3 or a ladder student), for the log and the per-film line. */
+        /** The model family in use (SrPolicy.ModelFile.family), for the log and the per-film line. */
         var family = ""
         /** The compiled copy's name ([NpuCache.fileName]): what [NpuWarm] keeps the model under when the player closes. */
         var key = ""
@@ -160,18 +160,15 @@ class NpuEnhancer(
         val e = env ?: return
         // the self-test measures what a film start costs without a model kept from the last film
         if (!useProfile) NpuWarm.drop("the self-test measures a cold start")
-        // a ladder student from the NPU pack first (SrPolicy.modelFiles), then x4v3: 8-bit QAT (no 4x4 squares, fastest: 25 ms at 360p
-        // on the S25 Ultra), 16-bit activations / 8-bit weights, the float model on the NPU (fp16). No CPU: seconds per frame. The APK
-        // ships only x4v3 640x360, and its float copy only when both quantized ones failed in CI (the other sizes and fp16 never passed
-        // the 55 ms gate on the phone); a missing file is skipped.
+        // one model per size (SrPolicy.modelFiles). No CPU: seconds per frame. The APK ships 640x360 only; a missing file is skipped.
         val tries = SrPolicy.modelFiles(b.width, b.height)
         for (m in tries) {
             val be = m.backend; val t = be.tag
             val bytes = modelBytes(m.file) ?: continue
             // and no other model of this size in its place: they run on the same NPU, and this film must play
             if (m.file in ModelGuard.stopped(ctx)) { log("[player] SR ${b.width}x${b.height} (${m.file}) not opened, it is stopped after a crash: GPU path"); b.state = State.STOPPED; return }
-            // compiled for this chip only (Snapdragon 888 and 8 Elite differ); a ladder student has its own name next to x4v3's
-            val tag = NpuCache.tag(t, b.width, b.height, Npu.SOC, m.cacheFamily)
+            // compiled for this chip only (Snapdragon 888 and 8 Elite differ)
+            val tag = NpuCache.tag(t, b.width, b.height, Npu.SOC, m.family)
             val ctxFile = java.io.File(ctx.filesDir, NpuCache.fileName(tag, bytes)) // named after the model's content: an update gets a new compiled copy
             // the same model kept open by the last film (plan 2.7): no 4 s open. It still runs the speed test, so an NPU that was reset
             // meanwhile shows there, and the model is then opened again below
@@ -258,9 +255,9 @@ class NpuEnhancer(
         if (testMs == Long.MAX_VALUE) { drop(); return false }
         log("[player] SR ${b.width}x${b.height} test run on $t (${m.file}): ${testMs}ms per frame" + (quant?.let { ", 8-bit output (scale ${it.first}, zero ${it.second})" } ?: ""))
         // remembered in the device profile (fastest time kept), unless the phone is already warm: a hot phone measures slow.
-        // A ladder student under its own name (npu-w8a8-lite), so the profile shows which model ran
+        // Under the model's own name (npu-w8a8-efrlfn): times of the model the app had before stay theirs
         if (ThermalWatch.now(ctx) < Governor.MODERATE)
-            try { DeviceProfiles.recordNeural(ctx, b.width, b.height, if (m.cacheFamily.isEmpty()) t else "$t-${m.cacheFamily}", testMs.toDouble()) } catch (x: Exception) { log("[player] SR time not kept: $x") }
+            try { DeviceProfiles.recordNeural(ctx, b.width, b.height, "$t-${m.family}", testMs.toDouble()) } catch (x: Exception) { log("[player] SR time not kept: $x") }
         if (testMs > SrPolicy.LOAD_TEST_MAX_MS) { // slower than a 24 fps movie needs: never stutter, a smaller model or the GPU path takes over
             drop(); b.testMs = testMs; b.state = State.SLOW; return true
         }

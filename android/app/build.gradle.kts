@@ -19,8 +19,8 @@ dependencies {
 // one downloadable pack per HTP version (tools/packs/build_packs.py writes the zips and packs.txt). NOT the default:
 // the normal build (no -Ppacks) carries libraries and models inside the APK exactly as before.
 val packs = (project.findProperty("packs") as String?) == "true"
-// -PpacksList alone (no -Ppacks): the NORMAL APK with the model pack of the ladder's students (build_packs.py --models-only, plan 3.6):
-// libraries and x4v3 640x360 stay inside, the students are an optional download
+// -PpacksList alone (no -Ppacks): the NORMAL APK with a model pack (build_packs.py --models-only, plan 3.6): libraries and the 640x360 model
+// stay inside, the model at bigger sizes is an optional download
 val packsList: String = (project.findProperty("packsList") as String?)?.let { file(it).readText().trim() }
     ?: if (packs) throw GradleException("-Ppacks=true needs -PpacksList=<packs.txt from tools/packs/build_packs.py>") else ""
 // GitHub release folder the packs are downloaded from; the tag carries the build number so a pack always matches its app
@@ -114,9 +114,9 @@ android {
             if (packs) excludes += "**/libQnn*.so" // lean build: every HTP library comes from the pack
         }
     }
-    // lean build: the NPU video models (realesr-x4v3-<size>*.onnx) come from the pack
+    // lean build: the NPU video models (efrlfn-<size>-w8a8.onnx) come from the pack
     // (aapt's default patterns are listed again: a non-empty list replaces them)
-    if (packs) androidResources { ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "<dir>_*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~", "!realesr-x4v3-*") }
+    if (packs) androidResources { ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "<dir>_*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~", "!efrlfn-*") }
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21) } }

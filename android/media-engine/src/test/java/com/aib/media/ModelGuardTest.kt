@@ -10,7 +10,7 @@ import org.junit.Test
 
 /** What a mark left by a process that is gone means: only a crash in native code stops a model. */
 class ModelGuardTest {
-    private val m = Mark(pid = 100, at = 5_000, file = "realesr-x4v3-640x360-w8a8qat.onnx", copy = "sr_ctx_x")
+    private val m = Mark(pid = 100, at = 5_000, file = "efrlfn-640x360-w8a8.onnx", copy = "sr_ctx_x")
     private fun end(at: Long, reason: Int, status: Int) = End(at, ModelGuard.crash(reason == ApplicationExitInfo.REASON_CRASH_NATIVE, reason == ApplicationExitInfo.REASON_SIGNALED, status))
     private fun verdict(vararg ends: End, now: Long = 9_000, known: Boolean = true) = ModelGuard.verdict(m, ends.toList(), now, known)
 

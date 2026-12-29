@@ -59,7 +59,7 @@ class PageClientTest {
         assertEquals(200, logo.statusCode); assertEquals("image/webp", logo.mimeType); assertEquals("*", logo.responseHeaders["Access-Control-Allow-Origin"])
         assertArrayEquals(java.io.File(dir, "brand/logo.webp").readBytes(), logo.data.readBytes())
         val refused = listOf("engine.js", "tapguard.js", "webrtc_guard.js", "cookies.js", "framebridge.js", "surrogates/gpt.js", "selftest/clip360.mp4",
-            "ort/ort.webgpu.min.js", "model/realesr-x4v3-640x360-w8a8qat.onnx", "webtest.html", "brand/../engine.js", "brand/logo.webp/../../engine.js",
+            "ort/ort.webgpu.min.js", "model/efrlfn-640x360-w8a8.onnx", "webtest.html", "brand/../engine.js", "brand/logo.webp/../../engine.js",
             "BRAND/LOGO.WEBP", "ort/ort-wasm-../../engine.js", "ort/ort-wasm-/../../tapguard.js", "ort/ort-wasm-/../../x.wasm", "ort/ort-wasm-a/b.mjs")
         for (p in refused) assertEquals(p, 404, get(p).statusCode)
         assertEquals("only the logo was ever opened", listOf("brand/logo.webp"), opened)
@@ -67,7 +67,7 @@ class PageClientTest {
         // a listed file that is missing is 404, not a crash; ONNX Runtime Web and its model left with the page's own video engine
         assertEquals(404, assetResponse("brand/logo.webp") { throw java.io.FileNotFoundException(it) }.statusCode)
         for (p in listOf("ort/ort.webgpu.min.js", "ort/ort-wasm-simd-threaded.asyncify.mjs", "ort/ort-wasm-simd-threaded.asyncify.wasm",
-                "model/realesr-general-x4v3.onnx", "model/realesr-x4v3-640x360-w8a8qat.onnx", "engine.js", ""))
+                "model/realesr-general-x4v3.onnx", "model/efrlfn-640x360-w8a8.onnx", "engine.js", ""))
             assertNull(p, assetMime(p))
         // the page client hands every other path of the app's host to that answer, in frames and as pages (with %2F decoded first)
         val a = App.start().get(); val w = App.web(a); val client = shadowOf(w).webViewClient

@@ -109,6 +109,7 @@ def pytorch_layout(sd):
 
 def from_state(sd):
     sd = pytorch_layout(sd)
+    sd = {k.replace('upsampler.', 'upsampler.0.') if k in ('upsampler.weight', 'upsampler.bias') else k: v for k, v in sd.items()}  # MLX names
     try:
         ch = sd['conv_1.weight'].shape[0]
         nb = sum(1 for k in sd if k.startswith('block_') and k.endswith('.c1_r.weight'))

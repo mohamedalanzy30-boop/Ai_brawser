@@ -2,7 +2,7 @@
 """Builds the NPU packs of the lean AI Browser build (-Ppacks=true): one zip per Hexagon HTP version.
 
 Each pack = the Qualcomm HTP libraries for that version from the qnn-runtime AAR (the same files the normal APK carries
-for V68 / V79) under lib/, plus the x4v3 video models under model/ (chip-independent ONNX; the NPU-compiled copy is
+for V68 / V79) under lib/, plus the EfRLFN video models under model/ (chip-independent ONNX; the NPU-compiled copy is
 made per chip on the phone, as today). Also writes packs.txt ("htp size sha256 file" per line), which the app build
 embeds (-PpacksList=packs.txt) so the app only accepts these exact files.
 
@@ -11,8 +11,8 @@ Zips are reproducible: sorted entries, fixed timestamps, deflate level 9.
 usage: build_packs.py --aar qnn-runtime-2.52.0.aar [--models android/app/src/main/assets/model] [--extra DIR] --out DIR [--htp 68,69,73,75,79]
        build_packs.py --models-only --extra DIR --out DIR [--htp 68,69,73,75,79]
 
---extra: more video models (every .onnx in DIR: the model ladder's students, tools/packs/students.txt), added to each pack.
---models-only: the model pack of the NORMAL APK (plan 3.6), which carries the HTP libraries and x4v3 640x360 itself: one zip of the
+--extra: more video models (every .onnx in DIR: the files of tools/packs/students.txt), added to each pack.
+--models-only: the model pack of the NORMAL APK (plan 3.6), which carries the HTP libraries and the 640x360 model itself: one zip of the
   --extra models only (model/, no lib/), the same file for every HTP version (ONNX is chip-independent), named after its content so
   an unchanged list makes the same file again.
 """
@@ -23,7 +23,7 @@ import sys
 import zipfile
 
 LIBS = ["libQnnSystem.so", "libQnnHtpPrepare.so", "libQnnHtpV{v}Stub.so", "libQnnHtp.so", "libQnnHtpV{v}Skel.so"]  # = PackCatalog.libsFor
-MODEL_PREFIX = "realesr-x4v3-"  # the NPU video models; any other file in the folder is not packed
+MODEL_PREFIX = "efrlfn-"  # the NPU video models; any other file in the folder is not packed
 STAMP = (1980, 1, 1, 0, 0, 0)
 
 

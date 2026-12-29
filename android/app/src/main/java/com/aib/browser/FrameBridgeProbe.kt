@@ -134,7 +134,7 @@ class FrameBridgeProbe(private val act: Activity, val web: WebView, private val 
         val waited = now() - neuralStart
         if (!e.available) { if (waited > 15_000) settleNeural("n/a (no NPU runtime on this device: ONNX Runtime did not start)") else work?.postDelayed({ pollNeural() }, 500); return }
         val b = e.buckets.first { it.width == W && it.height == H }
-        val models = try { act.assets.list("model")?.count { it.startsWith("realesr-x4v3-${W}x$H") } ?: 0 } catch (x: Exception) { 0 }
+        val models = try { act.assets.list("model")?.count { it.startsWith("efrlfn-${W}x$H") } ?: 0 } catch (x: Exception) { 0 }
         when {
             models == 0 -> settleNeural("n/a (no ${W}x$H video model in this build: local builds ship without models, CI adds them)")
             b.ready -> { slot = b; npuOut = ByteBuffer.allocateDirect(e.outWidth * e.outHeight * 4).order(ByteOrder.nativeOrder())

@@ -222,24 +222,12 @@ class SrPolicyTest {
         assertEquals(null, Npu.Backend.ofTag(""))
     }
 
-    /** Plan 3.5: the ladder's file names, in the order the player tries them. */
-    @Test fun modelFilesLadderFirstThenX4v3() {
-        assertEquals(listOf("lite-640x360-a8w8qat.onnx", "lite_s-640x360-a8w8qat.onnx", "realesr-x4v3-640x360-w8a8qat.onnx",
-            "realesr-x4v3-640x360-a16w8.onnx", "realesr-x4v3-640x360.onnx"), SrPolicy.modelFiles(640, 360).map { it.file })
-        assertEquals(listOf(Npu.Backend.W8A8, Npu.Backend.W8A8, Npu.Backend.W8A8, Npu.Backend.A16W8, Npu.Backend.FP16), SrPolicy.modelFiles(640, 360).map { it.backend })
-        assertEquals(listOf("lite", "lite_s", "x4v3", "x4v3", "x4v3"), SrPolicy.modelFiles(854, 480).map { it.family })
-        // 1280x720: only the 2x student (a 4x model there would make 5120x2880 and throw three quarters away)
-        assertEquals(listOf(SrPolicy.ModelFile("unshuf720", Npu.Backend.W8A8, "unshuf720-1280x720-a8w8qat.onnx")), SrPolicy.modelFiles(1280, 720))
-        // every size has its files, and no two sizes share one
+    /** One video model in the app: a size has one file, and no two sizes share one. */
+    @Test fun oneModelForEverySize() {
+        assertEquals(listOf(SrPolicy.ModelFile("efrlfn", Npu.Backend.W8A8, "efrlfn-640x360-w8a8.onnx")), SrPolicy.modelFiles(640, 360))
         val all = SrPolicy.SIZES.flatMap { (w, h) -> SrPolicy.modelFiles(w, h).map { it.file } }
-        assertEquals(all.size, all.toSet().size)
+        assertEquals(SrPolicy.SIZES.size, all.toSet().size); assertEquals(all.size, all.toSet().size)
         assertEquals(1280 to 720, SrPolicy.MAX_IN_W to SrPolicy.MAX_IN_H)
         assertEquals(SrPolicy.SIZES.last(), SrPolicy.MAX_IN_W to SrPolicy.MAX_IN_H)
-    }
-
-    @Test fun x4v3KeepsItsCompiledCopyNames() {
-        // the copies phones already compiled are found again after the update (no 4 s compile); students get their own names
-        assertEquals("", SrPolicy.modelFiles(640, 360).first { it.family == "x4v3" }.cacheFamily)
-        assertEquals("lite_s", SrPolicy.modelFiles(640, 360)[1].cacheFamily)
     }
 }

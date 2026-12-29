@@ -1583,7 +1583,7 @@ def diag(why):
 def player_ai(on):
     """Settings: the player's AI upscaling switch set to [on]; returns the switch as read back. The tour turns it off for its films:
     the emulator renders with a software GPU that cannot do the 2560x1440 pass at phone size (the self-test job covers that path)"""
-    label = "رفع الدقة العصبي في المشغّل (Real-ESRGAN)"
+    label = "رفع الدقة العصبي في المشغّل (EfRLFN)"
     settings(label, exact=True)  # taps the row: the switch flips
     s = switch_state(label)
     if s is not None and s != on:
