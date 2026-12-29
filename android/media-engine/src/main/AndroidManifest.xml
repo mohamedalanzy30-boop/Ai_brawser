@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <!-- ONNX Runtime 1.29 sends usage data to Microsoft (its docs/Privacy.md) through a client this provider makes at every app start.
+             Without the client the native code sends nothing (PosixTelemetry::Initialize returns before it makes an uploader). -->
+        <provider android:name="ai.onnxruntime.TelemetryInitializer" android:authorities="${applicationId}.onnxruntime_telemetry_initializer" tools:node="remove" />
+    </application>
+</manifest>

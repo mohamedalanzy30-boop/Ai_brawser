@@ -240,6 +240,11 @@ jobs:
           AAR=$(find ~/.gradle/caches/modules-2/files-2.1/com.microsoft.onnxruntime/onnxruntime-android-qnn -name '*.aar' | sort | tail -1)
           test -n "$AAR"
           python3 -I .github/scripts/release_dex.py "$RUNNER_TEMP"/apk-release/*.apk "$AAR" | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
+      # a provider or service that comes in a library runs in the app without a line of ours (ONNX Runtime's telemetry did)
+      - name: No library adds a component of its own
+        run: |
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          python3 -I .github/scripts/apk_parts.py "$RUNNER_TEMP"/apk-release/*.apk "$AAPT2" | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ai-browser-release-apk
