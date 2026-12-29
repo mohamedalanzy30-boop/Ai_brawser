@@ -22,6 +22,12 @@ object SrPolicy {
     data class ModelFile(val family: String, val backend: Npu.Backend, val file: String) {
         /** Part of the compiled copy's name ([NpuCache.tag]): x4v3 keeps the names it had before the ladder (no compile again). */
         val cacheFamily get() = if (family == X4V3) "" else family
+        /**
+         * QNN options for this model alone. By default ONNX Runtime turns the float input into the model's 16-bit numbers on the CPU,
+         * and the film x2 model that is left then does not compile for either chip (QNN_COMMON_ERROR_MEM_ALLOC on the HTP simulator,
+         * 2026-12-29). With 0 the NPU does that step too, and the whole model compiles.
+         */
+        val npuOptions: Map<String, String> get() = if (family == FILM_2X) mapOf("offload_graph_io_quantization" to "0") else emptyMap()
     }
     const val X4V3 = "x4v3"
     /** The ladder's students that run at the 4x sizes (tools/srq/ladder), best first: lite, then the lighter lite_s. */

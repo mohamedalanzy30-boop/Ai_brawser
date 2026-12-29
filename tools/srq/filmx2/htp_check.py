@@ -20,7 +20,10 @@ def npu_only(model, arch):
     so = ort.SessionOptions(); so.log_severity_level = 3
     so.add_session_config_entry('session.disable_cpu_ep_fallback', '1')
     so.add_provider_for_devices(htp_sim._dev, {'backend_path': htp_sim.q.get_qnn_htp_path(), 'htp_arch': arch,
-                                               'offload_graph_io_quantization': '0'})  # float <-> 16-bit at the ends counts too
+                                               # the player's options (Npu.qnnOptions, SrPolicy.ModelFile.npuOptions); without the last
+                                               # one the 1280x720 model does not compile
+                                               'htp_performance_mode': 'burst', 'htp_graph_finalization_optimization_mode': '3',
+                                               'offload_graph_io_quantization': '0'})
     return ort.InferenceSession(model, sess_options=so)
 
 

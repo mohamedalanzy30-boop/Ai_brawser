@@ -236,6 +236,12 @@ class SrPolicyTest {
         assertEquals(SrPolicy.SIZES.last(), SrPolicy.MAX_IN_W to SrPolicy.MAX_IN_H)
     }
 
+    /** The film x2 model compiles only when the NPU also turns its input into 16-bit numbers; every other model opens as before. */
+    @Test fun onlyTheFilmModelHasItsOwnNpuOption() {
+        for ((w, h) in SrPolicy.SIZES) for (m in SrPolicy.modelFiles(w, h))
+            assertEquals(m.file, if (m.family == SrPolicy.FILM_2X) mapOf("offload_graph_io_quantization" to "0") else emptyMap(), m.npuOptions)
+    }
+
     @Test fun x4v3KeepsItsCompiledCopyNames() {
         // the copies phones already compiled are found again after the update (no 4 s compile); students get their own names
         assertEquals("", SrPolicy.modelFiles(640, 360).first { it.family == "x4v3" }.cacheFamily)

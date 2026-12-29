@@ -26,7 +26,7 @@
 - `film_x2-1280x720.onnx`: مدخل `input` ومخرج `output`، ‏RGB float من 0 إلى 1، ‏NCHW، حجم ثابت، opset 17.
 - داخله: تكبير Catmull-Rom للألوان، وتصحيح للإضاءة (BT.709) تحسبه شبكة 3x3 وPReLU، مضروب بشدة التفاصيل 1.3 (مكتوبة في metadata باسم `strength`).
 - `pack.py --app` يصنع نسخة التطبيق عند البناء: A16W8 بمخرج 8-bit، ومعها نسخة float لـfp16 إن لم تُفتح الأولى. ‏W8A8 غير صالحة: 30 dB مقابل نسخة float.
-- `htp_check.py` يفتحها على محاكي المعالج العصبي (v79 وv68) بلا رجوع إلى CPU. يعمل في `ladder-check.yml` بإصدار ONNX Runtime الذي في التطبيق (1.29): الأحدث منه قبل ملفاً رفضه S25 Ultra (2026-12-29)، لأن التحويل إلى 8-bit كان بعد `DepthToSpace`. صار قبله (`u8_output.py`)، والصورة نفسها (فرق درجة واحدة في 0.2% من القيم).
+- `htp_check.py` يفتحها على محاكي المعالج العصبي (v79 وv68) بلا رجوع إلى CPU. يعمل في `ladder-check.yml` بإصدار ONNX Runtime الذي في التطبيق (1.29): الأحدث منه قبل ملفاً رفضه S25 Ultra (2026-12-29)، لأن التحويل إلى 8-bit كان بعد `DepthToSpace`. صار قبله (`u8_output.py`)، والصورة نفسها (فرق درجة واحدة في 0.2% من القيم). ويفتحه المشغّل بـ`offload_graph_io_quantization=0` (`SrPolicy.ModelFile.npuOptions`): بدونه لا يُترجَم على المحاكي لأي من الشريحتين.
 - بيانات التدريب: إطارات Tears of Steel وSintel (© Blender Foundation، ‏CC BY 3.0) وUrban100 ‏(CC BY 4.0).
 
 ## القياس على الهاتف (بطلب باسل فقط، لأنه ينشر `sr-bench` و`sr-bench-apk`)

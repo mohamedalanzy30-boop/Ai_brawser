@@ -165,7 +165,7 @@ class NpuEnhancer(
             try {
                 // the few layers the NPU cannot run (seen on the phone: the float model) run on the CPU instead of failing the whole model
                 // first run compiles the graph for the NPU (slow) and saves it; later runs load the saved one
-                fun opts(dump: Boolean) = Npu.sessionOptions(be, contextFile = if (dump) ctxFile else null)
+                fun opts(dump: Boolean) = Npu.sessionOptions(be, contextFile = if (dump) ctxFile else null, extra = m.npuOptions)
                 var openMs = 0L
                 // one compile at a time in the app: a second player (surface recreated mid-compile: back to the app, PiP) or the frame
                 // bridge probe would compile the same model next to this one, delete its fresh file and fail to write the same one;
