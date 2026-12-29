@@ -3,7 +3,6 @@ package com.aib.srbench
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import android.os.Build
-import android.os.Bundle
 import com.aib.media.HtpMap
 import com.aib.media.Npu
 import com.aib.media.PackCatalog
@@ -23,17 +22,8 @@ import java.nio.ByteOrder
  * load the ARM-side libraries by full path, open the 640x360 W8A8 timing model of release sr-bench with
  * backend_path = full path, CPU fallback off, time 20 runs, then list where every libQnn*.so is mapped from (/proc/self/maps).
  */
-class LibDirTestActivity : LogActivity("NPU lib dir test") {
-    override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
-        show(listOf(button("نسخ") { copy() }, button("إغلاق") { finish() }))
-        Thread { try { test() } catch (t: Throwable) { say("ERROR: $t") } }.start()
-    }
-
-    /** Fresh process for the next run (libraries and ADSP_LIBRARY_PATH cannot be unloaded / re-read inside one process). */
-    override fun onDestroy() { super.onDestroy(); if (isFinishing) android.os.Process.killProcess(android.os.Process.myPid()) }
-
-    private fun test() {
+class LibDirTestActivity : ReportActivity("NPU lib dir test") {
+    override fun test() {
         val t0 = System.currentTimeMillis()
         say("NPU libraries from the app data folder  ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())}")
         val target = applicationInfo.targetSdkVersion

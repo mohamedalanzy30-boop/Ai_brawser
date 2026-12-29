@@ -22,14 +22,14 @@ abstract class LogActivity(private val label: String) : Activity() {
     protected fun button(t: String, f: () -> Unit) = Button(this).apply { text = t; setAllCaps(false); setOnClickListener { f() } }
 
     /** Builds the screen; [below] sits between the buttons and the log. */
-    protected fun show(buttons: List<Button>, below: View? = null) {
+    protected fun show(buttons: List<Button>, vararg below: View) {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 48, 24, 24) }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (b in buttons) row.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         logView = TextView(this).apply { textSize = 11f; setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE; textDirection = TextView.TEXT_DIRECTION_LTR }
         scroll = ScrollView(this).apply { addView(logView) }
         root.addView(row)
-        below?.let { root.addView(it) }
+        for (v in below) root.addView(v)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         // targetSdk 35+ draws edge to edge: keep the buttons below the status bar / camera cutout and above the navigation bar
         root.setOnApplyWindowInsetsListener { v, ins ->
@@ -42,13 +42,15 @@ abstract class LogActivity(private val label: String) : Activity() {
         setContentView(root)
     }
 
-    protected fun say(s: String) {
+    protected open fun say(s: String) = log(s)
+
+    protected fun log(s: String) {
         synchronized(report) { report.append(s).append('\n') }
         ui.post { logView.append(s + "\n"); scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) } }
     }
 
-    protected fun copy() {
+    protected fun copy(done: String = "(copied)") {
         (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, synchronized(report) { report.toString() }))
-        say("(copied)")
+        log(done)
     }
 }

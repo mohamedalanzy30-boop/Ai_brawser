@@ -34,7 +34,9 @@ class BenchActivity : LogActivity("SR bench") {
         Npu.prepare(this) // ADSP_LIBRARY_PATH for the HTP driver, exactly as the browser's player sets it
         // phase 2 experiment: can ONNX Runtime QNN load the HTP libraries from the app's own data folder? (own process, see LibDirTestActivity)
         show(listOf(button("١. صور سما/حيط") { pickPhotos() }, button("٢. ابدأ") { start() }, button("نسخ") { copy() }, button("مشاركة") { share() }),
-            button("اختبار تحميل مكتبات NPU من مجلد التطبيق") { startActivity(Intent(this, LibDirTestActivity::class.java)) })
+            button("اختبار تحميل مكتبات NPU من مجلد التطبيق") { startActivity(Intent(this, LibDirTestActivity::class.java)) },
+            button("قارن النماذج: السرعة والطاقة") { startActivity(Intent(this, ModelTestActivity::class.java)) },
+            button("اختبار النموذج المترجَم مسبقاً") { startActivity(Intent(this, CompileTestActivity::class.java)) })
         say("SR Bench. اختر صور سما صافية وحيط أبيض من الكاميرا (اختياري)، بعدين اكبس ابدأ. القياس بياخد 5-15 دقيقة.")
         say("device ${Build.MODEL} soc ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else "?"} android ${Build.VERSION.RELEASE} npu-soc ${Npu.SOC}")
     }

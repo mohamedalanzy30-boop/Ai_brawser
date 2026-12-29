@@ -30,6 +30,10 @@ jobs:
           pip install --quiet torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
       - name: Ladder unit checks
         run: python3 tools/srq/ladder/test_ladder.py
+      - name: Models compiled ahead of time (same picture as compiling at load time, on Qualcomm's simulator)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pv" && "$RUNNER_TEMP/pv/bin/pip" install --quiet --only-binary=:all: onnxruntime==1.29.0 onnxruntime-qnn==2.8.0 onnx numpy
+          "$RUNNER_TEMP/pv/bin/python" tools/srq/test_precompile.py
       - name: Untrained timing pack
         run: python3 tools/srq/ladder/untrained.py --pack "$RUNNER_TEMP/untrained" && unzip -l "$RUNNER_TEMP/untrained/ladder-pack.zip" | tail -1
       - name: SR Bench package from the pack (LADDER_ONLY, untrained x4v3 source)

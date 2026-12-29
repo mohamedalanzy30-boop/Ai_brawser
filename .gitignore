@@ -7,6 +7,10 @@ __pycache__/
 android/app/src/main/assets/model/
 android/app/src/main/assets/adhosts.txt
 android/app/src/main/assets/adulthosts.txt
+# SR Bench's compiled models (.github/workflows/sr-bench-apk.yml)
+android/srbench/src/main/assets/ctx/
+android/srbench/src/main/assets/models/
+android/srbench/src/light/assets/
 # IDE
 .idea/
 *.iml

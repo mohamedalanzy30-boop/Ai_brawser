@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the small copy (-Plight=true): the battery test is the whole app -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="فحص الاستهلاك" android:largeHeap="true" android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault">
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <!-- added by the ONNX Runtime library: sends the device and the model's times to Microsoft at every start -->
+        <provider android:name="ai.onnxruntime.TelemetryInitializer" android:authorities="${applicationId}.onnxruntime_telemetry_initializer" tools:node="remove" />
+        <activity android:name=".ModelTestActivity" android:exported="true" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
