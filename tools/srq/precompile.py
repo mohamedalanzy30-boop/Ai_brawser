@@ -1,14 +1,14 @@
 """Compile a quantized video model for the two phones' NPUs ahead of time (the phone does this itself today, with libQnnHtpPrepare.so:
 39 of the APK's 76 MB, 90 MB once installed). Linux x86, no phone needed.
 
-  python precompile.py MODEL.onnx OUT_DIR [--htp 79,68]      -> OUT_DIR/<MODEL>-v79.onnx, OUT_DIR/<MODEL>-v68.onnx
+  python precompile.py MODEL.onnx OUT_DIR [--htp 79,68] [--whole]      -> OUT_DIR/<MODEL>-v79.onnx, OUT_DIR/<MODEL>-v68.onnx
   needs its own venv: pip install onnxruntime==1.29.0 onnxruntime-qnn==2.8.0 onnx numpy
 
 onnxruntime-qnn 2.8.0 carries the same Qualcomm QNN build as the app (qnn-runtime in android/media-engine/build.gradle.kts); a file made
 by a newer QNN need not open on an older one, so another version stops here (find the onnxruntime-qnn release with the app's QNN).
 
 The result is one EPContext node with the compiled graph inside, between the float input's QuantizeLinear and (float-output models) the
-output's DequantizeLinear. The app's ONNX Runtime 1.29 does not know two attributes this newer writer adds. One of them maps the node's
+output's DequantizeLinear, which run on the ordinary processor as in the player. --whole puts those two into the compiled graph as well. The app's ONNX Runtime 1.29 does not know two attributes this newer writer adds. One of them maps the node's
 tensor names to the names inside the compiled graph, so the names are written into the file itself and both attributes are dropped
 (a precaution: only a phone can show what 1.29 accepts).
 The model's metadata (aib.out_scale / aib.out_zero, read by NpuEnhancer) is copied over.
@@ -35,7 +35,7 @@ def app_qnn():
     return re.search(r'com\.qualcomm\.qti:qnn-runtime:([\d.]+)', t).group(1)
 
 
-def compile_for(src, dst, htp):
+def compile_for(src, dst, htp, whole=False):
     """The compiler's own output for one chip, with the player's options (Npu.qnnOptions) plus the chip."""
     import onnxruntime as ort
     import onnxruntime_qnn as q
@@ -48,7 +48,8 @@ def compile_for(src, dst, htp):
         so.add_session_config_entry(k, v)
     so.add_provider_for_devices([d for d in ort.get_ep_devices() if d.ep_name == q.EP_NAME][:1], {
         'backend_path': q.get_qnn_htp_path(), 'htp_performance_mode': 'burst', 'htp_graph_finalization_optimization_mode': '3',
-        'htp_arch': str(htp), 'soc_model': str(soc), 'vtcm_mb': str(vtcm)})
+        'htp_arch': str(htp), 'soc_model': str(soc), 'vtcm_mb': str(vtcm),
+        'offload_graph_io_quantization': '0' if whole else '1'})
     if os.path.exists(dst):
         os.remove(dst)  # ONNX Runtime refuses to write over an existing file
     ort.InferenceSession(src, sess_options=so)
@@ -86,12 +87,13 @@ def main():
     ap.add_argument('model')
     ap.add_argument('out')
     ap.add_argument('--htp', default='79,68')
+    ap.add_argument('--whole', action='store_true')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     src = onnx.load(a.model)
     for htp in map(int, a.htp.split(',')):
         dst = os.path.join(a.out, f'{os.path.splitext(os.path.basename(a.model))[0]}-v{htp}.onnx')
-        compile_for(a.model, dst, htp)
+        compile_for(a.model, dst, htp, a.whole)
         m = onnx.load(dst)
         graph = for_app(m, src)
         vtcm = {int(v) >> 20 for v in re.findall(rb'vtcm_size=(\d+)', graph)}

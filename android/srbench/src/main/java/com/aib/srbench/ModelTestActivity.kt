@@ -31,7 +31,8 @@ import kotlin.math.log10
  * Only on battery: with a charger the current says nothing about the model.
  * Between the two, the time of each kind of layer (QNN's own profile): where a slow model loses it.
  *
- * File names: <order>-<name>.<a8w8|a16w8|fp16>.onnx, or .v79.onnx at the end for one compiled ahead of time (tools/srq/precompile.py).
+ * File names: <order>-<name>.<a8w8|a16w8|fp16>.onnx, or .v79.onnx at the end for one compiled ahead of time (tools/srq/precompile.py);
+ * <name>_player is one that leaves the step from float to 8-bit input to the processor, as in the player.
  * in-<W>x<H>.png is the film frame for that input size, and <name>.png the centre of the picture the model gives on a computer: the NPU has to give the same one.
  */
 class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
@@ -45,7 +46,7 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
 
     private class Model(val file: String) {
         val name = file.substringAfter('-').substringBefore('.')
-        val ahead = ".v79." in file
+        val ahead = ".v79." in file; val player = name.endsWith("_player"); val onBattery = ahead || name in BATTERY
         val backend = when { ".a8w8." in file -> Npu.Backend.W8A8; ".a16w8." in file -> Npu.Backend.A16W8; else -> Npu.Backend.FP16 }
         var ms = 0.0; var psnr = 0.0; var fps = 0.0; val watts = ArrayList<Double>(); var failed: String? = null
     }
@@ -74,12 +75,14 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
         say("device ${Build.MODEL} android ${Build.VERSION.RELEASE} soc ${Npu.SOC} board ${Build.BOARD}")
         val models = assets.list(DIR).orEmpty().filter { it.endsWith(".onnx") }.sorted().map { Model(it) }
         if (models.isEmpty()) { say("RESULT: this build carries no candidate models (sr-bench-apk.yml puts them in)"); return }
-        if (models.count { it.name in BATTERY } <= 2) windowS = 60
-        val crashed = if (running.isFile) running.readText() else ""
+        if (models.count { it.onBattery } <= 2) windowS = 60
+        exits().forEach { say("closed earlier: $it") }
+        // left out only if it took the app down: closing the app while a model runs leaves the same file
+        val crashed = if (running.isFile && exits().lastOrNull { it.time >= running.lastModified() }?.crash != false) running.readText() else ""
         // model files and compiled copies of a test that did not end: an older version of this app left its own under the same names
         filesDir.listFiles { f -> f.name.startsWith("modeltest_") && f != running }?.forEach { it.delete() }
         Npu.prepare(this)
-        holdCopy("لم ينتهِ: نحو ${minutes(models.count { it.name in BATTERY }) + 1} دقيقة")
+        holdCopy("لم ينتهِ: نحو ${minutes(models.count { it.onBattery }) + 1} دقيقة")
 
         say("\n== speed: $RUNS frames each ==")
         for (m in models) {
@@ -91,8 +94,8 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
         for (m in models) if (m.failed == null && !m.ahead) try { layers(m) } catch (e: Throwable) { say("%-22s no layer times: %s".format(m.name, e.message?.take(200))) }
 
         // a model slower than a film's frame cannot play the film, so its battery use says nothing
-        val good = models.filter { it.failed == null && it.name in BATTERY && it.ms <= 1000.0 / FPS }
-        models.filter { it.failed == null && it.name in BATTERY && it !in good }.forEach { say("${it.name}: over ${1000 / FPS} ms, no battery test") }
+        val good = models.filter { it.failed == null && it.onBattery && it.ms <= 1000.0 / FPS }
+        models.filter { it.failed == null && it.onBattery && it !in good }.forEach { say("${it.name}: over ${1000 / FPS} ms, no battery test") }
 
         say("\n== battery: $FPS frames a second, $windowS s each, two rounds (about ${minutes(good.size)} minutes) ==")
         say("هذا هو القياس الأهم، ولم ينتهِ الاختبار بعد. اترك الهاتف على هذه الشاشة ولا تلمسه حتى تظهر كلمة done. يظهر سطر جديد كل $windowS ثانية.")
@@ -113,7 +116,7 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
 
         say("\n== result ==")
         val base = if (idle.isEmpty()) 0.0 else idle.average()
-        val today = good.firstOrNull()?.takeIf { it.watts.isNotEmpty() }?.let { it.watts.average() - base }
+        val today = good.firstOrNull { it.name == "today" && it.watts.isNotEmpty() }?.let { it.watts.average() - base }
         say("%-22s %8s %10s %12s %9s  %s".format("model", "ms/frame", "above idle", "mJ/frame", "vs today", "same picture as on a computer"))
         for (m in models) say(if (m.failed != null) "%-22s FAILED".format(m.name) else {
             val w = if (m.watts.isEmpty() || idle.isEmpty()) null else m.watts.average() - base
@@ -130,9 +133,7 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
 
     /** One opened model with its film frame and one kept output buffer. */
     private inner class Opened(val m: Model, source: File, compiled: File, extra: Map<String, String>) : AutoCloseable {
-        // compiled ahead of time, the step from float to 8-bit input is on the processor, as in the player; the network itself is one
-        // compiled node that only the NPU can run, so nothing else can move there unseen
-        private val options = Npu.sessionOptions(m.backend, contextFile = if (m.ahead || compiled.isFile) null else compiled, allowCpuFallback = m.ahead, extra = extra)
+        private val options = Npu.sessionOptions(m.backend, contextFile = if (m.ahead || compiled.isFile) null else compiled, allowCpuFallback = m.player, extra = extra)
         private val session = try { env.createSession((if (compiled.isFile) compiled else source).absolutePath, options) } catch (e: Throwable) { options.close(); throw e }
         private val inShape = (session.inputInfo.values.first().info as TensorInfo).shape
         private val outInfo = session.outputInfo.values.first().info as TensorInfo
