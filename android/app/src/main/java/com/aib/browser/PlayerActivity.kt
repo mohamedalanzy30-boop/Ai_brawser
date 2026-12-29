@@ -344,13 +344,7 @@ class PlayerActivity : Activity() {
 
         val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setDefaultRequestProperties(headers).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
-        // keep downloading continuously up to 10 minutes ahead of what you watch (min = max, so it never pauses loading),
-        // so a weak or dropping connection does not stop the movie; playback starts as soon as 1.5 s is ready
-        val load = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(10 * 60_000, 10 * 60_000, 1_500, 3_000)
-            .setTargetBufferBytes(300 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false)
-            .setBackBuffer(2 * 60_000, true) // seeking back up to 2 minutes is instant
-            .build()
+        filmBuffer = FilmBuffer(); lookAtMemory()
         // DefaultDataSource: http(s) still goes through the same HTTP factory; asset:// is only used by the built-in self-test clip
         // decoder fallback: when the first decoder of a format cannot start (Dolby Vision, a vendor HEVC/AC-3 decoder), the next one is tried
         // instead of the film failing or playing without sound
@@ -362,7 +356,7 @@ class PlayerActivity : Activity() {
                 for (i in from until out.size) out[i] = ShiftedText(out[i], subShiftMs * 1000L).also { shiftedText.add(it) }
             }
         }.setEnableDecoderFallback(true)
-        player = ExoPlayer.Builder(this, renderers).setLoadControl(load).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, http))).build()
+        player = ExoPlayer.Builder(this, renderers).setLoadControl(filmBuffer).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this, http))).build()
         if ((selfTest || playTest) && !playTestSub) player.repeatMode = Player.REPEAT_MODE_ONE // loop until enough frames are measured (the CI test's 8 s film too)
         // behave like a real media app: pause for calls / other audio, pause when headphones are unplugged
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -617,8 +611,13 @@ class PlayerActivity : Activity() {
         // still nothing on screen after 30 s: this address does not work here, hand the video back to the page
         if (!everPlayed && !failed && player.playbackState == Player.STATE_BUFFERING && System.currentTimeMillis() - startedAt > 30_000) giveUp("timeout")
         if (autosave.due(android.os.SystemClock.elapsedRealtime(), player.isPlaying)) saveResume()
+        if (android.os.SystemClock.elapsedRealtime() - lookedAt >= FilmBuffer.LOOK_EVERY_MS) lookAtMemory()
         ui.postDelayed({ tickUi() }, 500)
     }
+    /** How much of the film is loaded ahead, and how much memory it may take ([FilmBuffer]). */
+    private lateinit var filmBuffer: FilmBuffer
+    private var lookedAt = 0L
+    private fun lookAtMemory() { lookedAt = android.os.SystemClock.elapsedRealtime(); filmBuffer.look(getSystemService(android.app.ActivityManager::class.java))?.let(::addLog) }
     private fun flash(t: String) { toast.text = t; toast.visibility = View.VISIBLE; ui.removeCallbacks(hideToast); ui.postDelayed(hideToast, 700) }
     private val hideToast = Runnable { toast.visibility = View.GONE }
 
