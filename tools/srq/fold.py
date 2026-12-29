@@ -14,14 +14,12 @@ import numpy as np
 import onnx
 from onnx import helper, numpy_helper, shape_inference
 
-OUT_W, OUT_H = 2560, 1440
 
-
-def fold(src, dst):
+def fold(src, dst, out_w=2560, out_h=1440):
     m = onnx.load(src); g = m.graph; const = {i.name: i for i in g.initializer}
     h, w = (d.dim_value for d in g.input[0].type.tensor_type.shape.dim[2:])
-    k = math.gcd(OUT_W, w); grp, s = w // k, OUT_W // k
-    assert h % grp == 0 and h // grp * s == OUT_H and s < 4 * grp, f'{w}x{h} does not shrink to {OUT_W}x{OUT_H} in whole groups'
+    k = math.gcd(out_w, w); grp, s = w // k, out_w // k
+    assert h % grp == 0 and h // grp * s == out_h and s < 4 * grp, f'{w}x{h} x4 does not shrink to {out_w}x{out_h} in whole groups'
     d2s = [n for n in g.node if n.op_type == 'DepthToSpace'][-1]
     conv = next(n for n in g.node if d2s.input[0] in n.output)
     at = {a.name: helper.get_attribute_value(a) for a in (*d2s.attribute, *conv.attribute)}
@@ -56,7 +54,7 @@ def fold(src, dst):
     used = {i for n in g.node for i in n.input}
     for i in [i for i in g.initializer if i.name not in used]:
         g.initializer.remove(i)
-    for d, v in zip(g.output[0].type.tensor_type.shape.dim, (1, 3, OUT_H, OUT_W)):
+    for d, v in zip(g.output[0].type.tensor_type.shape.dim, (1, 3, out_h, out_w)):
         d.ClearField('dim_param'); d.dim_value = v
     m = shape_inference.infer_shapes(m, strict_mode=True)
     onnx.checker.check_model(m); onnx.save(m, dst)

@@ -37,12 +37,14 @@ EFRLFN = ('mlx-community/EfRLFN-x4', '829c23539b5ceef3c2ad1e40d352e66e95e7b6bb',
 COMPACT2X = ('Phips/2xNomosUni_compact_multijpg_ldl', '65a50da3ae0ca7dc89cbea49d913b510405483ee', '2xNomosUni_compact_multijpg_ldl.safetensors',
              'dec25af2672783ce2214c38d6a70caf8c3d8a640d6f4d87b543b264cafd74110')
 # name: repository, version, file, SHA-256; input size; activation bits; how it reaches 2560x1440: 'x4', 'x2', or 'fast' (x4 whose
-# shrinking is part of the last layer, fold.py). lsdir540 and lsdir540_fast are one network with the two endings.
+# shrinking is part of the last layer, fold.py). lsdir540, _fast and _1080 are one network with three endings; the last makes 1920x1080,
+# which the graphics card would have to enlarge (the player cannot yet).
 # x4v3's wdn weights (12.9 ms, the time of x4v3) and 4xNomosUni_span_multijpg (11.1 ms) were here until 2026-12-29: worse pictures
 MODELS = {
     'lsdir': (LSDIR, (640, 360), (8, 16), 'x4'),
     'lsdir540': (LSDIR, (960, 540), (8,), 'x4'),
     'lsdir540_fast': (LSDIR, (960, 540), (8,), 'fast'),
+    'lsdir540_1080': (LSDIR, (960, 540), (8,), 'fast1080'),
     'efrlfn': (EFRLFN, (640, 360), (8,), 'x4'),
     'efrlfn540_fast': (EFRLFN, (960, 540), (8,), 'fast'),
     'compact2x': (COMPACT2X, (1280, 720), (8,), 'x2'),
@@ -85,7 +87,7 @@ def run(path, frame):
     so = ort.SessionOptions(); so.add_session_config_entry('session.x64quantprecision', '1')  # exact 8-bit sums on a processor without VNNI (CI)
     o = ort.InferenceSession(path, so, providers=['CPUExecutionProvider'])
     y = o.run(None, {o.get_inputs()[0].name: (frame.astype(np.float32) / 255).transpose(2, 0, 1)[None]})[0][0].transpose(1, 2, 0)
-    assert y.shape == (OUT_H, OUT_W, 3), (path, y.shape)
+    assert y.shape in ((OUT_H, OUT_W, 3), (1080, 1920, 3)), (path, y.shape)
     meta = o.get_modelmeta().custom_metadata_map  # a W8A8 output is not a pixel yet: u8_output.py wrote how to get there
     scale, zero = float(meta.get('aib.out_scale', 1 / 255)), int(meta.get('aib.out_zero', 0))
     return y, np.clip((y.astype(np.float32) - zero) * scale if y.dtype == np.uint8 else y, 0, 1) * 255
@@ -174,7 +176,7 @@ def main():
         with open(src, 'rb') as i, open(dst, 'wb') as o:
             o.write(i.read())
         Image.fromarray(f).save(os.path.join(a.out, f'in-{w}x{h}.png'))
-        x0, y0 = (OUT_W - CROP_W) // 2, (OUT_H - CROP_H) // 2
+        x0, y0 = (y.shape[1] - CROP_W) // 2, (y.shape[0] - CROP_H) // 2
         Image.fromarray(y[y0:y0 + CROP_H, x0:x0 + CROP_W]).save(os.path.join(a.out, name + '.png'))
         close = '' if ref is None else f', {-10 * np.log10(max(np.mean((px - run(ref, f)[1]) ** 2), 1e-9) / 65025):.1f} dB from {"the file it came from" if ref == a.film else "its float model"}'
         print(f'{order}-{name}: {w}x{h}, A{bits}W8, {os.path.getsize(dst) / 1e6:.2f} MB{close}', flush=True)
@@ -202,8 +204,8 @@ def main():
                 add_first(fl)
         else:  # quantize.py knows only the endings of x4: it gets the 640x360 copy on which the ranges are measured
             export_fixed(net, w, h, fl)
-            if ending == 'fast':
-                fold(fl, fl)
+            if ending.startswith('fast'):
+                fold(fl, fl, *((1920, 1080) if ending == 'fast1080' else ()))
             cal = ['--calib-model', small(fl, os.path.join(tmp, name + '-cal.onnx'))]
         for b in bits:
             q = os.path.join(tmp, f'{name}-{b}.onnx')

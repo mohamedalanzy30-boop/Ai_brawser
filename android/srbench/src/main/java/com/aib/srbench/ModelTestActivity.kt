@@ -29,15 +29,18 @@ import kotlin.math.log10
  * seconds, as in a film, and the battery's own current and voltage are read meanwhile. What the phone draws with no model (screen, system) is
  * measured before, between and after and taken off. Two rounds, the second in reverse order, so a phone that warms up does not favour one.
  * Only on battery: with a charger the current says nothing about the model.
+ * Between the two, the time of each kind of layer (QNN's own profile): where a slow model loses it.
  *
  * File names: <order>-<name>.<a8w8|a16w8|fp16>.onnx. in-<W>x<H>.png is the film frame for that input size, and <name>.png the centre of the
  * picture the model gives on a computer: the NPU has to give the same one.
  */
 class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
     private companion object {
-        const val FPS = 24; const val RUNS = 20
+        const val FPS = 24; const val RUNS = 20; const val LAYER_RUNS = 4
         const val WINDOW_S = 40; const val SETTLE_S = 10 // the battery gauge follows a change of load only after some seconds
         const val DIR = "models"
+        /** The models worth a battery test (80 s each); the others are there for their time. */
+        val BATTERY = setOf("today", "film_x2", "lsdir", "efrlfn", "lsdir540_1080")
     }
 
     private class Model(val file: String) {
@@ -50,6 +53,8 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
     private val inputs = HashMap<String, FloatBuffer>()
     /** Names the model being opened or run; still there at the next start if it took the app down, and then that model is left out. */
     private val running by lazy { File(filesDir, "modeltest_running.txt") }
+    /** Set when the screen is left: another app's work would be measured as the model's. */
+    @Volatile private var left = false; @Volatile private var shown = false
     private val battery by lazy { getSystemService(BATTERY_SERVICE) as BatteryManager }
 
     override fun onCreate(b: Bundle?) {
@@ -58,13 +63,19 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
         super.onCreate(b)
     }
 
+    override fun onStart() { super.onStart(); shown = true }
+    override fun onStop() { super.onStop(); shown = false; left = true }
+
     override fun test() {
         say("NPU models: speed and battery  ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())}")
         say("device ${Build.MODEL} android ${Build.VERSION.RELEASE} soc ${Npu.SOC} board ${Build.BOARD}")
         val models = assets.list(DIR).orEmpty().filter { it.endsWith(".onnx") }.sorted().map { Model(it) }
         if (models.isEmpty()) { say("RESULT: this build carries no candidate models (sr-bench-apk.yml puts them in)"); return }
         val crashed = if (running.isFile) running.readText() else ""
+        // model files and compiled copies of a test that did not end: an older version of this app left its own under the same names
+        filesDir.listFiles { f -> f.name.startsWith("modeltest_") && f != running }?.forEach { it.delete() }
         Npu.prepare(this)
+        holdCopy("لم ينتهِ: نحو ${minutes(models.count { it.name in BATTERY }) + 1} دقيقة")
 
         say("\n== speed: $RUNS frames each ==")
         for (m in models) {
@@ -72,14 +83,18 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
             say("${m.name}…")
             try { open(m).use { speed(it) } } catch (e: Throwable) { m.failed = e.message?.take(300) ?: "$e"; say("%-22s FAILED: %s".format(m.name, m.failed)) }
         }
-        // a model slower than a film's frame cannot play the film, so its battery use says nothing
-        val good = models.filter { it.failed == null && it.ms <= 1000.0 / FPS }
-        (models - good.toSet()).filter { it.failed == null }.forEach { say("${it.name}: over ${1000 / FPS} ms, no battery test") }
+        say("\n== where the time goes: kinds of layers, over 4 % ==")
+        for (m in models) if (m.failed == null) try { layers(m) } catch (e: Throwable) { say("%-22s no layer times: %s".format(m.name, e.message?.take(200))) }
 
-        say("\n== battery: $FPS frames a second, $WINDOW_S s each, two rounds (about ${(good.size * 2 + 3) * WINDOW_S / 60 + 1} minutes) ==")
+        // a model slower than a film's frame cannot play the film, so its battery use says nothing
+        val good = models.filter { it.failed == null && it.name in BATTERY && it.ms <= 1000.0 / FPS }
+        models.filter { it.failed == null && it.name in BATTERY && it !in good }.forEach { say("${it.name}: over ${1000 / FPS} ms, no battery test") }
+
+        say("\n== battery: $FPS frames a second, $WINDOW_S s each, two rounds (about ${minutes(good.size)} minutes) ==")
         say("هذا هو القياس الأهم، ولم ينتهِ الاختبار بعد. اترك الهاتف على هذه الشاشة ولا تلمسه حتى تظهر كلمة done. يظهر سطر جديد كل $WINDOW_S ثانية.")
         if (plugged()) { say("افصل الشاحن ليبدأ قياس الطاقة…"); while (plugged()) Thread.sleep(1000); Thread.sleep(5000) }
-        val idle = ArrayList<Double>()
+        val idle = ArrayList<Double>(); var windows = good.size * 2 + 3
+        fun measure(o: Opened?): Reading? { holdCopy("لم ينتهِ: نحو ${(windows-- * WINDOW_S + 59) / 60} دقيقة"); return measureHere(o) }
         fun rest() = measure(null)?.let { idle.add(it.watts); say("%-22s %.2f W  (%d readings, %d different)".format("no model", it.watts, it.n, it.distinct)) }
         rest()
         for ((i, round) in listOf(good, good.asReversed()).withIndex()) {
@@ -107,9 +122,11 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
         say("\ndone. اكبس «نسخ» والصق التقرير بالمحادثة.")
     }
 
+    private fun minutes(models: Int) = (models * 2 + 3) * WINDOW_S / 60 + 1
+
     /** One opened model with its film frame and one kept output buffer. */
-    private inner class Opened(val m: Model, source: File, compiled: File) : AutoCloseable {
-        private val options = Npu.sessionOptions(m.backend, contextFile = if (compiled.isFile) null else compiled, allowCpuFallback = false)
+    private inner class Opened(val m: Model, source: File, compiled: File, extra: Map<String, String>) : AutoCloseable {
+        private val options = Npu.sessionOptions(m.backend, contextFile = if (compiled.isFile) null else compiled, allowCpuFallback = false, extra = extra)
         private val session = try { env.createSession((if (compiled.isFile) compiled else source).absolutePath, options) } catch (e: Throwable) { options.close(); throw e }
         private val inShape = (session.inputInfo.values.first().info as TensorInfo).shape
         private val outInfo = session.outputInfo.values.first().info as TensorInfo
@@ -125,11 +142,11 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
         override fun close() { tin.close(); tout.close(); session.close(); options.close(); running.delete() }
     }
 
-    private fun open(m: Model): Opened {
+    private fun open(m: Model, extra: Map<String, String> = emptyMap()): Opened {
         running.writeText(m.name)
         val source = File(filesDir, "modeltest_${m.file}")
         if (!source.isFile) assets.open("$DIR/${m.file}").use { i -> source.outputStream().use { i.copyTo(it, 1 shl 16) } }
-        return try { Opened(m, source, File(filesDir, "modeltest_${m.name}.compiled.onnx")) } catch (e: Throwable) { running.delete(); throw e }
+        return try { Opened(m, source, File(filesDir, "modeltest_${m.name}.compiled.onnx"), extra) } catch (e: Throwable) { running.delete(); throw e }
     }
 
     private fun speed(o: Opened) {
@@ -137,6 +154,15 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
         val ts = DoubleArray(RUNS) { val a = System.nanoTime(); o.frame(); (System.nanoTime() - a) / 1e6 }.apply { sort() }
         o.m.ms = ts[RUNS / 2]; o.m.psnr = psnr(o)
         say("%-22s median %6.1f ms  min %6.1f  max %6.1f  %s  %s  picture %.1f dB".format(o.m.name, ts[RUNS / 2], ts[0], ts[RUNS - 1], o.size, o.m.backend.tag, o.m.psnr))
+    }
+
+    /** The model's time spread over its kinds of layers by the cycles the NPU counted; numbers in layer names are left out, so equal layers add up. */
+    private fun layers(m: Model) {
+        val csv = File(filesDir, "modeltest_layers.csv"); csv.delete()
+        open(m, mapOf("profiling_level" to "detailed", "profiling_file_path" to csv.absolutePath)).use { o -> repeat(LAYER_RUNS) { o.frame() } }
+        val kinds = csv.readLines().layerCycles(LAYER_RUNS); val all = kinds.sumOf { it.cycles }
+        if (all == 0.0) { say("%-22s no layer times in the profile".format(m.name)); return }
+        say("%-22s %.1f ms: %s".format(m.name, m.ms, kinds.filter { it.cycles > all * 0.04 }.sortedByDescending { it.cycles }.joinToString("; ") { "${it.name} x${it.count} %.1f".format(m.ms * it.cycles / all) }))
     }
 
     private fun picture(name: String): Bitmap = assets.open("$DIR/$name").use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inScaled = false }) } ?: error("$name does not open")
@@ -161,6 +187,17 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
     }
 
     private class Reading(val watts: Double, val fps: Double, val n: Int, val distinct: Int)
+
+    /** [measure], again when the screen was left meanwhile. */
+    private fun measureHere(o: Opened?): Reading? {
+        while (true) {
+            while (!shown) Thread.sleep(500)
+            left = false
+            val r = measure(o)
+            if (!left) return r
+            say("the screen was left: measured again")
+        }
+    }
 
     /** What the phone draws while [o] makes [FPS] frames a second (null: nothing runs). Null when it cannot be told. */
     private fun measure(o: Opened?): Reading? {
@@ -188,3 +225,12 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
     private fun extra(key: String) = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(key, 0) ?: 0
     private fun plugged() = extra(BatteryManager.EXTRA_PLUGGED) != 0
 }
+
+/** One kind of layer in a QNN profile: [cycles] of all its layers in one frame, [count] of them that took any time. */
+internal class LayerKind(val name: String, val cycles: Double, val count: Int)
+
+/** The layers of a QNN profile (ONNX Runtime's CSV, profiling_level detailed) that holds [runs] frames. */
+internal fun List<String>.layerCycles(runs: Int): List<LayerKind> =
+    map { it.split(",", limit = 7) }.filter { it.size == 7 && it[1] == "NODE" && it[3] == "CYCLES" }
+        .groupBy({ it[6].substringBefore(" (").substringBefore(":OpId").substringBefore("_token_").replace(Regex("\\d+"), "#") }, { it[2].toDouble() })
+        .map { (name, c) -> LayerKind(name, c.sum() / runs, c.count { it > 0 } / runs) }

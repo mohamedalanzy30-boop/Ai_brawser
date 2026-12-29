@@ -24,8 +24,11 @@ abstract class ReportActivity(private val title: String) : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var logView: TextView
     private lateinit var scroll: ScrollView
+    private lateinit var copy: Button
     private val report = StringBuilder()
     private val unfinished by lazy { File(filesDir, "unfinished_${javaClass.simpleName}.txt") }
+
+    private companion object { const val COPY = "نسخ" }
 
     protected abstract fun test()
 
@@ -35,7 +38,7 @@ abstract class ReportActivity(private val title: String) : Activity() {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; setAllCaps(false); setOnClickListener { f() } }
             .also { row.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
-        btn("نسخ") {
+        copy = btn(COPY) {
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(title, synchronized(report) { report.toString() }))
             show(if (unfinished.isFile) "(نُسخ، لكن الاختبار لم ينتهِ بعد: انتظر كلمة done ثم انسخ مرة ثانية)" else "(copied)")
         }
@@ -55,10 +58,13 @@ abstract class ReportActivity(private val title: String) : Activity() {
         if (unfinished.isFile) {
             val last = unfinished.readText(); unfinished.delete()
             show("آخر اختبار توقف قبل أن ينتهي. اكبس «نسخ» والصق هذا التقرير بالمحادثة، ثم أغلق وافتح لإعادة الاختبار.\n\n$last")
-        } else Thread { try { test() } catch (t: Throwable) { say("ERROR: $t") }; unfinished.delete() }.start()
+        } else Thread { try { test() } catch (t: Throwable) { say("ERROR: $t") }; unfinished.delete(); ui.post { copy.isEnabled = true; copy.text = COPY } }.start()
     }
 
     override fun onDestroy() { super.onDestroy(); if (isFinishing) android.os.Process.killProcess(android.os.Process.myPid()) }
+
+    /** A long test: no copying of half a report, the button tells how long it still takes instead. */
+    protected fun holdCopy(text: String) { ui.post { copy.isEnabled = false; copy.text = text } }
 
     protected fun say(s: String) { unfinished.appendText(s + "\n"); show(s) }
 
