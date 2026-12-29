@@ -25,19 +25,19 @@ import kotlin.math.log10
 /**
  * Speed and battery use of every candidate video model in assets/models (tools/srq/candidates.py), opened like the browser's player.
  *
- * Speed: the time of a frame with the NPU left to run as fast as it can. Battery: each model makes [FPS] frames a second for [WINDOW_S]
+ * Speed: the time of a frame with the NPU left to run as fast as it can. Battery: each model makes [FPS] frames a second for [windowS]
  * seconds, as in a film, and the battery's own current and voltage are read meanwhile. What the phone draws with no model (screen, system) is
  * measured before, between and after and taken off. Two rounds, the second in reverse order, so a phone that warms up does not favour one.
  * Only on battery: with a charger the current says nothing about the model.
  * Between the two, the time of each kind of layer (QNN's own profile): where a slow model loses it.
  *
- * File names: <order>-<name>.<a8w8|a16w8|fp16>.onnx. in-<W>x<H>.png is the film frame for that input size, and <name>.png the centre of the
- * picture the model gives on a computer: the NPU has to give the same one.
+ * File names: <order>-<name>.<a8w8|a16w8|fp16>.onnx, or .v79.onnx at the end for one compiled ahead of time (tools/srq/precompile.py).
+ * in-<W>x<H>.png is the film frame for that input size, and <name>.png the centre of the picture the model gives on a computer: the NPU has to give the same one.
  */
 class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
     private companion object {
         const val FPS = 24; const val RUNS = 20; const val LAYER_RUNS = 4
-        const val WINDOW_S = 40; const val SETTLE_S = 10 // the battery gauge follows a change of load only after some seconds
+        const val SETTLE_S = 10 // the battery gauge follows a change of load only after some seconds
         const val DIR = "models"
         /** The models worth a battery test (80 s each); the others are there for their time. */
         val BATTERY = setOf("today", "film_x2", "lsdir", "efrlfn", "lsdir540_1080")
@@ -45,10 +45,13 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
 
     private class Model(val file: String) {
         val name = file.substringAfter('-').substringBefore('.')
+        val ahead = ".v79." in file
         val backend = when { ".a8w8." in file -> Npu.Backend.W8A8; ".a16w8." in file -> Npu.Backend.A16W8; else -> Npu.Backend.FP16 }
         var ms = 0.0; var psnr = 0.0; var fps = 0.0; val watts = ArrayList<Double>(); var failed: String? = null
     }
 
+    /** Seconds of one battery measurement: longer when only two models share the time. */
+    private var windowS = 40
     private val env by lazy { OrtEnvironment.getEnvironment() }
     private val inputs = HashMap<String, FloatBuffer>()
     /** Names the model being opened or run; still there at the next start if it took the app down, and then that model is left out. */
@@ -71,6 +74,7 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
         say("device ${Build.MODEL} android ${Build.VERSION.RELEASE} soc ${Npu.SOC} board ${Build.BOARD}")
         val models = assets.list(DIR).orEmpty().filter { it.endsWith(".onnx") }.sorted().map { Model(it) }
         if (models.isEmpty()) { say("RESULT: this build carries no candidate models (sr-bench-apk.yml puts them in)"); return }
+        if (models.count { it.name in BATTERY } <= 2) windowS = 60
         val crashed = if (running.isFile) running.readText() else ""
         // model files and compiled copies of a test that did not end: an older version of this app left its own under the same names
         filesDir.listFiles { f -> f.name.startsWith("modeltest_") && f != running }?.forEach { it.delete() }
@@ -83,18 +87,18 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
             say("${m.name}…")
             try { open(m).use { speed(it) } } catch (e: Throwable) { m.failed = e.message?.take(300) ?: "$e"; say("%-22s FAILED: %s".format(m.name, m.failed)) }
         }
-        say("\n== where the time goes: kinds of layers, over 4 % ==")
-        for (m in models) if (m.failed == null) try { layers(m) } catch (e: Throwable) { say("%-22s no layer times: %s".format(m.name, e.message?.take(200))) }
+        if (models.any { !it.ahead }) say("\n== where the time goes: kinds of layers, over 4 % ==")
+        for (m in models) if (m.failed == null && !m.ahead) try { layers(m) } catch (e: Throwable) { say("%-22s no layer times: %s".format(m.name, e.message?.take(200))) }
 
         // a model slower than a film's frame cannot play the film, so its battery use says nothing
         val good = models.filter { it.failed == null && it.name in BATTERY && it.ms <= 1000.0 / FPS }
         models.filter { it.failed == null && it.name in BATTERY && it !in good }.forEach { say("${it.name}: over ${1000 / FPS} ms, no battery test") }
 
-        say("\n== battery: $FPS frames a second, $WINDOW_S s each, two rounds (about ${minutes(good.size)} minutes) ==")
-        say("هذا هو القياس الأهم، ولم ينتهِ الاختبار بعد. اترك الهاتف على هذه الشاشة ولا تلمسه حتى تظهر كلمة done. يظهر سطر جديد كل $WINDOW_S ثانية.")
+        say("\n== battery: $FPS frames a second, $windowS s each, two rounds (about ${minutes(good.size)} minutes) ==")
+        say("هذا هو القياس الأهم، ولم ينتهِ الاختبار بعد. اترك الهاتف على هذه الشاشة ولا تلمسه حتى تظهر كلمة done. يظهر سطر جديد كل $windowS ثانية.")
         if (plugged()) { say("افصل الشاحن ليبدأ قياس الطاقة…"); while (plugged()) Thread.sleep(1000); Thread.sleep(5000) }
         val idle = ArrayList<Double>(); var windows = good.size * 2 + 3
-        fun measure(o: Opened?): Reading? { holdCopy("لم ينتهِ: نحو ${(windows-- * WINDOW_S + 59) / 60} دقيقة"); return measureHere(o) }
+        fun measure(o: Opened?): Reading? { holdCopy("لم ينتهِ: نحو ${(windows-- * windowS + 59) / 60} دقيقة"); return measureHere(o) }
         fun rest() = measure(null)?.let { idle.add(it.watts); say("%-22s %.2f W  (%d readings, %d different)".format("no model", it.watts, it.n, it.distinct)) }
         rest()
         for ((i, round) in listOf(good, good.asReversed()).withIndex()) {
@@ -122,11 +126,13 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
         say("\ndone. اكبس «نسخ» والصق التقرير بالمحادثة.")
     }
 
-    private fun minutes(models: Int) = (models * 2 + 3) * WINDOW_S / 60 + 1
+    private fun minutes(models: Int) = (models * 2 + 3) * windowS / 60 + 1
 
     /** One opened model with its film frame and one kept output buffer. */
     private inner class Opened(val m: Model, source: File, compiled: File, extra: Map<String, String>) : AutoCloseable {
-        private val options = Npu.sessionOptions(m.backend, contextFile = if (compiled.isFile) null else compiled, allowCpuFallback = false, extra = extra)
+        // compiled ahead of time, the step from float to 8-bit input is on the processor, as in the player; the network itself is one
+        // compiled node that only the NPU can run, so nothing else can move there unseen
+        private val options = Npu.sessionOptions(m.backend, contextFile = if (m.ahead || compiled.isFile) null else compiled, allowCpuFallback = m.ahead, extra = extra)
         private val session = try { env.createSession((if (compiled.isFile) compiled else source).absolutePath, options) } catch (e: Throwable) { options.close(); throw e }
         private val inShape = (session.inputInfo.values.first().info as TensorInfo).shape
         private val outInfo = session.outputInfo.values.first().info as TensorInfo
@@ -202,7 +208,7 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
     /** What the phone draws while [o] makes [FPS] frames a second (null: nothing runs). Null when it cannot be told. */
     private fun measure(o: Opened?): Reading? {
         val amps = ArrayList<Long>(); val volts = ArrayList<Double>()
-        val t0 = System.nanoTime(); val end = t0 + WINDOW_S * 1_000_000_000L
+        val t0 = System.nanoTime(); val end = t0 + windowS * 1_000_000_000L
         var stop = false; val lock = Object()
         val sampler = Thread {
             while (synchronized(lock) { !stop }) {
@@ -212,7 +218,7 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
         }.apply { start() }
         var frames = 0
         try {
-            if (o == null) Thread.sleep(WINDOW_S * 1000L)
+            if (o == null) Thread.sleep(windowS * 1000L)
             else { var next = t0; while (System.nanoTime() < end) { o.frame(); frames++; next = maxOf(next + 1_000_000_000L / FPS, System.nanoTime()); LockSupport.parkNanos(next - System.nanoTime()) } }
         } finally { synchronized(lock) { stop = true }; sampler.join() }
         if (plugged()) { say("the charger was connected: this measurement does not count"); return null }
