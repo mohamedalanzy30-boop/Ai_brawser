@@ -702,6 +702,46 @@ def with_download(text, fn):
         t.sh = real
 
 
+DROPBOX = f"""Drop box contents: 2 entries
+========================================
+2026-12-29 10:01:00 data_app_anr (compressed text, 900 bytes)
+Process: com.google.android.calendar
+Subject: Input dispatching timed out (other)
+
+----- pid 40 at 2026-12-29 10:01:00 -----
+Cmd line: com.google.android.calendar
+"main" prio=5 tid=1 Native
+  at other.app.Main(Native method)
+
+========================================
+2026-12-29 10:02:40 data_app_anr (compressed text, 900 bytes)
+Process: {t.PKG}
+PID: 77
+Subject: Input dispatching timed out (Waited 5004ms for FocusEvent(hasFocus=true))
+
+----- pid 5 at 2026-12-29 10:02:39 -----
+Cmd line: system_server
+"main" prio=5 tid=1 Native
+  at com.android.server.SystemServer.run(SystemServer.java:1)
+
+----- pid 77 at 2026-12-29 10:02:39 -----
+Cmd line: {t.PKG}
+"Signal Catcher" daemon prio=10 tid=6 Runnable
+  (no managed stack frames)
+
+"main" prio=5 tid=1 Blocked
+  | group="main" sCount=1
+  at com.aib.browser.Slow.read(SourceFile:3)
+  at android.os.Looper.loop(Looper.java:288)
+
+"RenderThread" daemon prio=7 tid=20 Native
+  (no managed stack frames)
+"""
+stacks, asked = with_download(DROPBOX, t.anr_stacks)
+expect(len(stacks) == 1 and stacks[0].startswith("Subject: Input dispatching timed out (Waited 5004ms") and "Slow.read" in stacks[0]
+       and not any(x in stacks[0] for x in ("other.app", "SystemServer", "Signal Catcher", "RenderThread")), "an ANR shows its reason and the app's main thread, no other app's")
+expect(with_download("Drop box contents: 0 entries\n(No entries found.)\n", t.anr_stacks)[0] == [], "an empty dropbox shows none")
+
 found, asked = with_download('{"format":"aib-backup","version":1}', t.exported_backup)
 expect(found and "/sdcard/Download/ai-browser-*.json" in asked[0], "a complete backup in Downloads is found")
 expect(not any(with_download(x, t.exported_backup)[0] for x in ("", "cat: no such file", '{"format":"aib-backup"', '{"format":"other"}', "[1]")),

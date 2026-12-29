@@ -2400,6 +2400,18 @@ def system_death():
     pat = r".*(?:WATCHDOG KILLING SYSTEM|Blocked in (?:handler|monitor)|WATCHDOG GOODBYE|Out of memory: Kill|system_server.*signal).*"
     return list(dict.fromkeys(x[:600] for entry in LOGS for x in re.findall(pat, open(entry["path"], encoding="utf-8", errors="replace").read())))[:12]
 
+def anr_stacks():
+    """What the app's main thread was doing when Android called the app «not responding»: from Android's dropbox, which keeps the
+    reason and every thread's stack (the log has one line). For each entry: its Subject line and the main thread's stack."""
+    found = []
+    for entry in re.split(r"\n={20,}\n", sh("dumpsys dropbox --print data_app_anr", timeout=60).replace("\r", "")):
+        if not re.search(r"^Process: %s$" % re.escape(PKG), entry, re.M):
+            continue
+        own = re.split(r"^Cmd line: %s$" % re.escape(PKG), entry, maxsplit=1, flags=re.M)
+        main_thread = re.search(r'^"main" .*?(?=\n\n|\Z)', own[-1], re.M | re.S)
+        found.append("\n".join(re.findall(r"^(?:Subject|Reason|Load): .*", entry, re.M)[:3] + (main_thread[0] if main_thread else "no main thread in the entry").splitlines()[:60]))
+    return found
+
 def native_crashes():
     """The app's crashes in native code, from the same logs: they write no «FATAL EXCEPTION», only libc's «Fatal signal» line and
     crash_dump's tombstone (tag DEBUG)."""
@@ -2587,6 +2599,8 @@ def report(gone):
             log("----- crash -----\n" + c)
         if any("DeadSystemException" in c for c in mine):
             log("----- Android itself went down -----\n" + ("\n".join(system_death()) or "no reason in the log"))
+        for x in anr_stacks() if anr and not gone else []:
+            log("----- not responding -----\n" + x)
         natives = native_crashes()
         if natives:
             # reported, not failed: every tour since run 163 at least has one, on main too, and failing would hold back releases.
