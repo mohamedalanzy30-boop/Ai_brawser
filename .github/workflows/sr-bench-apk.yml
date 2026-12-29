@@ -36,6 +36,23 @@ jobs:
           "$RUNNER_TEMP/pv/bin/python" tools/srq/u8_output.py "$RUNNER_TEMP/a8w8-640x360.onnx" "$D/a8w8u8-640x360.onnx"
           "$RUNNER_TEMP/pv/bin/python" tools/srq/precompile.py "$D/a8w8u8-640x360.onnx" "$D"
           ls -la "$D"
+      # for the app's speed and battery test: x4v3 as today, the film x2 model of pull request 48 (from its commit), and the candidates
+      # from Hugging Face (tools/srq/candidates.py: fixed versions, checked by SHA-256)
+      - name: Candidate models
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          REPO: ${{ secrets.RELEASE_TOKEN && (vars.DOWNLOAD_REPO || 'mohamedalanzy30-boop/ai-browser-download') || github.repository }}
+        run: |
+          gh release download sr-bench --repo "$REPO" -p calib.rgb -D "$RUNNER_TEMP"
+          git fetch --quiet --depth 1 origin f3459cba2bc1c708a091a0397edbf51c95e93984
+          mkdir -p "$RUNNER_TEMP/film" && git archive FETCH_HEAD tools/srq | tar -x -C "$RUNNER_TEMP/film"
+          python3 -m venv "$RUNNER_TEMP/cv"
+          "$RUNNER_TEMP/cv/bin/pip" install --quiet torch==2.16.0 torchvision --index-url https://download.pytorch.org/whl/cpu
+          "$RUNNER_TEMP/cv/bin/pip" install --quiet spandrel==0.4.2 safetensors onnx==1.24.0 onnxscript onnxruntime==1.29.0 pillow
+          "$RUNNER_TEMP/cv/bin/python" "$RUNNER_TEMP/film/tools/srq/filmx2/pack.py" --frames "$RUNNER_TEMP/calib.rgb:640x360" --app "$RUNNER_TEMP/filmapp"
+          "$RUNNER_TEMP/cv/bin/python" tools/srq/candidates.py --today "$RUNNER_TEMP/a8w8-640x360.onnx" --film "$RUNNER_TEMP/filmapp/film_x2-1280x720-a16w8.onnx" \
+            --frames "$RUNNER_TEMP/calib.rgb" --out android/srbench/src/main/assets/models
+          ls -la android/srbench/src/main/assets/models
       - name: Build
         working-directory: android
         run: ./gradlew --no-daemon :srbench:assembleDebug -Pvc=${{ github.run_number }}

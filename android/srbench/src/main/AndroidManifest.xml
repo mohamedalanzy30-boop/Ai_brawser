@@ -16,5 +16,7 @@
         <activity android:name=".LibDirTestActivity" android:exported="false" android:process=":libtest" android:configChanges="orientation|screenSize|keyboardHidden" />
         <!-- the model compiled ahead of time against the phone's own compile: own process, so it can see whether the compiler library loads -->
         <activity android:name=".CompileTestActivity" android:exported="false" android:process=":compiletest" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <!-- speed and battery use of the candidate models: own process, so every run starts with nothing loaded -->
+        <activity android:name=".ModelTestActivity" android:exported="false" android:process=":modeltest" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>
 </manifest>
