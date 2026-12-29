@@ -49,7 +49,10 @@ class TabManager(private val dir: File, private val listFile: File, private val 
         dir.listFiles()?.forEach { f -> if (f.name.removeSuffix(".bin").toLongOrNull()?.let { list.byId(it) } == null) f.delete() } // closed tabs
         return saved != null
     }
-    fun persist() { try { WholeFile.write(listFile, list.toJson()) } catch (e: Exception) { notKept(SAVE, e) } }
+    fun persist() {
+        try { WholeFile.write(listFile, list.toJson().toByteArray(), flush = false) } catch (e: Exception) { notKept(SAVE, e); return }
+        History.io.execute { try { WholeFile.settle(listFile) } catch (e: Exception) { log("[AIB] tab list not flushed: $e") } } // (or deleted meanwhile: cleared on exit)
+    }
 
     /** The live WebView of [t], or a new one. Returns (view, restored): restored = its saved back/forward list was put back. */
     fun open(t: TabInfo, restore: Boolean = true): Pair<WebView, Boolean> {

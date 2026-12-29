@@ -173,7 +173,7 @@ class History(private val dir: File, private val notKept: ((String, Exception) -
 
     companion object {
         /** One for the app, not one for each browser screen: a closed screen leaves no thread, and two never write the same file at once. */
-        private val io = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "history-io").apply { isDaemon = true } }
+        internal val io = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "history-io").apply { isDaemon = true } }
         const val THUMB_W = 360
         const val THUMB_RATIO = 1.2f
         const val THUMB_MAX = 300

@@ -4,6 +4,7 @@ import com.aib.browser.History
 import com.aib.browser.MainActivity
 import com.aib.browser.Saver
 import com.aib.browser.TabManager
+import com.aib.browser.WholeFile
 import com.aib.browser.shield.ProxyConfig
 import com.aib.browser.shield.ProxyStore
 import org.junit.After
@@ -68,6 +69,20 @@ class KeptTest {
         visit(a, "https://a.example/"); ctl.pause().stop()
         ctl.restart().start().resume(); visit(a, "https://b.example/")
         stays(File(files, "session.bin")) { ctl.pause().stop() }
+    }
+
+    /** a film being downloaded can keep the storage busy for seconds: a switch to another tab must not wait for it */
+    @Test fun theScreenDoesNotWaitForTheStorage() {
+        val a = App.start(scripts = true).get(); val tabs = App.get<TabManager>(a, "tabs"); val real = WholeFile.sync
+        val waited = java.util.Collections.synchronizedList(ArrayList<Thread>())
+        WholeFile.sync = { waited.add(Thread.currentThread()); real(it) }
+        try {
+            tabs.list.add("https://b.example/", "b", select = false); tabs.persist()
+            assertTrue("the list is on the disk at once", "b.example" in File(files, "tabs.json").readText())
+            val end = System.currentTimeMillis() + 5_000; while (waited.isEmpty() && System.currentTimeMillis() < end) Thread.sleep(10)
+            assertTrue("nobody waited for the storage: a phone that loses its power loses the tabs", waited.isNotEmpty())
+            assertFalse("the main thread waited", Thread.currentThread() in waited)
+        } finally { WholeFile.sync = real }
     }
 
     @Test fun aSessionGivenToItsTabReplacesThatTabsFileWhole() {
