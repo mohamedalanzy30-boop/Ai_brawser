@@ -60,6 +60,7 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         a.proxy.block(request, view)?.let { return it } // fail closed: a wanted proxy that is not in force means no page goes out (explanation page instead)
         val u = request.url
+        if (request.isForMainFrame) a.askedAt[view] = android.os.SystemClock.uptimeMillis() // what comes after it is the new page's (pageBegan)
         // the adult filter for pages that never ask shouldOverrideUrlLoading (typed, history, links from other apps, restored
         // pages); right after a cold start it waits for the list (this is WebView's network thread, at most 3 s)
         if (request.isForMainFrame && a.adultOn) {
@@ -199,18 +200,18 @@ internal class PageClient(private val a: MainActivity) : WebViewClient() {
     }
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         val host = Uri.parse(url).host ?: if (url.startsWith("blob:")) TapGuard.hostOf(url) else null // (a blob: page belongs to the site that made it: it must not look like a new site, which forgets the film and the page)
-        a.docStartAt[view] = android.os.SystemClock.uptimeMillis() // a new document: its own film, its own taps (TapGate.kt)
+        a.pageBegan(view) // a new document: its own film (NativeHandoff.kt), its own taps (TapGate.kt)
         a.afterError.remove(view) // (the failed page's own start came before its error)
         if (view === a.web) { a.htmlAsFiles = 0; a.errorPageFor = if (a.errorLoading) url else null; a.errorLoading = false; a.hideFind() }
         a.applySite(view, host)
         a.fileAccessFor(view, url) // files only for a saved page (WebView reads it when the load goes out: set before it too, where that is ours)
         if (view !== a.web) { // a background tab: its own videos, nothing on screen changes
-            if (a.site(host) != a.site(a.tabs.hostOf(view))) { a.mediaOf(view).clear(); a.subsOf(view).clear() }
+            if (a.site(host) != a.site(a.tabs.hostOf(view))) a.leftSite(view)
             a.tabs.setHost(view, host)
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) a.injectFallback(view)
             return
         }
-        if (a.site(host) != a.site(a.pageHost)) { a.videoPlaying = false; a.media.clear(); a.subs.clear(); a.keepScreenOn(false); a.updateGlass() }
+        if (a.site(host) != a.site(a.pageHost)) { a.videoPlaying = false; a.leftSite(view); a.keepScreenOn(false); a.updateGlass() }
         a.pageHost = host; a.tabs.setHost(view, host)
         // a new document: until its address is known (doUpdateVisitedHistory / onPageFinished) no film position is saved under the old one
         if (url != a.pageUrl) a.pageUrl = null

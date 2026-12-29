@@ -49,8 +49,7 @@ private fun MainActivity.touchedPage(view: WebView): Boolean = view === web && t
  */
 internal fun MainActivity.filmOnDoc(view: WebView): Boolean {
     val start = docStartAt[view] ?: 0L
-    val loaded = mediaOf(view).isNotEmpty() && (mediaAt[view]?.let { it >= start } ?: true)
-    return (view === web && videoPlaying && playingAt >= start) || loaded
+    return (view === web && videoPlaying && playingAt >= start) || mediaOf(view).any { it.at >= ownSince(view) }
 }
 
 private fun MainActivity.chainSuspect(view: WebView): Boolean = suspectAt[view]?.let { android.os.SystemClock.uptimeMillis() - it <= CHAIN_MS } == true
