@@ -41,15 +41,14 @@ class ModelMetaTest {
     }
 
     /**
-     * The repo's QAT model (1.3 MB, float output): the one entry the onnx package reads in it, then the same file with the two entries
-     * u8_output.py adds appended (protobuf joins repeated fields), so the walk gets past the big graph field to the end.
+     * The model the app ships: the entries the onnx package reads in it (the player needs the two of its 8-bit output), then the same file
+     * with one more appended (protobuf joins repeated fields), so the walk gets past the big graph field to the end.
      */
     @Test fun realModel() {
-        val f = File("../../tools/srq/models/x4v3-w8a8-qat-64.onnx")
-        if (!f.exists()) return
-        val b = f.readBytes()
-        assertEquals(mapOf("onnx.infer" to "onnxruntime.quant"), ModelMeta.props(b))
-        val more = ByteArrayOutputStream().also { o -> o.write(b); bytesField(o, 14, entry("aib.out_scale", "0.006354895886033773")); bytesField(o, 14, entry("aib.out_zero", "38")) }.toByteArray()
-        assertEquals(mapOf("onnx.infer" to "onnxruntime.quant", "aib.out_scale" to "0.006354895886033773", "aib.out_zero" to "38"), ModelMeta.props(more))
+        val b = File("../../tools/srq/models/lsdir-640x360-w8a8.onnx").readBytes()
+        val own = mapOf("onnx.infer" to "onnxruntime.quant", "aib.out_scale" to "0.00392156862745098", "aib.out_zero" to "0")
+        assertEquals(own, ModelMeta.props(b))
+        val more = ByteArrayOutputStream().also { o -> o.write(b); bytesField(o, 14, entry("last", "one")) }.toByteArray()
+        assertEquals(own + ("last" to "one"), ModelMeta.props(more))
     }
 }
