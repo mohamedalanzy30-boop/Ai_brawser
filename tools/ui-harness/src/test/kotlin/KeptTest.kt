@@ -4,6 +4,8 @@ import com.aib.browser.History
 import com.aib.browser.MainActivity
 import com.aib.browser.Saver
 import com.aib.browser.TabManager
+import com.aib.browser.shield.ProxyConfig
+import com.aib.browser.shield.ProxyStore
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -98,6 +100,14 @@ class KeptTest {
         told(a, "حفظ السجل")
     }
 
+    /** a full phone is named: the person can do something about it */
+    @Test fun aFullPhoneIsNamed() {
+        val a = App.start(scripts = true).get()
+        val notKept = MainActivity::class.java.getDeclaredMethod("notKept", String::class.java, Exception::class.java).apply { isAccessible = true }
+        notKept.invoke(a, "حفظ السجل", IOException("write failed: ENOSPC (No space left on device)"))
+        told(a, "حفظ السجل"); assertTrue(App.texts(a.window.decorView).any { "لا مساحة في الهاتف" in it })
+    }
+
     /** written as the browser goes to the background: said when the person is back */
     @Test fun anOpenPageThatCannotBeSavedIsSaidOnTheWayBack() {
         val ctl = App.start(scripts = true); val a = ctl.get()
@@ -126,6 +136,26 @@ class KeptTest {
         val writers = (0 until 4).map { t -> Thread { for (i in 0 until 10) ActionLog.problem(ActionLog.Kind.CRASH, "crash $t.$i", detail) }.apply { start() } }
         while (writers.any { it.isAlive }) assertTrue("the file is whole at every moment", names().size >= 101)
         assertEquals(141, names().size)
+    }
+
+    /** Android could not write the settings file: the proxy would be gone after the app closes */
+    @Test fun aProxyThatCannotBeSavedIsNotCalledSaved() {
+        val full = object : android.content.ContextWrapper(app) {
+            override fun getApplicationContext() = this
+            override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences {
+                val real = super.getSharedPreferences(name, mode)
+                fun <T> stand(c: Class<T>, answer: (java.lang.reflect.Method, Array<Any?>) -> Any?) = c.cast(java.lang.reflect.Proxy.newProxyInstance(c.classLoader, arrayOf(c)) { _, m, args -> answer(m, args ?: arrayOf()) })!!
+                return stand(android.content.SharedPreferences::class.java) { m, args ->
+                    if (m.name != "edit") m.invoke(real, *args) else {
+                        lateinit var e: android.content.SharedPreferences.Editor
+                        e = stand(android.content.SharedPreferences.Editor::class.java) { put, _ -> if (put.name == "commit") false else e }; e
+                    }
+                }
+            }
+        }
+        val c = (ProxyConfig.validate(1, com.aib.browser.shield.ProxyType.HTTP, "proxy.example", "8080", "", "") as com.aib.browser.shield.ProxyCheck.Ok).config
+        assertEquals(ProxyStore.Saved.OK, ProxyStore(app).save(c))
+        assertTrue(ProxyStore(full).save(c) != ProxyStore.Saved.OK)
     }
 
     /* ---------------- what cannot be read back ---------------- */

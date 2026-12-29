@@ -109,7 +109,7 @@ internal fun MainActivity.openNative(src: String, posSec: Double, durSec: Double
                 described.joinToString { "${if (it.master) "M" else "V"}${it.durationSec.toInt()}s" + if (it == pick) "*" else "" })
             ui.post { addLog(note) }
             cands.firstOrNull { it.url == pick?.url }
-        } catch (e: Exception) { addLog("[AIB] native player: the film's playlist was not picked: $e"); null }
+        } catch (e: Exception) { addLog("[AIB] native player: the film's playlist was not picked: ${e.javaClass.simpleName}"); null }
         ui.post {
             picking = false
             if (web === from && docStartAt[from] == doc && !isDestroyed) launchNative(m ?: hls.last(), src, posSec)

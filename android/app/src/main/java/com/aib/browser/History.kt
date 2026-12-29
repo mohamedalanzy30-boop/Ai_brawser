@@ -150,7 +150,7 @@ class History(private val dir: File, private val notKept: ((String, Exception) -
             for (i in 1..63) { if (bmp.getPixel(i * 37 % bmp.width, i * 53 % bmp.height) != c0) { plain = false; break } }
             if (plain) return@execute
             thumbDir.mkdirs()
-            WholeFile.write(thumbFile(url)) { if (!bmp.compress(Bitmap.CompressFormat.JPEG, 72, it)) throw java.io.IOException("JPEG not written") }
+            WholeFile.write(thumbFile(url), flush = false) { if (!bmp.compress(Bitmap.CompressFormat.JPEG, 72, it)) throw java.io.IOException("JPEG not written") }
             if (++thumbSaves % 25 == 1) prune()
         } catch (e: Exception) { log("[AIB] thumbnail failed: $e") } finally { bmp.recycle() }
     }

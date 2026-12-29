@@ -80,10 +80,12 @@ internal fun MainActivity.editProxy(slot: Int) {
         }
         /** stores it; false = it must not be turned on (the password could not be stored safely, the person is told) */
         fun keep(c: ProxyConfig): Boolean {
-            if (store.save(c) == ProxyStore.Saved.PASSWORD_NOT_SAVED) {
+            val saved = store.save(c)
+            if (saved == ProxyStore.Saved.PASSWORD_NOT_SAVED) {
                 say("تعذّر حفظ كلمة المرور بأمان على هذا الهاتف (مخزن مفاتيح أندرويد لا يعمل)، فلم تُحفظ ولا يُشغَّل وسيط بكلمة مرور هنا. العنوان والمنفذ واسم المستخدم حُفظت.", bad = true)
                 return false
             }
+            if (saved == ProxyStore.Saved.NOT_SAVED) { say("تعذّر حفظ الوسيط في الهاتف، فلم يُشغَّل", bad = true); return false }
             return true
         }
 

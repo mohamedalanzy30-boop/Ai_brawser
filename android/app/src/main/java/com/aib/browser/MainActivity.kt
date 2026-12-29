@@ -888,13 +888,13 @@ class MainActivity : Activity() {
             e.apply()
         } catch (x: Exception) { notKept("حفظ الجلسة", x) }
     }
-    private val told = HashSet<String>(); private val untold = LinkedHashSet<String>()
+    private val told = HashSet<String>(); private val untold = LinkedHashSet<String>(); private var phoneFull = false
     /** Something of the person's ([what]) did not reach the disk, or could not be read back: the reason goes to the problems log, and
      *  they are told once (a full disk would say it at every page), now or when they are back at the browser. Any thread. */
     private fun notKept(what: String, e: Exception) {
         val why = if (e is org.json.JSONException) "JSONException" else ActionLog.describe(e) // (its message is the text it read: the person's pages)
         addLog("[AIB] $what failed: ${why.substringBefore('\n')}"); ActionLog.problem(ActionLog.Kind.FAIL, what, why)
-        ui.post { if (told.add(what)) { untold.add(what); ui.postDelayed(tellUntold, 1_000) } }
+        ui.post { if ("ENOSPC" in why) phoneFull = true; if (told.add(what)) { untold.add(what); ui.postDelayed(tellUntold, 1_000) } }
     }
     /** (a second later, and after what is being said: the notices of the start, a download) */
     private val tellUntold: Runnable = object : Runnable {
@@ -902,7 +902,7 @@ class MainActivity : Activity() {
             ui.removeCallbacks(this)
             if (!resumed || untold.isEmpty()) return // (onResume)
             if (content.findViewWithTag<View>("aib-snack") != null) { ui.postDelayed(this, 1_000); return }
-            val msg = "تعذّر ${untold.joinToString(" و")}" + if (filesDir.usableSpace < 5_000_000L) ": لا مساحة في الهاتف" else ""
+            val msg = "تعذّر ${untold.joinToString(" و")}" + if (phoneFull) ": لا مساحة في الهاتف" else ""
             untold.clear(); snack(msg, "سجل المشاكل") { showProblems() }
         }
     }
