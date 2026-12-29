@@ -23,12 +23,15 @@ object DeviceProfiles {
     /** HTP version of this phone (0 = none / unknown), without reading the saved profile. */
     fun htp(): Int = HtpMap.htpOf(Npu.SOC, platform())
 
+    /** The app's version code (0: the system does not say). */
+    fun appVersion(ctx: Context): Long = try {
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+    } catch (e: Exception) { 0L }
+
     /** App version + system build + installed pack: when this changes the profile is measured again. */
     fun measuredFor(ctx: Context): String {
-        val vc = try {
-            val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-            if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
-        } catch (e: Exception) { 0L }
+        val vc = appVersion(ctx)
         val pack = if (Packs.enabled) Packs.installed(ctx, htp())?.sha256?.take(12) ?: "none" else "apk"
         return "$vc|${Build.FINGERPRINT}|$pack"
     }

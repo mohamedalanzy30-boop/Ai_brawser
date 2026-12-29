@@ -164,6 +164,19 @@ class PlayerFeaturesTest {
     }
 
     /** «فلاتر»: one tick is kept for the next film; without a touch the setting stays unwritten (the default may change) */
+    /** a model stopped after it killed the app (ModelGuard): Settings say so and allow it again; no such row otherwise */
+    @Test fun aStoppedModelIsAllowedAgainInSettings() {
+        play(); val app = RuntimeEnvironment.getApplication()
+        fun row(): View? { val col = android.widget.LinearLayout(a); com.aib.browser.MediaGlue.settings(a, col); return Player.views(col).firstOrNull { it is TextView && it.text == "نموذج موقوف بعد عطل" } }
+        assertEquals("nothing is stopped", null, row())
+        app.getSharedPreferences("npu_guard", 0).edit().putStringSet("off", setOf("${com.aib.media.DeviceProfiles.appVersion(app)}|a.onnx", "-1|of an older version.onnx")).commit()
+        assertEquals(listOf("a.onnx"), com.aib.media.ModelGuard.stopped(app))
+        (row()!!.parent as View).performClick(); later(300)
+        val all = Player.views(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<TextView>()
+        assertTrue(all.any { "a.onnx" in it.text }); all.first { it.text == "إعادته" }.performClick(); later(300)
+        assertEquals(emptyList<String>(), com.aib.media.ModelGuard.stopped(app)); assertEquals(null, row())
+    }
+
     @Test fun theFiltersMenu() {
         play(); assertFalse(prefs.contains("videoFx")); button("fxBtn").performClick(); ShadowLooper.idleMainLooper()
         val menu = ShadowDialog.getLatestDialog() as android.app.AlertDialog

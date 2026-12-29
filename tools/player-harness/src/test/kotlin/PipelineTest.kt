@@ -28,11 +28,14 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** the NPU's place taken by the desktop CPU */
 @Implements(Npu::class) class CpuNpu {
-    companion object { @Volatile var saved: File? = null; @Volatile var full = false; val opened = AtomicInteger(); @Volatile var starting: java.util.concurrent.CountDownLatch? = null }
+    companion object { @Volatile var saved: File? = null; @Volatile var full = false; val opened = AtomicInteger(); @Volatile var starting: java.util.concurrent.CountDownLatch? = null
+        /** a compile waits here, deaf to interrupts like the NPU's own */
+        @Volatile var compiling: java.util.concurrent.CountDownLatch? = null }
     @Implementation fun prepare(ctx: android.content.Context) { starting?.await() }
     @Implementation fun hasLibs(ctx: android.content.Context) = true
     @Implementation fun sessionOptions(b: Npu.Backend, contextFile: File?, allowCpuFallback: Boolean, cpuThreads: Int, backendPath: String): OrtSession.SessionOptions {
         saved = contextFile; opened.incrementAndGet()
+        compiling?.let { l -> while (l.count > 0) try { l.await() } catch (e: InterruptedException) { } }
         // ONNX Runtime refuses the model when it cannot write the compiled copy (tried with the QNN build on a full disk: INVALID_PROTOBUF)
         return OrtSession.SessionOptions().apply { if (full && contextFile != null) addConfigEntry("session.load_model_format", "ORT") }
     }
@@ -42,6 +45,27 @@ import java.util.concurrent.atomic.AtomicInteger
     @Implementation fun modelBytes(ctx: android.content.Context, name: String): ByteArray? = model(name)
 }
 
+/** an S25 Ultra for the media engine: its chip, an EGL that answers, room on the disk, and a tiny model in the place of the 640x360 one */
+object FakePhone {
+    fun bytes(n: String) = javaClass.getResource("/$n")!!.readBytes()
+    fun fresh() {
+        ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MODEL", "SM8750"); ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MANUFACTURER", "QTI")
+        for ((n, c) in listOf("EGL_NO_DISPLAY" to android.opengl.EGLDisplay::class.java, "EGL_NO_CONTEXT" to android.opengl.EGLContext::class.java, "EGL_NO_SURFACE" to android.opengl.EGLSurface::class.java)) // (made by native code on a phone)
+            ReflectionHelpers.setStaticField(android.opengl.EGL14::class.java, n, ReflectionHelpers.callConstructor(c, ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 0L)))
+        GlSaysYes.floatTargets = true; GlSaysYes.finishMs = 0; Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; CpuNpu.starting = null; CpuNpu.compiling = null; storage(true)
+        TinyPack.model = { if (it == "realesr-x4v3-640x360-w8a8qat.onnx") bytes("tiny-u8.onnx") else null }
+    }
+    fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
+    /** waits for the pipeline's threads; its clock runs at a fifth of the real one, so a slow test machine does not make a slow model */
+    fun until(done: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + 30_000
+        while (System.currentTimeMillis() < end) { SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 1); ShadowLooper.idleMainLooper(); if (done()) return true; Thread.sleep(5) }
+        return done()
+    }
+    /** the film is over: its pipeline ends on its own thread, and the model it may leave for the next film does not reach the next test */
+    fun over(p: SrPipeline) { p.stop(); val t = ReflectionHelpers.getField<Thread>(p, "thread"); check(until { !t.isAlive }) { "the render thread lives on" }; NpuWarm.drop("test over") }
+}
+
 /** SrPipeline and NpuEnhancer as the player runs them, on their own threads: loading, hand-over, paused redraws, the kept model. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Player.MANIFEST, shadows = [Screen::class, GlSaysYes::class, CpuNpu::class, TinyPack::class], instrumentedPackages = ["com.aib.media"])
@@ -49,21 +73,18 @@ class PipelineTest {
     private val log = Collections.synchronizedList(ArrayList<String>()); private val status = Collections.synchronizedList(ArrayList<String>())
     private val runs = Collections.synchronizedList(ArrayList<String>())
     private lateinit var p: SrPipeline
-    private fun bytes(n: String) = javaClass.getResource("/$n")!!.readBytes()
+    /** every pipeline of the test: one left by a «dead» process must not hand its model to the next test */
+    private val opened = ArrayList<SrPipeline>()
+    private fun bytes(n: String) = FakePhone.bytes(n)
 
-    @Before fun chip() {
-        ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MODEL", "SM8750"); ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MANUFACTURER", "QTI")
-        for ((n, c) in listOf("EGL_NO_DISPLAY" to android.opengl.EGLDisplay::class.java, "EGL_NO_CONTEXT" to android.opengl.EGLContext::class.java, "EGL_NO_SURFACE" to android.opengl.EGLSurface::class.java)) // (made by native code on a phone)
-            ReflectionHelpers.setStaticField(android.opengl.EGL14::class.java, n, ReflectionHelpers.callConstructor(c, ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 0L)))
-        GlSaysYes.floatTargets = true; GlSaysYes.finishMs = 0; Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; storage(true)
-        TinyPack.model = { if (it == "realesr-x4v3-640x360-w8a8qat.onnx") bytes("tiny-u8.onnx") else null }
-    }
-    private fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
-    @After fun end() { if (::p.isInitialized) p.stop(); NpuWarm.drop("test over"); println(log.joinToString("\n")) }
+    @Before fun chip() = FakePhone.fresh()
+    private fun storage(room: Boolean) = FakePhone.storage(room)
+    private val pid = android.os.Process.myPid()
+    @After fun end() { org.robolectric.shadows.ShadowProcess.setPid(pid); opened.forEach { FakePhone.over(it) }; println(log.joinToString("\n")) }
 
     private fun open(): SrPipeline {
         p = SrPipeline(RuntimeEnvironment.getApplication(), Surface(SurfaceTexture(1)), { log.add(it) }, out10 = false) { status.add(it) }
-        p.governorOn = false; p.onRunEnd = { runs.add(it) }
+        opened.add(p); p.governorOn = false; p.onRunEnd = { runs.add(it) }
         val ready = AtomicInteger(); p.start { ready.set(1) }
         assertTrue("render thread did not start", until { ready.get() == 1 }); return p
     }
@@ -74,12 +95,7 @@ class PipelineTest {
     }
     /** [ms] of the pipeline's clock (Robolectric's), with real time for its threads to work in between */
     private fun pass(ms: Int) { for (i in 0 until ms / 10) { SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 10); ShadowLooper.idleMainLooper(); Thread.sleep(2) }; Thread.sleep(20) }
-    /** waits for the pipeline's threads; its clock runs at a fifth of the real one, so a slow test machine does not make a slow model */
-    private fun until(done: () -> Boolean): Boolean {
-        val end = System.currentTimeMillis() + 30_000
-        while (System.currentTimeMillis() < end) { SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 1); ShadowLooper.idleMainLooper(); if (done()) return true; Thread.sleep(5) }
-        return done()
-    }
+    private fun until(done: () -> Boolean) = FakePhone.until(done)
     /** a film: the next frame comes 40 ms after the last one was drawn */
     private fun play(frames: Int, each: (Int) -> Unit = {}) { for (i in 0 until frames) { each(i); val n = Screen.swaps.get(); frame(); until { Screen.swaps.get() > n }; pass(40) } }
     private fun swapsAfter(ms: Int = 400, f: () -> Unit): Int { pass(200); val n = Screen.swaps.get(); f(); pass(ms); return Screen.swaps.get() - n }
@@ -125,6 +141,50 @@ class PipelineTest {
         val t = ReflectionHelpers.getField<Thread>(p, "thread"); p.stop(); assertTrue(until { !t.isAlive })
         open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready })
         assertEquals("opened again: $log", 1, CpuNpu.opened.get()); assertTrue(log.any { "kept from the last film" in it })
+    }
+
+    /* ---- the app died inside the NPU's native code: the mark on the disk is all that is left of that film ---- */
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val marks get() = app.getSharedPreferences("npu_guard", 0).all.filterKeys { it.startsWith("mark.") }.values.map { it.toString() }
+    /** this process is gone, for [reason]; the next one has another id, and nothing of the old one runs or is kept */
+    private fun processDies(reason: Int) {
+        val pid = android.os.Process.myPid(); val at = marks.maxOf { it.split("|")[1].toLong() }
+        val info = org.robolectric.shadows.ShadowActivityManager.ApplicationExitInfoBuilder.newBuilder().setProcessName(app.packageName).setPid(pid).setReason(reason).setTimestamp(at + 500).build()
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.ActivityManager::class.java)).addApplicationExitInfo(info)
+        org.robolectric.shadows.ShadowProcess.setPid(pid + 1); CpuNpu.opened.set(0); synchronized(log) { log.clear() }
+    }
+    private fun closed() { val t = ReflectionHelpers.getField<Thread>(p, "thread"); p.stop(); assertTrue(until { !t.isAlive }) }
+
+    @Test fun aModelThatKilledTheAppIsNotOpenedForTheNextFilm() {
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready }); play(5)
+        assertEquals("$marks", 1, marks.size); CpuNpu.saved!!.writeBytes(ByteArray(10))
+        val first = p; processDies(android.app.ApplicationExitInfo.REASON_CRASH_NATIVE)
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().state == SrPolicy.State.STOPPED }); play(16)
+        assertEquals("opened again after it killed the app: $log", 0, CpuNpu.opened.get())
+        assertTrue("the film goes on, and says why: $status", status.last().endsWith("النموذج العصبي موقوف بعد عطل → تحسين GPU"))
+        assertTrue("its compiled copy may be what crashed", !CpuNpu.saved!!.exists()); assertTrue("$marks", marks.isEmpty())
+        assertEquals(listOf("realesr-x4v3-640x360-w8a8qat.onnx"), com.aib.media.ModelGuard.stopped(app))
+        // Settings: the person allows it again
+        com.aib.media.ModelGuard.allow(app); closed(); open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().ready })
+        first.stop()
+    }
+
+    @Test fun aKillForLackOfMemoryStopsNothing() {
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready }); assertEquals(1, marks.size)
+        val first = p; processDies(android.app.ApplicationExitInfo.REASON_LOW_MEMORY)
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().ready })
+        assertEquals(1, CpuNpu.opened.get()); assertEquals(emptyList<String>(), com.aib.media.ModelGuard.stopped(app)); first.stop()
+    }
+
+    /** the mark goes after a second or two of healthy frames, when the film closes before that, and when the model is refused */
+    @Test fun aHealthyModelLeavesNoMark() {
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready }); assertEquals(1, marks.size)
+        play(com.aib.media.ModelGuard.HEALTHY + 1); assertEquals("after healthy frames", emptyList<String>(), marks)
+        closed(); assertEquals("after the run that leaves it at rest", emptyList<String>(), marks)
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready }); assertEquals("the kept model runs too", 1, marks.size)
+        closed(); assertEquals("closed at once", emptyList<String>(), marks)
+        TinyPack.model = { n -> if (n.contains("640x360")) ByteArray(2000) { 7 } else null }
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().state == SrPolicy.State.FAILED }); assertEquals("refused", emptyList<String>(), marks)
     }
 
     @Test fun aFullPhoneStillGetsItsModel() {

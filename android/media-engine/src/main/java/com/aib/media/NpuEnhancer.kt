@@ -62,13 +62,18 @@ class NpuEnhancer(
         var family = ""
         /** The compiled copy's name ([NpuCache.fileName]): what [NpuWarm] keeps the model under when the player closes. */
         var key = ""
+        /** The model file in use, and the mark of its run on the disk until it proved itself ([ModelGuard]; null: it did). */
+        var file = ""; var mark: String? = null; var healthy = 0
         /** 8-bit output: q stands for (q - [outZero]) * [outScale], [outLut] = its RGBA8 value. [outZero] -1: float output. */
         var outScale = 0f; var outZero = -1; var outLut: IntArray? = null
         override val ready get() = state == State.READY && session != null
         override val label get() = Npu.Backend.ofTag(backend)?.label ?: ""
+        /** The process lived through this model's start (or its end): the mark goes. */
+        fun proven() { mark?.let { ModelGuard.end(ctx, it) }; mark = null; healthy = 0 }
         fun close() {
             try { session?.close() } catch (e: Exception) { }; try { inTensor?.close() } catch (e: Exception) { }
             session = null; inTensor = null; inBuf = null; outZero = -1; outLut = null; key = ""; family = ""
+            proven()
         }
     }
 
@@ -130,6 +135,8 @@ class NpuEnhancer(
                 val b = buckets[i]
                 if (st == State.SLOW && b.state == State.IDLE) { b.state = State.SLOW; b.testMs = prof.bestMs(b.width, b.height)!!.toLong(); log("[player] SR ${b.width}x${b.height} skipped: device profile says ${b.testMs}ms per frame") }
             }
+            // a model that killed the app in its native code the last time is not opened again ([load])
+            for (f in ModelGuard.check(ctx)) log("[player] SR $f stopped: the app crashed in native code while it ran")
             env = OrtEnvironment.getEnvironment()
             if (closed) return
             // compiled copies made for another chip (restored from a backup of the other phone), before the chip was in the name,
@@ -161,6 +168,8 @@ class NpuEnhancer(
         for (m in tries) {
             val be = m.backend; val t = be.tag
             val bytes = modelBytes(m.file) ?: continue
+            // and no other model of this size in its place: they run on the same NPU, and this film must play
+            if (m.file in ModelGuard.stopped(ctx)) { log("[player] SR ${b.width}x${b.height} (${m.file}) not opened, it is stopped after a crash: GPU path"); b.state = State.STOPPED; return }
             // compiled for this chip only (Snapdragon 888 and 8 Elite differ); a ladder student has its own name next to x4v3's
             val tag = NpuCache.tag(t, b.width, b.height, Npu.SOC, m.cacheFamily)
             val ctxFile = java.io.File(ctx.filesDir, NpuCache.fileName(tag, bytes)) // named after the model's content: an update gets a new compiled copy
@@ -168,9 +177,11 @@ class NpuEnhancer(
             // meanwhile shows there, and the model is then opened again below
             NpuWarm.take(ctxFile.name)?.let { k ->
                 log("[player] SR ${b.width}x${b.height} session on $t (${m.file}) kept from the last film, ${memory()}")
-                try { if (tryModel(b, k.session, k.inBuf, k.inTensor, k.quant, m, ctxFile.name)) return }
-                catch (x: InterruptedException) { return } catch (x: Throwable) { k.close(); log("[player] SR ${b.width}x${b.height} kept model failed: ${x.message?.take(160)}") }
+                val mark = ModelGuard.begin(ctx, m.file, ctxFile.name)
+                try { if (tryModel(b, k.session, k.inBuf, k.inTensor, k.quant, m, ctxFile.name, mark)) return }
+                catch (x: InterruptedException) { return } catch (x: Throwable) { k.close(); ModelGuard.end(ctx, mark); log("[player] SR ${b.width}x${b.height} kept model failed: ${x.message?.take(160)}") }
             }
+            var mark: String? = null
             try {
                 // the few layers the NPU cannot run (seen on the phone: the float model) run on the CPU instead of failing the whole model
                 // first run compiles the graph for the NPU (slow) and saves it; later runs load the saved one
@@ -185,6 +196,7 @@ class NpuEnhancer(
                     if (closed) return // this player closed while another one was compiling
                     // older compiled copies of this model, and the separate .bin files older app versions wrote
                     ctx.filesDir.listFiles { f -> NpuCache.stale(f.name, tag, ctxFile.name) }?.forEach { it.delete() }
+                    mark = ModelGuard.begin(ctx, m.file, ctxFile.name)
                     val t0 = System.currentTimeMillis()
                     val made = if (ctxFile.exists() && ctxFile.length() > 0)
                         try { e.createSession(ctxFile.absolutePath, opts(false)) } catch (x: Exception) { ctxFile.delete(); e.createSession(bytes, opts(true)) }
@@ -196,9 +208,9 @@ class NpuEnhancer(
                 val quant = try { outQuant(s, bytes) } catch (x: Throwable) { s.close(); throw x }
                 val ib = ByteBuffer.allocateDirect(3 * b.width * b.height * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
                 val tin = try { OnnxTensor.createTensor(e, ib, longArrayOf(1, 3, b.height.toLong(), b.width.toLong())) } catch (x: Throwable) { s.close(); throw x }
-                if (tryModel(b, s, ib, tin, quant, m, ctxFile.name)) return
+                if (tryModel(b, s, ib, tin, quant, m, ctxFile.name, mark!!)) return
             } catch (x: InterruptedException) { return // player closing: keep the compiled copy
-            } catch (x: Throwable) { log("[player] SR ${b.width}x${b.height} on $t failed: ${x.message?.take(200)}"); ctxFile.delete() }
+            } catch (x: Throwable) { mark?.let { ModelGuard.end(ctx, it) }; log("[player] SR ${b.width}x${b.height} on $t failed: ${x.message?.take(200)}"); ctxFile.delete() }
         }
         b.state = State.FAILED
     }
@@ -210,10 +222,11 @@ class NpuEnhancer(
      * Loader thread: the speed test of a loaded model (on the render thread), then the hand-over to [b] (there too). The model is closed
      * unless it is handed over. True: [b] is settled (READY or SLOW) or the player closed; false: the test run threw, so the next model
      * (A16W8, fp16), or a fresh open of a kept one, gets its turn. Throws InterruptedException when the player closes meanwhile.
+     * [mark] ([ModelGuard]) ends with the model here, or goes to [b] with it.
      */
-    private fun tryModel(b: Bucket, s: OrtSession, ib: FloatBuffer, tin: OnnxTensor, quant: Pair<Float, Int>?, m: SrPolicy.ModelFile, key: String): Boolean {
+    private fun tryModel(b: Bucket, s: OrtSession, ib: FloatBuffer, tin: OnnxTensor, quant: Pair<Float, Int>?, m: SrPolicy.ModelFile, key: String, mark: String): Boolean {
         val t = m.backend.tag
-        fun drop() { try { s.close() } catch (x: Exception) { }; try { tin.close() } catch (x: Exception) { } }
+        fun drop() { try { s.close() } catch (x: Exception) { }; try { tin.close() } catch (x: Exception) { }; ModelGuard.end(ctx, mark) }
         if (closed) { drop(); return true } // the player closed while the model was compiling (it used to stay open: NPU memory held until the app died)
         // speed test on the render thread (it owns the shared output buffers): two runs, the first warms the NPU up. Burst asked for
         // explicitly: a model kept from the last film was left on a low power vote (close), and the film's runs keep this one.
@@ -254,7 +267,7 @@ class NpuEnhancer(
         // handed over on the render thread, where close() runs: stored from here, a session could land after close() and stay open
         val handed = render.post {
             if (closed) { drop(); return@post }
-            b.session = s; b.inBuf = ib; b.inTensor = tin; b.backend = t; b.testMs = testMs; b.key = key; b.family = m.family
+            b.session = s; b.inBuf = ib; b.inTensor = tin; b.backend = t; b.testMs = testMs; b.key = key; b.family = m.family; b.file = m.file; b.mark = mark
             b.outScale = quant?.first ?: 0f; b.outZero = quant?.second ?: -1
             b.outLut = quant?.let { (sc, z) -> IntArray(256) { q -> Enhancer.Planes.pixel(q, sc, z) } }
             b.state = State.READY
@@ -328,6 +341,7 @@ class NpuEnhancer(
             else -> bytesToRgba(planeBuf!!, bk.outLut!!, out())
         }
         val t4 = System.nanoTime()
+        if (bk.mark != null && ++bk.healthy >= ModelGuard.HEALTHY) bk.proven()
         lastStages[0] = (t1 - t0) / 1e6; lastStages[1] = (t2 - t1) / 1e6; lastStages[2] = (t3 - t2) / 1e6; lastStages[3] = (t4 - t3) / 1e6
         return handed
     }
@@ -393,6 +407,7 @@ class NpuEnhancer(
             // one last run that leaves the NPU on a low power vote: a kept model must not hold it at burst clocks while no film plays.
             // A model that fails it is not kept
             val s = k.session!!
+            if (k.mark == null) k.mark = ModelGuard.begin(ctx, k.file, k.key) // this run is the NPU's native code too
             val idle = try { OrtSession.RunOptions().use { ro ->
                 ro.addRunConfigEntry(PERF_AFTER, "low_power_saver")
                 s.run(mapOf(s.inputNames.first() to k.inTensor!!), emptySet(), mapOf(s.outputNames.first() to output(k.outZero >= 0)), ro).close()

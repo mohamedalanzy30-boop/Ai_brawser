@@ -41,6 +41,23 @@ class NpuCacheTest {
         assertFalse(NpuCache.stale("device_profile.txt", tag, keep))
     }
 
+    /** A copy holds a graph QNN compiled and ONNX Runtime wrapped: after an upgrade of either it must not be loaded again. */
+    @Test fun anUpgradeOfTheRuntimeGetsANewCompiledCopy() {
+        val m = ByteArray(10); val now = NpuCache.fileName(tag, m); val old = NpuCache.fileName(tag, m, "ort1.28.0-qnn2.51.0")
+        assertEquals("$tag${NpuCache.key(m)}_${Npu.RUNTIME}.onnx", now)
+        assertNotEquals(old, now)
+        for (gone in listOf(old, "$tag${NpuCache.key(m)}.onnx")) { // (the second: how it was named before the runtime was in it)
+            assertTrue(gone, NpuCache.stale(gone, tag, now)); assertTrue(gone, NpuCache.foreign(gone, "SM8750"))
+        }
+    }
+
+    /** [Npu.RUNTIME] is written by hand: it must say what the build file asks for */
+    @Test fun theRuntimeInTheNameIsTheOneThatShips() {
+        val gradle = java.io.File("build.gradle.kts").readText()
+        fun used(module: String) = Regex(Regex.escape(module) + ":([0-9.]+)").find(gradle)!!.groupValues[1]
+        assertEquals("ort${used("com.microsoft.onnxruntime:onnxruntime-android-qnn")}-qnn${used("com.qualcomm.qti:qnn-runtime")}", Npu.RUNTIME)
+    }
+
     /** Plan 3.5: a ladder student next to x4v3 at the same size and backend. Each deleting the other's copy meant a compile every film. */
     @Test fun studentsAndX4v3KeepTheirOwnCopies() {
         val lite = NpuCache.tag("npu-w8a8", 640, 360, "SM8750", "lite"); val liteS = NpuCache.tag("npu-w8a8", 640, 360, "SM8750", "lite_s")
