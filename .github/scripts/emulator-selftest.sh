@@ -63,6 +63,11 @@ if [ "$done" = 1 ]; then
   if grep -qE '^8-bit model output: GPU \(check: 1536 values, max diff [01]\)$' "$REPORT"; then echo "8-bit planes check passed: $(grep '^8-bit model output' "$REPORT")"
   else echo "::error::the 8-bit planes check did not pass on the emulator's GPU: $(grep '^8-bit model output' "$REPORT" || echo 'no line in the report')"; status=1; fi
 fi
+# the filters without AI (FilterStage): the self-test runs each one on this GPU; a refused shader, texture or framebuffer says "off (...)"
+if [ "$done" = 1 ]; then
+  if grep -qE '^filters at 1920x1080, ms per frame: none [0-9.]+ chroma [0-9.]+ .*steady [0-9.]+ all [0-9.]+$' "$REPORT"; then echo "filters check passed: $(grep '^filters at' "$REPORT")"
+  else echo "::error::the filters without AI did not all run on the emulator's GPU: $(grep '^filters at' "$REPORT" || echo 'no line in the report')"; status=1; fi
+fi
 # plan 2.6: Back closes the self-test's player (its report panel is up; PlayerActivity.onDestroy stops the pipeline), which writes the
 # film's line on its render thread: on battery at 77% from start to end, the line must say so
 if [ "$done" = 1 ]; then
@@ -117,6 +122,8 @@ for f in $FRAMES; do
 done
 grep -qE "^page .* inj=tap\+rtc\$" "$G" || wfail "the injection itself did not run in the page: $(grep '^page ' "$G" || echo 'no line')"
 grep -qx "ad blocked" "$G" || wfail "the ad request was not blocked: $(grep '^ad ' "$G" || echo 'no line')"
+# the bar's liquid glass is drawn by a shader this Android has to accept (refused: the app paints plain glass; webtest-guards.png shows it)
+grep -q 'AIBGlass.*shader ready' "$OUT/webtest-guards-logcat.txt" || wfail "the liquid glass shader: $(grep 'AIBGlass' "$OUT/webtest-guards-logcat.txt" | head -n 3 || true)"
 # with the guards left out the same page must see them missing in every frame, or the lines above prove nothing
 for f in $FRAMES; do
   grep -qE "^$f tap=no rtc=no policy=all( |\$)" "$N" || wfail "with the guards left out, $f did not show them missing: $(grep "^$f " "$N" || echo 'no line')"

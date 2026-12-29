@@ -25,7 +25,7 @@ object HostLists {
     }
 
     /** The hosts of a stored list (one per line, as the updater writes it or as bundled in assets): blank lines are skipped, lines are kept as they are. */
-    fun hostSet(lines: Sequence<String>): HashSet<String> = lines.filter { it.isNotBlank() }.toHashSet()
+    fun hostSet(lines: Sequence<String>): Set<String> = HostSet(lines.filter { it.isNotBlank() })
 
     /**
      * Limits of a list update (plan 5.6): one source may send at most [MAX_SOURCE_BYTES], and all sources together at most
@@ -84,7 +84,9 @@ object HostLists {
 
 /** Tracking parameters in links. */
 object UrlCleaner {
-    private val trackingParams = Regex("^(utm_.*|fbclid|gclid|dclid|gbraid|wbraid|msclkid|yclid|mc_eid|mc_cid|igshid|_hsenc|_hsmi|ref_src)$")
+    private val trackingParams = Regex("^(utm_.*|fbclid|gclid|dclid|gbraid|wbraid|msclkid|yclid|mc_eid|mc_cid|igshid|_hsenc|_hsmi|ref_src|" +
+        // the same kind of mark from other ad networks and mailing tools
+        "gad_source|gad_campaignid|srsltid|igsh|ttclid|twclid|li_fat_id|__hssc|__hstc|__hsfp|_openstat|oly_enc_id|oly_anon_id|vero_id|vero_conv|wickedid|rb_clickid|ml_subscriber(_hash)?)$")
 
     /** True for a query parameter name that only tracks the visitor (utm_*, fbclid, gclid...). Case sensitive, as it always was. */
     fun isTrackingParam(name: String): Boolean = trackingParams.matches(name)

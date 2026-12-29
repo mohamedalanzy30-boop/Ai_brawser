@@ -1,4 +1,3 @@
-import android.view.View
 import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.widget.ScrollView
@@ -19,15 +18,13 @@ import org.robolectric.annotation.Config
 @RunWith(org.robolectric.RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = "../../android/app/src/main/AndroidManifest.xml")
 class SheetRoomTest {
-    private fun all(v: View, p: (View) -> Boolean): List<View> =
-        (if (p(v)) listOf(v) else emptyList()) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it), p) } } ?: emptyList())
 
     /** a sheet with [rows] rows of text and the view the dialog's window would measure (the sheet's own column of grabber, title and list) */
     private fun sheet(rows: Int): Triple<android.app.Activity, ViewGroup, ScrollView> {
         val a = App.start().get()
         val s = Ui.sheet(a, "sheet") { col, _ -> repeat(rows) { i -> col.addView(TextView(a).apply { text = "row $i"; textSize = 18f; setPadding(0, 40, 0, 40) }) } }
         val outer = s.dialog.window!!.decorView.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
-        return Triple(a, outer, all(outer) { it is ScrollView }.single() as ScrollView)
+        return Triple(a, outer, App.all(outer) { it is ScrollView }.single() as ScrollView)
     }
     private fun measure(outer: ViewGroup, mode: Int, height: Int) {
         outer.measure(MeasureSpec.makeMeasureSpec(1080, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, mode))

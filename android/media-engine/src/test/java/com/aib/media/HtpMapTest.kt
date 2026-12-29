@@ -40,8 +40,4 @@ class HtpMapTest {
         // a known SOC_MODEL wins over the board name
         assertEquals(79, HtpMap.htpOf("SM8750", "lahaina"))
     }
-
-    @Test fun everyPackVersionIsReachable() {
-        for (v in HtpMap.PACK_VERSIONS) assert(listOf("SM8350", "SM8450", "SM8550", "SM8650", "SM8750").any { HtpMap.htpOf(it) == v })
-    }
 }

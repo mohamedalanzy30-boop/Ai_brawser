@@ -136,13 +136,6 @@ class FrameBridgeStats(private val warmupFrames: Int = 10) {
         /** One-way time page -> native on the synced clock (never below 0: clock error). */
         fun oneWayMs(pageSendMs: Double, nativeRecvMs: Double, sync: Sync) = Math.max(0.0, nativeRecvMs - sync.offsetMs - pageSendMs)
 
-        /** Frame rate from consecutive media times of presented frames (median interval, 5..120 fps), or null. */
-        fun fpsFromMediaTimes(times: List<Double>): Double? {
-            val d = times.zipWithNext { a, b -> b - a }.filter { it > 1.0 / 120 && it < 0.2 }.sorted()
-            if (d.isEmpty()) return null
-            return 1.0 / d[d.size / 2]
-        }
-
         private fun f(x: Double) = String.format(java.util.Locale.US, "%.1f", x)
     }
 }

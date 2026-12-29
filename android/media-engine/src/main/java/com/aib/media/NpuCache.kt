@@ -23,6 +23,10 @@ object NpuCache {
      */
     fun key(model: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(model).take(8).joinToString("") { "%02x".format(it.toInt() and 255) }
 
+    /** Free space a compiled copy is written with. On a full phone ONNX Runtime cannot write it and then refuses the model itself, so the
+     *  neural path was gone until something was deleted; opened without a copy it only compiles again for the next film. */
+    const val ROOM = 64L shl 20
+
     /** The compiled copy of [model] under [tag]. */
     fun fileName(tag: String, model: ByteArray) = "$tag${key(model)}.onnx"
 

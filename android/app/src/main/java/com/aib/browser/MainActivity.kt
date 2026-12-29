@@ -58,16 +58,27 @@ class MainActivity : Activity() {
     internal lateinit var web: WebView
     internal lateinit var tabs: TabManager
     internal lateinit var tabBtn: TextView
-    internal lateinit var starBtn: ImageView
+    internal lateinit var tabsBox: FrameLayout
     /** the bar's buttons exist (only this class can ask a lateinit property: TabActions) */
     internal val tabBtnReady get() = ::tabBtn.isInitialized
-    internal val starBtnReady get() = ::starBtn.isInitialized
     internal lateinit var siteBtn: ImageView
     internal lateinit var refresher: SwipeRefreshLayout
     internal lateinit var content: FrameLayout
     internal lateinit var bottomBar: LinearLayout
     internal lateinit var column: LinearLayout
-    /** Glass look only: the small floating address capsule shown while the bar is tucked away. */
+    /** the page under the bar, the glass over it, and the bar's drops (AddressBar.kt) */
+    internal lateinit var stage: GlassStage
+    internal lateinit var glass: GlassLayer
+    internal lateinit var pillDrop: Drop
+    internal lateinit var aiDrop: Drop
+    internal var sideDrops = emptyList<Drop>()
+    /** the page behind the bar is light: light glass, dark writing */
+    internal var barLite = false
+    internal val pageLook = Runnable { readPageBehindBar() }
+    /** battery saver turned on or off while the browser is up (the quick settings do not pause it): the live glass follows */
+    internal val saverChanged = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = updateGlass() }
+    internal val barGone = Runnable { if (barCollapsed) bottomBar.visibility = View.INVISIBLE }
+    /** the small address capsule shown while the bar is tucked away */
     internal var miniBar: TextView? = null
     internal var barCollapsed = false
     internal var insetBottom = 0
@@ -85,7 +96,7 @@ class MainActivity : Activity() {
     internal lateinit var urlEdit: EditText
     internal lateinit var progress: ProgressBar
     internal lateinit var backBtn: ImageView
-    internal lateinit var fwdBtn: ImageView
+    internal lateinit var reloadBtn: ImageView
     internal lateinit var aiBtn: ImageView
     internal lateinit var clearBtn: ImageView
     internal var customView: View? = null
@@ -127,7 +138,7 @@ class MainActivity : Activity() {
         "enabled" to true, "neural" to true, "tone" to true, "images" to true,
         "autoNative" to true, "gestures" to false, "brightness" to false,
         "adblock" to true, "popups" to true, "blockNotice" to false, "protect" to true, "adult" to false, "dark" to true, "cookies" to true, "noAutoplay" to true,
-        "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false,
+        "gpc" to true, "antiFp" to true, "clearOnExit" to false, "dataSaver" to false, "liveGlass" to true,
         "clearHistoryOnExit" to false, "clearTabsOnExit" to false, "clearResumeOnExit" to false, // «مسح عند الخروج» (ExitClear.kt; clearOnExit: site data)
         "updateCheck" to true // once a day: is a newer `latest` build published? (UpdateCheck.kt; Settings > حول)
     )
@@ -300,7 +311,10 @@ class MainActivity : Activity() {
     internal fun touchedWithin(ms: Long) = android.os.SystemClock.uptimeMillis() - lastTouchAt <= ms
     /** The finger touched the screen at or after [t] (uptime ms). */
     internal fun touchedSince(t: Long) = lastTouchAt >= t
+    /** turned round: the bar has more room or less for the address */
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); if (urlEdit.visibility != View.VISIBLE) showAddress(web.url) }
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        Ui.touched(ev)
         if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN || ev.actionMasked == android.view.MotionEvent.ACTION_UP) lastTouchAt = android.os.SystemClock.uptimeMillis()
         return super.dispatchTouchEvent(ev)
     }
@@ -337,8 +351,9 @@ class MainActivity : Activity() {
     override fun onUserLeaveHint() { super.onUserLeaveHint(); if (android.os.Build.VERSION.SDK_INT < 31 && videoPlaying) enterPip() }
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, newConfig)
-        bottomBar.visibility = if (inPip || barCollapsed) View.GONE else View.VISIBLE
-        miniBar?.visibility = if (!inPip && barCollapsed) View.VISIBLE else View.GONE
+        bottomBar.visibility = if (inPip || barCollapsed) View.INVISIBLE else View.VISIBLE
+        miniBar?.visibility = if (!inPip && barCollapsed) View.VISIBLE else View.INVISIBLE
+        glass.visibility = if (inPip) View.INVISIBLE else View.VISIBLE; updateGlass()
         if (inPip) content.setPadding(0, 0, 0, 0) else content.requestApplyInsets()
         web.evaluateJavascript("window.__aibPip&&window.__aibPip($inPip)", null)
     }
@@ -505,7 +520,10 @@ class MainActivity : Activity() {
         if (exitPending && on("clearTabsOnExit")) forgetTabs()
         tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private).also { fileAccessFor(it, t.url) } }, ::disposeWebView, ::addLog)
         tabs.limit = liveTabLimit()
-        tabs.load(prefs.getString("sessUrl", null))
+        val cur = if (tabs.load(prefs.getString("sessUrl", null))) tabs.list.cur() else null
+        // the saved session is another tab's page, or an older one than this tab's own
+        if (cur != null && tabs.settle(prefs.getLong("sessTab", cur.id), sessFile))
+            prefs.edit().putLong("sessTab", cur.id).putString("sessUrl", cur.url.ifEmpty { null }).remove("sessSeek").apply()
         web = tabs.open(tabs.list.cur()!!, restore = false).first
         // the pages sit in one frame inside the pull-to-refresh layout, so switching tabs swaps only the WebView in it
         pages = FrameLayout(this).apply { addView(web, FrameLayout.LayoutParams(-1, -1)) }
@@ -517,7 +535,8 @@ class MainActivity : Activity() {
             setOnChildScrollUpCallback { _, _ -> web.scrollY > 0 || customView != null || !pullOk }
         }
         column.addView(refresher, LinearLayout.LayoutParams(-1, 0, 1f))
-        content.addView(column, FrameLayout.LayoutParams(-1, -1))
+        stage = GlassStage(this).apply { addView(column, FrameLayout.LayoutParams(-1, -1)) }
+        content.addView(stage, FrameLayout.LayoutParams(-1, -1))
         bottomBar = buildBottomBar()
         attachBar()
         proxy.updateIndicator()
@@ -549,7 +568,7 @@ class MainActivity : Activity() {
             val l = link ?: early
             when {
                 webTest != 0 -> go(webTestUrl)
-                restore != null -> go(restore) // renderer crash: reload that page (crash-loop guard picks the start page)
+                restore != null -> openAddress(restore) // (a saved page opens as its file) renderer crash: reload that page (crash-loop guard picks the start page)
                 l != null -> openLinkAtStart(l)
                 safe -> openLinkAtStart(StartPage.URL)
                 !restoreSession() -> go(StartPage.URL)
@@ -593,7 +612,11 @@ class MainActivity : Activity() {
     internal var tabsSheet: Ui.Sheet? = null
     /** [private]: a private tab's page (its own WebView profile, set before anything else is done with the WebView) */
     private fun newWebView(private: Boolean = false): WebView = WebView(this).also { if (private) privateTabs.attach(it) }.apply { setBackgroundColor(Ui.BG) }.also { setupWebView(it); proxy.registerGuard(it); registerScript(it) }
+    /** A pop-up's window ends here: its scripts come off first. Removing one from a destroyed WebView (the next proxy switch
+     *  did) crashes the app in native code, which no catch can stop. */
+    internal fun destroyPopup(w: WebView) { proxy.dropGuard(w); privateTabs.drop(w); w.destroy() }
     private fun disposeWebView(w: WebView) {
+        frameBridge?.takeIf { it.web === w }?.cancel() // (it has a script on this view too)
         proxy.dropGuard(w); privateTabs.drop(w)
         scriptHandlers.remove(w)?.let { try { it.remove() } catch (e: Exception) { } }
         mediaByView.remove(w); subsByView.remove(w); upgradedUrl.remove(w); afterError.remove(w); mediaAt.remove(w); docStartAt.remove(w); suspectAt.remove(w)
@@ -657,6 +680,7 @@ class MainActivity : Activity() {
         var run = 0
         w.setOnScrollChangeListener { _, _, y, _, oy ->
             if (miniBar == null || w !== web) return@setOnScrollChangeListener
+            lookAtPage()
             val dy = y - oy
             run = if ((dy > 0) == (run > 0)) run + dy else dy
             if (y <= 0 || run < -dp(40)) setBarCollapsed(false) else if (run > dp(56) && y > dp(120)) setBarCollapsed(true)
@@ -701,7 +725,7 @@ class MainActivity : Activity() {
         applySite(w, null)
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         w.addJavascriptInterface(Bridge(this, w), "AIBNative")
-        w.setDownloadListener { url, ua, disposition, mime, _ -> download(url, ua, disposition, mime, isPrivate(w)) }
+        w.setDownloadListener { url, ua, disposition, mime, _ -> download(url, ua, disposition, mime, isPrivate(w), w) }
         w.webChromeClient = PageChrome(this, w)
         w.webViewClient = PageClient(this)
     }
@@ -762,22 +786,18 @@ class MainActivity : Activity() {
     }
 
     internal fun go(input: String) {
-        val t = input.trim()
+        val t = AddressText.clean(input)
         if (t.isEmpty()) return
-        val url = when {
-            t.startsWith("http://") || t.startsWith("https://") -> t
-            // typed without a scheme ("neverssl.com", "192.168.1.1"): with protection on it is upgraded in load() like any http
-            // address, so a site without working https still opens (http fallback); without it, https as before
-            t.contains(".") && !t.contains(" ") -> if (on("protect")) "http://$t" else "https://$t"
-            else -> engineSearch[engine()] + java.net.URLEncoder.encode(t, "UTF-8")
-        }
-        load(url)
+        // typed without a scheme ("neverssl.com", "192.168.1.1"): with protection on it is upgraded in load() like any http
+        // address, so a site without working https still opens (http fallback); without it, https as before
+        load(AddressText.address(t, if (on("protect")) "http" else "https") ?: (engineSearch[engine()] + java.net.URLEncoder.encode(t, "UTF-8")))
     }
 
     internal fun exitFullscreen() {
         customView?.let { content.removeView(it) }
         customView = null
         customCallback?.onCustomViewHidden(); customCallback = null
+        updateGlass()
         Ui.immersive(window, false)
         window.attributes = window.attributes.also { it.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -862,7 +882,7 @@ class MainActivity : Activity() {
         try {
             val b = Bundle(); if (web.saveState(b) == null) return
             val p = android.os.Parcel.obtain(); try { b.writeToParcel(p, 0); sessFile.writeBytes(p.marshall()) } finally { p.recycle() }
-            val e = prefs.edit().putString("sessUrl", web.url)
+            val e = prefs.edit().putString("sessUrl", web.url).putLong("sessTab", tabs.list.cur()!!.id)
             if (sessPage != null && sessPage == web.url && sessPos > 0) e.putString("sessSeek", "${sessPos}|$sessPage") else e.remove("sessSeek")
             e.apply()
         } catch (x: Exception) { addLog("[AIB] session save failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "حفظ الجلسة", ActionLog.describe(x)) }
@@ -915,7 +935,7 @@ class MainActivity : Activity() {
         val line = "trim level $level: free ${mi.availMem shr 20} of ${mi.totalMem shr 20} MB (low=${mi.lowMemory}), live pages $before -> ${tabs.liveViews().size}, ${if (resumed) "on screen" else "in background"}"
         addLog("[AIB] $line"); ExitReport.noteMemory(line)
     }
-    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this; playerOpen() } // (playerOpen: a film closed without a result frees the player here) // (two browser screens: the one in front)
+    override fun onResume() { super.onResume(); resumed = true; Workers.screen = this; playerOpen(); updateGlass(); lookAtPage() } // (playerOpen: a film closed without a result frees the player here) // (two browser screens: the one in front)
     override fun onPause() { resumed = false; pausedAt = android.os.SystemClock.elapsedRealtime(); ui.removeCallbacks(captureLater); captureThumb(); super.onPause() } // the page as it was left
     override fun onStop() { ui.removeCallbacks(updateTask); saveSession(); saveBlocked(); android.webkit.CookieManager.getInstance().flush();
          if (exitClearOn() && !isChangingConfigurations) prefs.edit().putBoolean("clearPending", true).apply(); super.onStop(); if (!isInPictureInPictureMode && (nativeOpen || !videoPlaying)) { web.onPause(); web.pauseTimers() } }
@@ -938,5 +958,5 @@ class MainActivity : Activity() {
     /** This copy finished in onCreate (launcher icon over a task a link started): nothing was set up, so nothing to clear or close. */
     private var steppedAside = false
 
-    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; try { wipePrivate() } catch (e: Exception) { }; super.onDestroy() } // (private tabs end with their screen: what their sites stored goes now)
+    override fun onDestroy() { if (steppedAside) { super.onDestroy(); return }; Workers.stop(this); try { unregisterReceiver(saverChanged) } catch (e: Exception) { }; downloadsReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) { } }; downloadsReceiver = null; frameBridge?.cancel(); if (isFinishing && !isChangingConfigurations && exitClearOn()) try { if (on("clearTabsOnExit")) forgetTabs(); clearExitData() } catch (e: Exception) { }; ui.removeCallbacksAndMessages(null); proxy.end(); try { tabs.destroyAll() } catch (e: Exception) { }; try { wipePrivate() } catch (e: Exception) { }; super.onDestroy() } // (private tabs end with their screen: what their sites stored goes now)
 }

@@ -23,7 +23,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import java.io.File
 import java.net.Authenticator
 import java.net.ProxySelector
 import java.util.concurrent.CountDownLatch
@@ -47,7 +46,7 @@ class WorkersTest {
     @Before fun fresh() {
         WorkerStub.client = null
         SitePolicyStore.save(app, SitePolicies()) // (site rules are cached across tests: none from before, none left after)
-        File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete()
+        App.forgetTabs()
         app.getSharedPreferences("enhance", 0).edit().clear().putBoolean("welcomed", true).commit()
     }
     @After fun done() {

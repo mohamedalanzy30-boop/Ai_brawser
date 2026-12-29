@@ -66,6 +66,6 @@ class DeviceProfileTest {
         assertEquals("640×360  AI مطفأ", SrPolicy.statusText(640, 360, false, null, null, "", false, 0.0, note = Governor.NOTE_HOT))
         assertEquals("1280×720  ${Governor.NOTE_HOT}", SrPolicy.statusText(1280, 720, true, null, null, "", false, 0.0, note = Governor.NOTE_HOT))
         assertEquals("1920×1080  مصدر عالي الدقة → تحسين GPU", SrPolicy.statusText(1920, 1080, true, null, null, "", false, 0.0, note = Governor.NOTE_HOT))
-        assertEquals("640×360  مصدر عالي الدقة → تحسين GPU", SrPolicy.statusText(640, 360, true, null, null, "", false, 0.0))
+        assertEquals("640×360  العصبي غير متاح لهذا الحجم → تحسين GPU", SrPolicy.statusText(640, 360, true, null, null, "", false, 0.0))
     }
 }

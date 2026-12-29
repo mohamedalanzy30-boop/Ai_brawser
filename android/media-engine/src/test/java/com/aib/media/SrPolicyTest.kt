@@ -191,6 +191,15 @@ class SrPolicyTest {
         assertEquals(6, dropped) // the 6th frame over budget starts the clock, the next one (over 4x the budget) drops it
     }
 
+    /** A 480p film with only the 640x360 model on the phone (the normal APK): every size that fits failed to load, 640x360 is too small. */
+    @Test fun smallFilmWithoutAModelIsNotCalledHighResolution() {
+        val states = SrPolicy.SIZES.map { (w, _) -> if (w == 640) State.IDLE else State.FAILED }
+        assertEquals(-1, SrPolicy.pick(SrPolicy.SIZES, states, 854f, 480f))
+        assertEquals("854×480  العصبي غير متاح لهذا الحجم → تحسين GPU", SrPolicy.statusText(854, 480, true, null, null, "", false, 0.0))
+        // a wide 720p film is still high resolution, though it has fewer than 720 rows
+        assertEquals("1280×534  مصدر عالي الدقة → تحسين GPU", SrPolicy.statusText(1280, 534, true, null, null, "", false, 0.0))
+    }
+
     @Test fun statusLines() {
         assertEquals("640×360  AI مطفأ", SrPolicy.statusText(640, 360, false, null, null, "", false, 0.0))
         assertEquals("1920×1080  مصدر عالي الدقة → تحسين GPU", SrPolicy.statusText(1920, 1080, true, null, null, "", false, 0.0))

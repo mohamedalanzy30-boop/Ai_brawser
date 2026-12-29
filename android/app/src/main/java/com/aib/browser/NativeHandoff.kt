@@ -41,7 +41,7 @@ internal fun MainActivity.noteMedia(view: WebView, req: WebResourceRequest) {
     if (!hls && !dash && !mediaExt.containsMatchIn(path)) return
     mediaAt[view] = android.os.SystemClock.uptimeMillis() // (the click-hijack guard asks whether the page it is on has loaded a film: TapGate.kt)
     val s = u.toString()
-    if (media.none { it.url == s }) { media.add(Media(s, req.requestHeaders["Referer"], hls, dash)); while (media.size > 30) media.removeAt(0) }
+    if (media.none { it.url == s }) { if (media.isEmpty()) ui.post { if (view === web) filmFound() }; media.add(Media(s, req.requestHeaders["Referer"], hls, dash)); while (media.size > 30) media.removeAt(0) }
 }
 
 /** The page's bridge may open the native player only while the browser is in front (Android may drop a start from the
@@ -149,9 +149,16 @@ internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
         .putExtra("url", m.url).putExtra("hls", m.hls).putExtra("dash", m.dash).putExtra("referer", m.referer ?: originOf(page) ?: "")
         .putExtra("ua", web.settings.userAgentString)
         .putExtra("pos", pos).putExtra("title", web.title ?: "").putExtra("page", page)
-        .putExtra(PlayerActivity.EXTRA_PRIVATE, isPrivate(web))
+        .putExtra(PlayerActivity.EXTRA_PRIVATE, isPrivate(web)).putExtra(PlayerActivity.EXTRA_ENHANCE, enhanceFor(pageHost))
         .putExtra(PlayerActivity.EXTRA_LAUNCH, OpenPlayers.launch(android.os.SystemClock.elapsedRealtime()))
-        .putExtra(PlayerActivity.EXTRA_DATA_SAVER, on("dataSaver") && MediaGlue.realtime360(this)), PLAYER_REQ)
+        .putExtra(PlayerActivity.EXTRA_DATA_SAVER, on("dataSaver") && MediaGlue.realtime360(this)), PLAYER_REQ, growFromTouch())
+}
+
+/** The player's screen grows out of the place that was touched («AI ▶», a row of the menu); opened by itself: Android's own way in. */
+private fun MainActivity.growFromTouch(): android.os.Bundle? {
+    val at = Ui.lastTouch() ?: return null
+    val o = IntArray(2).also { content.getLocationOnScreen(it) }
+    return android.app.ActivityOptions.makeScaleUpAnimation(content, at.x.toInt() - o[0], at.y.toInt() - o[1], 0, 0).toBundle()
 }
 
 /** java.net (the native player, its subtitles and playlist probes) sends the cookies of [w]'s profile: a private tab's own, or the browser's. */

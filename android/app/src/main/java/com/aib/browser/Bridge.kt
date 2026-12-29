@@ -37,7 +37,7 @@ class Bridge(private val a: MainActivity, private val owner: WebView) {
         if (!ours(nonce) || !front()) return
         a.videoPlaying = playing; if (playing) a.playingAt = android.os.SystemClock.uptimeMillis()
         if (w > 0 && h > 0) { val r = w.toDouble() / h; a.videoAspect = if (r > 2.39) android.util.Rational(239, 100) else if (r < 0.42) android.util.Rational(42, 100) else android.util.Rational(w, h) }
-        a.ui.post { a.keepScreenOn(playing); a.updatePipParams(); if (playing) a.setBarCollapsed(true) } // the bar steps aside for the film
+        a.ui.post { a.keepScreenOn(playing); a.updatePipParams(); a.updateGlass(); if (playing) a.setBarCollapsed(true) } // the bar steps aside for the film
     }
     /*
      * assets/tapguard.js, the three calls below: from the tab on screen only. The script reports what it saw on TRUSTED events (a real finger,

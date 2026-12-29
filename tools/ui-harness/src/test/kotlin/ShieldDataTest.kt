@@ -29,6 +29,8 @@ class ShieldDataTest {
         assertEquals("https://e.com/s?q=a+b%20c", clean("https://e.com/s?q=a+b%20c&utm_x=1"))
         assertEquals("encoded names count too", "https://e.com/s?q=1", clean("https://e.com/s?q=1&utm%5Fsource=x"))
         assertEquals("https://e.com/s?a&b=", clean("https://e.com/s?a&fbclid&b="))
+        assertEquals("https://e.com/reel/1/", clean("https://e.com/reel/1/?igsh=abc%3D%3D"))
+        assertEquals("https://e.com/p?variant=2", clean("https://e.com/p?variant=2&srsltid=x&gad_source=1&ttclid=y"))
     }
 
     @Test fun resumeKeepsRealMoviesOnly() {

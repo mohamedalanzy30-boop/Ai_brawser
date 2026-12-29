@@ -1,7 +1,6 @@
 package com.aib.browser
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -57,6 +56,12 @@ object MediaGlue {
     /** The device profile as saved (chip, NPU version, measured model times), for the phone report. */
     fun profileText(ctx: Context): String = try { DeviceProfiles.current(ctx).encode().trimEnd() } catch (e: Throwable) { "device profile: $e" }
 
+    /** The player's filters without AI as the person set them ([VideoFx]). */
+    fun filters(p: android.content.SharedPreferences): com.aib.media.Filters {
+        fun on(i: Int) = VideoFx.has(p, i)
+        return com.aib.media.Filters(chroma = on(0), deband = on(1), deinterlace = on(2), deflicker = on(3), local = on(4), dehaze = on(5), grain = on(6), fusion = on(7), smooth = on(8), steady = on(9))
+    }
+
     /** Settings: player mode + «المعالج العصبي» (device profile, NPU pack in builds made with -Ppacks=true). */
     fun settings(a: Activity, col: LinearLayout) {
         val prefs = a.getSharedPreferences("enhance", Context.MODE_PRIVATE)
@@ -80,7 +85,7 @@ object MediaGlue {
     private fun mb(b: Long) = "%.0f MB".format(java.util.Locale.US, b / 1048576.0)
 
     private fun showProfile(a: Activity) {
-        AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("قدرات الجهاز").setMessage(DeviceProfiles.current(a).summary())
+        Ui.Alert(a).setTitle("قدرات الجهاز").setMessage(DeviceProfiles.current(a).summary())
             .setNegativeButton("إعادة قياس العصبي") { _, _ -> DeviceProfiles.resetNeural(a); Toast.makeText(a, "سيُقاس كل حجم من جديد عند تشغيل فيلم", Toast.LENGTH_SHORT).show() }
             .setPositiveButton("تم", null).show()
     }
@@ -103,7 +108,7 @@ object MediaGlue {
     private fun metered(a: Context) = try { (a.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered } catch (e: Exception) { true }
 
     private fun showPack(a: Activity, p: PackCatalog.Pack) {
-        val b = AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(if (p.modelsOnly) packName(p) else "حزمة المعالج العصبي V${p.htp}")
+        val b = Ui.Alert(a).setTitle(if (p.modelsOnly) packName(p) else "حزمة المعالج العصبي V${p.htp}")
         when {
             Packs.installed(a, p.htp) != null -> b.setMessage("مثبتة (${mb(p.size)}). " +
                     if (p.modelsOnly) "المشغّل يرفع بها دقة الفيديو الأكبر من 360p على المعالج العصبي." else "المشغّل يرفع الدقة بها على المعالج العصبي.")

@@ -33,10 +33,10 @@ internal class PageChrome(private val a: MainActivity, private val owner: WebVie
     override fun onProgressChanged(view: WebView, p: Int) {
         if (view !== a.web) return // a background tab loading
         a.progress.progress = p; a.progress.visibility = if (p in 1..99) View.VISIBLE else View.GONE
-        if (p == 100) a.refresher.isRefreshing = false
+        if (p == 100) { a.refresher.isRefreshing = false; a.lookAtPage() }
     }
     override fun onShowCustomView(view: View, cb: CustomViewCallback) { // fullscreen video
-        a.customView = view; a.customCallback = cb
+        a.customView = view; a.customCallback = cb; a.updateGlass()
         a.content.addView(view, FrameLayout.LayoutParams(-1, -1))
         a.content.setPadding(0, 0, 0, 0)
         Ui.immersive(a.window, true)
@@ -105,26 +105,26 @@ internal class PageChrome(private val a: MainActivity, private val owner: WebVie
                     scheme != "http" && scheme != "https" -> {
                         if (link != null && scheme != null && scheme !in webSchemes) a.openInApp(u, view, gesture = true)
                         else { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up ($scheme:)") }
-                        a.ui.post { v.destroy() }; true
+                        a.ui.post { a.destroyPopup(v) }; true
                     }
                     host in authHosts -> { a.applySite(pw, host); a.showPopup(pw); false } // (from here the sign-in window's own client: showPopup)
-                    a.isAd(host) || a.isAdult(host) -> { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up -> $host"); a.ui.post { v.destroy() }; true }
+                    a.isAd(host) || a.isAdult(host) -> { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up -> $host"); a.ui.post { a.destroyPopup(v) }; true }
                     // target=_blank: a new tab, as in Chrome. Not to another site from a page with a video: movie sites lay a
                     // transparent target=_blank ad link over the player, so a tap on the film "taps" the ad (blocked below, «فتح» offered)
-                    link != null && !(strict && a.site(host) != a.site(a.tabHost(view)) && a.hasVideo(view)) -> { a.ui.post { v.destroy(); if (view === a.web) a.newTab(u) else a.load(u, view) }; true }
+                    link != null && !(strict && a.site(host) != a.site(a.tabHost(view)) && a.hasVideo(view)) -> { a.ui.post { a.destroyPopup(v); if (view === a.web) a.newTab(u) else a.load(u, view) }; true }
                     strict && a.site(host) != a.site(a.tabHost(view)) -> {
                         // not an ad host: the person may have wanted it (Chrome's "pop-up blocked" bar): «حُظر انتقال إلى host» with «فتح»
-                        a.ui.post { v.destroy(); if (u.startsWith("http")) a.blockedNav(view, u, "pop-up", AllowThen.NEW_TAB) else { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up -> $host") } }
+                        a.ui.post { a.destroyPopup(v); if (u.startsWith("http")) a.blockedNav(view, u, "pop-up", AllowThen.NEW_TAB) else { a.popupsBlocked++; a.addLog("[AIB] blocked pop-up -> $host") } }
                         true
                     }
-                    else -> { a.load(u, view); if (link == null && strict) a.markChain(view); a.ui.post { v.destroy() }; true } // (a window nobody tapped a link for that loads into the tab: its redirects are judged hop by hop)
+                    else -> { a.load(u, view); if (link == null && strict) a.markChain(view); a.ui.post { a.destroyPopup(v) }; true } // (a window nobody tapped a link for that loads into the tab: its redirects are judged hop by hop)
                 }
             }
             // without this a crash of the pop-up's page engine closes the whole browser
-            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { a.addLog("[CRASH] pop-up renderer gone"); a.ui.post { v.destroy() }; return true }
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { a.addLog("[CRASH] pop-up renderer gone"); a.ui.post { a.destroyPopup(v) }; return true }
         }
         // a window that never goes anywhere (about:blank pop-unders) is not kept alive
-        a.ui.postDelayed({ if (!decided) { decided = true; a.addLog("[AIB] closed an empty pop-up"); pw.destroy() } }, 15_000)
+        a.ui.postDelayed({ if (!decided) { decided = true; a.addLog("[AIB] closed an empty pop-up"); a.destroyPopup(pw) } }, 15_000)
         (resultMsg.obj as WebView.WebViewTransport).webView = pw
         resultMsg.sendToTarget()
         return true
@@ -214,7 +214,7 @@ internal fun MainActivity.showPopup(pw: WebView) {
             ActionLog.problem(ActionLog.Kind.CRASH, "تسجيل الدخول", "محرك صفحة تسجيل الدخول توقف، أُغلقت النافذة"); ui.post { if (dlg.isShowing) dlg.dismiss() }; return true
         }
     }
-    dlg.setOnDismissListener { pw.destroy() }
+    dlg.setOnDismissListener { destroyPopup(pw) }
     // back steps back inside the sign-in pages first, then closes
     if (android.os.Build.VERSION.SDK_INT >= 33)
         dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { if (pw.canGoBack()) historyGo(-1, pw) else dlg.dismiss() }
