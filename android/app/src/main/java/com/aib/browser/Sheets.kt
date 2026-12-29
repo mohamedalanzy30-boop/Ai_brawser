@@ -285,14 +285,14 @@ internal fun MainActivity.isSavedPage(url: String?): Boolean {
  *  (back and forward, a tab or session put back) and again when each page starts (PageClient). */
 internal fun MainActivity.fileAccessFor(w: WebView, url: String?) { w.settings.allowFileAccess = isSavedPage(url) }
 
-/** An address to load in the page on screen: a saved page opens as a file, any other file: address is never loaded (it would
- *  become "http://file:///…"); the rest as typed (go). */
+/** An address to load again in the page on screen: a saved page opens as a file, a web page as ever. Any other (a file elsewhere,
+ *  blob:, data:, about:) can not be opened again and is not something to search for: the start page. */
 internal fun MainActivity.openAddress(url: String) {
     fileAccessFor(web, url)
     when {
         isSavedPage(url) -> web.loadUrl(url)
-        url.startsWith("file:", true) -> go(StartPage.URL)
-        else -> go(url)
+        url.startsWith("http://", true) || url.startsWith("https://", true) -> go(url)
+        else -> go(StartPage.URL)
     }
 }
 

@@ -7,6 +7,7 @@ import com.aib.browser.PrivateTabs
 import com.aib.browser.TabManager
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,12 +93,47 @@ class SessionTest {
         assertEquals("https://b.example/", shown(App.web(again)))
     }
 
-    /** the page engine died on a saved page: it opens again as that file, not as words searched for */
-    @Test fun aSavedPageComesBackAsItsFileAfterARendererCrash() {
-        val f = File(app.filesDir, "saved/page.mht").apply { parentFile!!.mkdirs(); writeText("x") }
-        val url = android.net.Uri.fromFile(f).toString()
-        prefs.edit().putString("restoreUrl", url).commit()
-        val a = App.start(scripts = true).get()
-        assertEquals(url, shadowOf(App.web(a)).lastLoadedUrl)
+    // --- the same with the saved files' times: the newer page of a tab is the one kept ---
+    private val one = "https://one.example/"; private val two = "https://two.example/"; private val later = "https://one.example/later"
+
+    /** the person opens [url] in the tab on screen, and it loads */
+    private fun open(a: MainActivity, url: String) { App.call(a, "load", url, App.web(a), true); shadowOf(App.web(a)).webViewClient.onPageFinished(App.web(a), url); ShadowLooper.idleMainLooper() }
+    /** saved files are compared by their times: on a phone minutes lie between them */
+    private fun timePasses() = Thread.sleep(20)
+    private fun shown(a: MainActivity) = App.web(a).let { w: WebView -> w.url ?: shadowOf(w).lastLoadedUrl }
+
+    @Test fun closedAfterATabSwitchEveryTabKeepsItsOwnPage() {
+        val ctl = App.start(scripts = true); val a = ctl.get()
+        open(a, one)
+        ctl.pause().stop(); timePasses(); ctl.restart().resume() // another app and back
+        App.call(a, "newTab", two, true, false); open(a, two)
+        // the app dies while it is in use (a crash, no memory): no onStop
+        val b = App.start(scripts = true).get()
+        assertEquals("the tab on screen opens its own page", two, shown(b))
+        assertEquals(listOf(one, two), tabs(b).list.tabs.map { it.url })
+        App.call(b, "switchTab", tabs(b).list.tabs[0].id)
+        assertEquals("and the first tab still has its page", one, shown(b))
+    }
+
+    @Test fun closedWithAPrivateTabOnScreenTheTabBeforeItKeepsItsLatestPage() {
+        val ctl = App.start(scripts = true); val a = ctl.get()
+        open(a, one)
+        ctl.pause().stop(); timePasses(); ctl.restart().resume()
+        open(a, later)
+        App.call(a, "newPrivateTab"); assertTrue(tabs(a).list.cur()!!.private)
+        ctl.pause().stop().destroy()
+        ProfileStub.newProcess(); PrivateTabs.loaded.clear()
+        val b = App.start(scripts = true).get()
+        assertEquals("the page it was on, not the one it had the time before", later, shown(b))
+        assertEquals(listOf(later), tabs(b).list.tabs.map { it.url })
+    }
+
+    /** the usual way: nothing changes, the page comes back from session.bin */
+    @Test fun leftTheUsualWayThePageComesBack() {
+        val ctl = App.start(scripts = true); val a = ctl.get()
+        open(a, one); App.call(a, "newTab", two, true, false); open(a, two)
+        ctl.pause().stop().destroy()
+        val b = App.start(scripts = true).get()
+        assertEquals(two, shown(b)); assertEquals(listOf(one, two), tabs(b).list.tabs.map { it.url })
     }
 }

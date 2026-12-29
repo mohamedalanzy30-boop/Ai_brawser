@@ -59,7 +59,7 @@ class PrivateTabsTest {
         // as in WebView: a profile cannot be deleted while one of its WebViews is not destroyed
         ProfileStub.inUse = { n -> ProfileStub.byView.entries.any { it.value == n && !shadowOf(it.key).wasDestroyCalled() } }
         PrivateTabs.loaded.clear()
-        File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete()
+        App.forgetTabs()
         prefs.edit().clear().putBoolean("welcomed", true).commit(); app.getSharedPreferences("resume", 0).edit().clear().commit()
     }
     @After fun done() { WebViewFeature.supported -= listOf(WebViewFeature.MULTI_PROFILE, WebViewFeature.DELETE_BROWSING_DATA); ProfileStub.reset(); PrivateTabs.loaded.clear(); WebViewCookies.private = null }

@@ -41,6 +41,17 @@ class HistoryTest {
         assertEquals(listOf("https://a.example/" to 2, "https://b.example/" to 1), h.pages().map { it.url to it.visits })
     }
 
+    /** the page visited last, opened again another day: a visit of today, and its site stays among the most visited */
+    @Test fun theLatestPageVisitedAgainLaterIsANewVisit() {
+        val h = saved(Saved("https://daily.example/", "Daily", 40 * 24 * 60, 5))
+        h.record("https://daily.example/", "Daily", noAds)
+        assertTrue("of today", System.currentTimeMillis() - h.pages()[0].time < 60_000)
+        assertEquals(6, h.pages()[0].visits)
+        assertEquals(listOf("https://daily.example/"), h.topSites(8).map { it.url })
+        h.record("https://daily.example/", "Daily news", noAds) // the same visit: only its title came later
+        assertEquals("Daily news" to 6, h.pages()[0].let { it.title to it.visits })
+    }
+
     /** search pages and players that rewrite their address: the same title on the same site within 10 minutes is one entry */
     @Test fun theSameTitleOnTheSameSiteWithinTenMinutesIsOneEntry() {
         val h = saved(Saved("https://s.example/search?q=old", "Search", 11))

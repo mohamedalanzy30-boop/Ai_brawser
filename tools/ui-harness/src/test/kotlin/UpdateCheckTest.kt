@@ -213,7 +213,7 @@ class UpdateCheckTest {
         val repoExpr = Regex("""\n\s+REPO: (\$\{\{.*}})""").find(step)!!.groupValues[1]
         val built = Regex("""ORG_GRADLE_PROJECT_releaseRepo: (\$\{\{.*}})""").find(yml)!!.groupValues[1]
         assertEquals(repoExpr, built)
-        assertEquals("the latest tag", "\${{ github.ref == 'refs/heads/main' && 'latest' || 'preview' }}", Regex("""\n\s+TAG: (\$\{\{.*}})""").find(step)!!.groupValues[1])
+        assertEquals("the latest tag", "\${{ github.ref == 'refs/heads/main' && 'latest' || startsWith(github.ref, 'refs/heads/claude/trial-') && 'trial' || 'preview' }}", Regex("""\n\s+TAG: (\$\{\{.*}})""").find(step)!!.groupValues[1])
         val gradle = File(System.getProperty("repo"), "android/app/build.gradle.kts").readText()
         assertTrue(gradle.contains("?: \"mohamedalanzy30-boop/Ai_brawser\"") && gradle.contains("buildConfigField(\"String\", \"RELEASE_REPO\""))
         assertEquals("https://github.com/mohamedalanzy30-boop/Ai_brawser/releases/tag/latest", UpdateCheck.PAGE)
@@ -312,11 +312,7 @@ class UpdateCheckTest {
         val t = App.texts(ShadowDialog.getLatestDialog().window!!.decorView)
         return t.subList(t.indexOf("حول"), t.size)
     }
-    private fun tapRow(title: String) {
-        fun find(v: View): View? = if (v.isClickable && v is ViewGroup && App.texts(v).firstOrNull() == title) v
-            else if (v is ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) } else null
-        find(ShadowDialog.getLatestDialog().window!!.decorView)!!.performClick(); ShadowLooper.idleMainLooper()
-    }
+    private fun tapRow(title: String) { App.row(title)!!.performClick(); ShadowLooper.idleMainLooper() }
 
     @Test fun aboutShowsTheNewerBuildAndTheSwitch() {
         val a = start()

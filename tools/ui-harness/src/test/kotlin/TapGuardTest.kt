@@ -226,9 +226,7 @@ class TapGuardTest {
 
     @Test fun theKnownSignInHostsMovedFromTheChromeAreStillThere() {
         for (h in listOf("accounts.google.com", "appleid.apple.com", "github.com", "login.microsoftonline.com")) assertTrue(h, h in TapGuard.AUTH_HOSTS)
-        assertTrue(TapGuard.signIn("https://github.com/login/oauth", "github.com"))
-        assertFalse(TapGuard.signIn("https://rotating-ads-4821.example/click", "rotating-ads-4821.example"))
-        assertFalse("the path never counts", TapGuard.signIn("https://rotating-ads-4821.example/oauth/authorize?client_id=1", "rotating-ads-4821.example"))
+        assertTrue(TapGuard.signInHost("github.com")); assertFalse(TapGuard.signInHost("rotating-ads-4821.example"))
         assertTrue(TapGuard.signInHost("accounts.google.com")); assertFalse(TapGuard.signInHost(null))
     }
 

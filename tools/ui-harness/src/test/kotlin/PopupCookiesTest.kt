@@ -24,7 +24,6 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
-import java.io.File
 
 /** WebView's cookie manager that keeps each WebView's third-party switch (Robolectric's own forgets it and says false). */
 @Implements(CookieManager::class)
@@ -50,7 +49,7 @@ class PopupCookiesTest {
     private val third get() = ShadowThirdPartyCookies.third
 
     @Before fun fresh() {
-        File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete()
+        App.forgetTabs()
         app.getSharedPreferences("enhance", 0).edit().clear().putBoolean("welcomed", true).commit()
         third.clear()
         // the opening site and one sign-in service are set to block third-party cookies; the other services have no rule (allowed)

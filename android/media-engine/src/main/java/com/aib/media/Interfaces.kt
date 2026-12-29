@@ -71,8 +71,18 @@ interface Presenter {
     fun setViewSize(w: Int, h: Int)
     /** Final touch-up of every picture (denoise, scene tone). The default [Finish] changes nothing. */
     fun setFinish(f: Finish)
-    /** Looks at the source frame to follow the scene's brightness (a 2 KB readback): call every few frames, only matters when [Finish.tone]. */
-    fun sampleTone(source: FrameSource, matrix: FloatArray, nowMs: Long)
+    /** The picture filters without AI, for the frames the GPU path draws ([filter], [showFiltered]). The default [Filters] does nothing. */
+    fun setFilters(f: Filters)
+    /** Which filters run, or why none does: for the film's line in the phone report. */
+    val filterNote: String
+    /** Runs the filters that need the frame first ([Filters.stage]). [live] false: the same frame again. False: not on this GPU. */
+    fun filter(source: FrameSource, srcW: Int, srcH: Int, matrix: FloatArray, live: Boolean): Boolean
+    /** GPU path with [Filters]: the frame [filter] made ([staged]), or the source frame when only the last shader has filters. */
+    fun showFiltered(source: FrameSource, aspect: Float, srcW: Int, srcH: Int, matrix: FloatArray, staged: Boolean)
+    /** The picture halfway between the last frame and the one [filter] made; false when there is none (nothing was drawn). */
+    fun showBetween(source: FrameSource, aspect: Float, srcW: Int, srcH: Int, matrix: FloatArray): Boolean
+    /** Looks at the source frame ([filtered]: at the one [filter] made) to follow the scene's brightness (a 2 KB readback): call every few frames, only matters when [Finish.tone]. */
+    fun sampleTone(source: FrameSource, matrix: FloatArray, nowMs: Long, filtered: Boolean = false)
     /** Draws the source frame scaled into a w x h RGBA8 image (aspect kept, black bars) and returns its pixels, rows top-first. */
     fun readInput(source: FrameSource, w: Int, h: Int, aspect: Float, matrix: FloatArray): ByteBuffer
     /** Shows enhanced pixels (outWidth x outHeight RGBA8), cropped to the real picture. */

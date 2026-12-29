@@ -1,5 +1,4 @@
 import android.view.View
-import android.view.ViewGroup
 import android.widget.TextView
 import androidx.webkit.ProfileStub
 import androidx.webkit.WebViewFeature
@@ -216,13 +215,8 @@ class ReaderTest {
         val w = App.web(a); App.call(a, "load", url, w, true)
         shadowOf(w).pushEntryToHistory(url); shadowOf(w).webViewClient.onPageStarted(w, url, null); ShadowLooper.idleMainLooper()
     }
-    private fun menuRow(label: String): View? {
-        fun find(v: View): View? = if (v.isClickable && v is ViewGroup && App.texts(v).firstOrNull() == label) v
-            else if (v is ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) } else null
-        return ShadowDialog.getLatestDialog()?.window?.decorView?.let { find(it) }
-    }
     private fun onScreen(a: MainActivity) = App.texts(a.window.decorView)
-    private fun menuOn(a: MainActivity): Boolean { ShadowDialog.reset(); App.call(a, "showMenu"); ShadowLooper.idleMainLooper(); return menuRow("وضع القراءة") != null }
+    private fun menuOn(a: MainActivity): Boolean { ShadowDialog.reset(); App.call(a, "showMenu"); ShadowLooper.idleMainLooper(); return App.row("وضع القراءة") != null }
 
     @Test fun theMenuOffersReadingModeOnASitesPageOnly() {
         val a = start()
@@ -235,7 +229,7 @@ class ReaderTest {
     @Test fun tappingTheRowRunsTheExtractorAndOpensTheArticleInTheSameTab() {
         val a = start(); val w = App.web(a); val tabs = App.get<com.aib.browser.TabManager>(a, "tabs")
         open(a, "https://news.example/story"); val before = tabs.list.size
-        assertTrue(menuOn(a)); menuRow("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
+        assertTrue(menuOn(a)); App.row("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
         val s = shadowOf(w)
         assertEquals("the page's own text is what runs, and nothing else", extractor, s.lastEvaluatedJavascript)
         assertEquals("nothing opens before the answer", "https://news.example/story", s.lastLoadedUrl)
@@ -260,13 +254,13 @@ class ReaderTest {
 
     @Test fun noArticleANavigationAndNoScriptAreSaidAndOpenNothing() {
         val a = start(); val w = App.web(a); val s = shadowOf(w)
-        open(a, "https://news.example/menu"); assertTrue(menuOn(a)); menuRow("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
+        open(a, "https://news.example/menu"); assertTrue(menuOn(a)); App.row("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
         s.lastEvaluatedJavascriptCallback.onReceiveValue("null"); ShadowLooper.idleMainLooper()
         assertTrue("the user is told", onScreen(a).any { it == "لا أجد مقالاً يصلح للقراءة في هذه الصفحة" })
         assertEquals("and nothing opened", "https://news.example/menu", s.lastLoadedUrl)
 
         // the page changes while the extractor runs: the answer is for the old page and is dropped
-        assertTrue(menuOn(a)); menuRow("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
+        assertTrue(menuOn(a)); App.row("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
         val callback = s.lastEvaluatedJavascriptCallback
         open(a, "https://other.example/")
         callback.onReceiveValue(JSONObject.quote(json())); ShadowLooper.idleMainLooper()
@@ -275,7 +269,7 @@ class ReaderTest {
         // JavaScript off for the site: the extractor cannot run, and the row says why instead of doing nothing
         App.call(a, "setPolicy", NEWS, (App.call(a, "policy", NEWS) as SitePolicy).copy(javascript = false)); ShadowLooper.idleMainLooper()
         open(a, "https://$NEWS/story"); val ran = s.lastEvaluatedJavascript
-        assertTrue(menuOn(a)); menuRow("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
+        assertTrue(menuOn(a)); App.row("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
         assertEquals("no script was run", ran, s.lastEvaluatedJavascript)
         assertTrue(onScreen(a).any { it.startsWith("وضع القراءة يحتاج تشغيل JavaScript") })
     }
@@ -313,7 +307,7 @@ class ReaderTest {
         open(a, "https://news.example/story"); val plain = App.web(a); val plainTab = tabs.list.cur()!!.id
         shadowOf(plain).webViewClient.onPageFinished(plain, "https://news.example/story"); ShadowLooper.idleMainLooper()
         assertEquals("https://news.example/story", tabs.list.byId(plainTab)!!.url)
-        assertTrue(menuOn(a)); menuRow("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
+        assertTrue(menuOn(a)); App.row("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
         shadowOf(plain).lastEvaluatedJavascriptCallback.onReceiveValue(JSONObject.quote(json()))
         ShadowLooper.idleMainLooper()
         val plainId = Reader.idOf(shadowOf(plain).lastLoadedUrl)!!
@@ -322,7 +316,7 @@ class ReaderTest {
         // so does a private tab
         App.call(a, "newPrivateTab"); val priv = App.web(a); val privTab = tabs.list.cur()!!.id
         open(a, "https://private.example/story")
-        assertTrue(menuOn(a)); menuRow("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
+        assertTrue(menuOn(a)); App.row("وضع القراءة")!!.performClick(); ShadowLooper.idleMainLooper()
         shadowOf(priv).lastEvaluatedJavascriptCallback.onReceiveValue(JSONObject.quote(json("Private one")))
         ShadowLooper.idleMainLooper()
         val privId = Reader.idOf(shadowOf(priv).lastLoadedUrl)!!

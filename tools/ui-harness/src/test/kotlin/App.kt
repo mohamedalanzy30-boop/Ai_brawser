@@ -25,6 +25,7 @@ object App {
         // Robolectric's own frames move the clock by themselves (the springs of the bar took 54 s of it, past the proxy's 8 s limit):
         // without real frames (LiquidGlassTest) the app runs with Android's animations switched off
         if (!org.robolectric.shadows.ShadowChoreographer.isPaused()) android.animation.ValueAnimator::class.java.getDeclaredMethod("setDurationScale", Float::class.javaPrimitiveType).invoke(null, 0f)
+        androidx.webkit.WebViewCompat.destroyed = { w -> org.robolectric.Shadows.shadowOf(w).wasDestroyCalled() }
         val a = it.get(); a.setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
         if (scripts) {
             set(a, "cookieJs\$delegate", lazyOf("/* cookies */")); set(a, "bundle\$delegate", lazyOf(engine))
@@ -77,6 +78,31 @@ object App {
     /** every text on screen (snackbars are views over the page) */
     fun texts(v: View): List<String> =
         if (v is ViewGroup) (0 until v.childCount).flatMap { texts(v.getChildAt(it)) } else listOfNotNull((v as? TextView)?.text?.toString())
+    /** [v] and everything inside it that [p] says yes to, from the top down */
+    fun all(v: View, p: (View) -> Boolean): List<View> =
+        (if (p(v)) listOf(v) else emptyList()) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it), p) } } ?: emptyList())
+    /** the row titled [title] in the sheet on top, or null */
+    fun row(title: String): View? = org.robolectric.shadows.ShadowDialog.getLatestDialog()?.window?.decorView
+        ?.let { top -> all(top) { it.isClickable && it is ViewGroup && texts(it).firstOrNull() == title }.firstOrNull() }
+    /** what a tap on the words [label] in the sheet on top presses, or null */
+    fun pressedBy(label: String): View? = org.robolectric.shadows.ShadowDialog.getLatestDialog()?.window?.decorView
+        ?.let { top -> all(top) { it is TextView && it.text.toString() == label }.firstOrNull() }
+        ?.let { v -> generateSequence(v) { it.parent as? View }.first { it.isClickable } }
+    /** clicks the snackbar's action (a view over the page with this text) */
+    fun clickAction(a: MainActivity, text: String) {
+        val b = all(a.window.decorView) { it is TextView && it.isClickable && it.text.toString() == text }.firstOrNull()
+        org.junit.Assert.assertNotNull("no «$text» on screen: ${texts(a.window.decorView)}", b); b!!.performClick(); ShadowLooper.idleMainLooper()
+    }
+    /** a finger on the screen: the bridge accepts a page's call only after one (a frame's script cannot fake it) */
+    fun touch(a: MainActivity) {
+        val e = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 1f, 1f, 0)
+        a.dispatchTouchEvent(e); e.recycle()
+    }
+    /** no tabs and no session saved by a test before */
+    fun forgetTabs() {
+        val dir = org.robolectric.RuntimeEnvironment.getApplication().filesDir
+        java.io.File(dir, "tabs.json").delete(); java.io.File(dir, "session.bin").delete(); java.io.File(dir, "tabs").deleteRecursively()
+    }
     /** what TalkBack calls everything inside [v] */
     fun names(v: View): List<String> = listOfNotNull(v.contentDescription?.toString()) + if (v is ViewGroup) (0 until v.childCount).flatMap { names(v.getChildAt(it)) } else emptyList()
 }

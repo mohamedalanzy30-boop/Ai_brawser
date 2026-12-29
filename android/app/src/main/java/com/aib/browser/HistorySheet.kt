@@ -133,11 +133,7 @@ internal fun MainActivity.showHistory() {
                     .show()
             }
         }
-        search.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(e: android.text.Editable?) { limit = 40; fill(e?.toString()?.trim() ?: "") }
-            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
-            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
-        })
+        Ui.onText(search) { limit = 40; fill(it.trim()) }
         fill("")
     }.show()
 }

@@ -107,11 +107,11 @@ run('webrtc guard vs a page that tampers with its built-ins and hands over a con
 
   // ---------- 1. control, no guard: the leaks the checks below look for exist
   reset(); page = await open(null, false)
-  const ctlUdp = await go(page, { cfgExpr: `{ iceServers: [{ urls: ${JSON.stringify(fill(U.udp))}${cred} }, { urls: ${JSON.stringify(fill(U.stun))} }] }`, wait: 1500 })
+  await go(page, { cfgExpr: `{ iceServers: [{ urls: ${JSON.stringify(fill(U.udp))}${cred} }, { urls: ${JSON.stringify(fill(U.stun))} }] }`, wait: 1500 })
   check(udp.seen.length > 0 && stun.seen.length > 0, 'control (no guard): the UDP TURN allocation and the STUN request leave directly', { udp: udp.seen.length, stun: stun.seen.length })
   await page.close(); reset()
   page = await open(null, false)
-  const ctlObj = await go(page, { cfgExpr: `{ iceServers: [{ urls: { toString () { return ${JSON.stringify(fill(U.udp))} } }${cred} }] }`, wait: 1500 })
+  await go(page, { cfgExpr: `{ iceServers: [{ urls: { toString () { return ${JSON.stringify(fill(U.udp))} } }${cred} }] }`, wait: 1500 })
   check(udp.seen.length > 0, 'control (no guard): a urls value that is an object with toString (a union member the browser converts itself) reaches UDP TURN', udp.seen.length)
   await page.close()
   page = await open(null, false)

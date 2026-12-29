@@ -105,6 +105,8 @@ class PlayerActivity : Activity() {
     private lateinit var playBtn: TextView
     private lateinit var speedBtn: TextView
     private lateinit var aiBtn: TextView
+    /** «فلاتر»: the picture filters without AI ([VideoFx]) */
+    private lateinit var fxBtn: TextView
     private lateinit var controls: View
     private lateinit var toast: TextView
     /** the film stopped by an error: why, and the way on ([stopped]) */
@@ -266,6 +268,7 @@ class PlayerActivity : Activity() {
         eqBtn = btn(SOUND_LABELS[0]) { setSound((soundMode + 1) % SOUND_LABELS.size) }
         aiWanted = selfTest || enhance && getSharedPreferences("enhance", Context.MODE_PRIVATE).getBoolean("neural", true)
         aiBtn = btn(if (aiWanted) "AI ✓" else "AI ✗") { aiWanted = !aiWanted; renderer?.aiWanted = aiWanted; aiBtn.text = if (aiWanted) "AI ✓" else "AI ✗" }
+        fxBtn = btn("فلاتر") { pickFilters() }
         seek = SeekBar(this).apply {
             max = 1000; contentDescription = "موضع الفيلم"
             progressTintList = android.content.res.ColorStateList.valueOf(Ui.LINK); thumbTintList = android.content.res.ColorStateList.valueOf(Ui.LABEL)
@@ -284,7 +287,7 @@ class PlayerActivity : Activity() {
         val pipBtn = btn("⧉", ShapeButton(this)) { if (!smallWindow()) flash("النافذة المصغّرة غير متاحة") }.apply { contentDescription = "نافذة مصغّرة" }
         if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) pipBtn.visibility = View.GONE
         val lockBtn = btn("🔒", ShapeButton(this)) { lock(true) }.apply { contentDescription = "قفل الشاشة" }
-        for (b in listOf(ccBtn, audioBtn, qualityBtn, eqBtn, aiBtn, speedBtn, pipBtn, lockBtn)) group.addView(b, LinearLayout.LayoutParams(-2, dp(48)))
+        for (b in listOf(ccBtn, audioBtn, qualityBtn, eqBtn, aiBtn, fxBtn, speedBtn, pipBtn, lockBtn)) group.addView(b, LinearLayout.LayoutParams(-2, dp(48)))
         val tools = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(dp(24)); background = Ui.glass(this@PlayerActivity, 24); clipToOutline = true; addView(group) }
         // in Arabic the row starts at its right end: a button that comes later (a second sound track) must not push CC out of sight
         group.addOnLayoutChangeListener { v, l, _, r, _, oldL, _, oldR, _ -> if (oldR > oldL && v.layoutDirection == View.LAYOUT_DIRECTION_RTL) tools.scrollBy((r - l) - (oldR - oldL), 0) }
@@ -522,6 +525,7 @@ class PlayerActivity : Activity() {
                     r.onRunEnd = { line -> try { com.aib.media.FilmStats.append(films, tag + line) } catch (e: Exception) { } }
                     // the browser's settings: denoise and per-scene tone, which the page used to apply to videos itself
                     if (enhance) r.finish = com.aib.media.Finish(prefs.getFloat("denoise", 0.35f).coerceIn(0f, 0.6f), prefs.getBoolean("tone", true))
+                    if ((enhance || fxPicked) && !selfTest) r.filters = MediaGlue.filters(prefs)
                     r.aiWanted = aiWanted; r.pip = isInPictureInPictureMode && !selfTest
                     if (selfTest) startSelfTest(r)
                     // only while this pipeline is still the current one: a surface destroyed meanwhile released the decoder's surface
@@ -686,7 +690,7 @@ class PlayerActivity : Activity() {
     /** The picture goes straight to a plain surface, no AI: HDR sources (already high resolution) and a render pipeline that could not start. */
     private fun useDirect(label: String, hdr: Boolean) {
         hdrDirect = true
-        aiBtn.visibility = View.GONE
+        aiBtn.visibility = View.GONE; fxBtn.visibility = View.GONE
         addLog(if (hdr) "[player] HDR video: direct output (AI upscaling not needed for HDR sources)" else "[player] direct output: the render pipeline could not start")
         if (hdr && displayHdr()) try { window.colorMode = android.content.pm.ActivityInfo.COLOR_MODE_HDR } catch (e: Exception) { } // an SDR screen: the system tone-maps
         directView.holder.addCallback(object : SurfaceHolder.Callback {
@@ -705,6 +709,15 @@ class PlayerActivity : Activity() {
         val w = fit[2].toInt(); val hh = fit[3].toInt()
         val lp = directView.layoutParams
         if (lp.width != w || lp.height != hh) directView.layoutParams = FrameLayout.LayoutParams(w, hh, Gravity.CENTER)
+    }
+
+    /** the filters without AI, each on and off while the film runs; kept for the next films. A choice here counts on a site where enhancement is off too */
+    private var fxPicked = false
+    private fun pickFilters() {
+        val p = getSharedPreferences("enhance", Context.MODE_PRIVATE)
+        Ui.Alert(this).setTitle(if (com.aib.media.SrPolicy.neural(said)) "فلاتر بدون AI (تعمل حين لا يرسم AI الفيلم)" else "فلاتر بدون AI")
+            .setMultiChoiceItems(VideoFx.NAMES.toTypedArray(), BooleanArray(VideoFx.NAMES.size) { VideoFx.has(p, it) }) { _, i, on -> VideoFx.set(p, i, on); fxPicked = true; renderer?.filters = MediaGlue.filters(p) }
+            .setPositiveButton("تم", null).overFilm()
     }
 
     /* ---------- subtitles: from the page (.vtt/.srt) or inside the stream; their size, background and timing ---------- */
@@ -868,6 +881,9 @@ class PlayerActivity : Activity() {
     private var selfTest = false
     private var selfTestDone = false
     private var stats: SelfTestStats? = null
+    /** the filters' time per frame, measured when the clip's frames are ([SrPipeline.timeFilters]) */
+    private var fxTimed = false
+    @Volatile private var fxTimes = ""
     private val selfTestStarted = System.currentTimeMillis()
 
     private fun startSelfTest(r: SrPipeline) {
@@ -876,7 +892,7 @@ class PlayerActivity : Activity() {
         r.governorOn = false; r.enhancer.useProfile = false // measure the paths themselves: no heat step-down, no sizes skipped from the profile
         r.onFrameTimed = { path, ms, slot, settled ->
             s.add(path, ms, settled, slot?.let { "${it.width}x${it.height}" })
-            if (s.done) ui.post { finishSelfTest(null) }
+            if (s.done && !fxTimed) { fxTimed = true; r.timeFilters { fxTimes = it; ui.post { finishSelfTest(null) } } }
         }
         // a first NPU compile can take minutes; give up after 10 minutes with what was measured
         ui.postDelayed({ finishSelfTest("timeout after 10 minutes") }, 10 * 60_000L)
@@ -901,6 +917,7 @@ class PlayerActivity : Activity() {
         if (renderer?.enhancer?.available == false) notes.add("NPU runtime not available on this device: GPU path")
         renderer?.outputNote?.takeIf { it.isNotEmpty() }?.let { notes.add("output: $it") }
         renderer?.planesNote?.takeIf { it.isNotEmpty() }?.let { notes.add("8-bit model output: $it") }
+        if (fxTimes.isNotEmpty()) notes.add(fxTimes)
         synchronized(log) { log.filter { it.startsWith("[player] SR ") }.takeLast(8) }.forEach { notes.add(it) }
         val text = (stats ?: SelfTestStats()).report(header, notes)
         try { java.io.File(filesDir, "selftest.txt").writeText(text) } catch (e: Exception) { }

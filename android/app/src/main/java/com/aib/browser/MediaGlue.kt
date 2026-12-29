@@ -56,6 +56,12 @@ object MediaGlue {
     /** The device profile as saved (chip, NPU version, measured model times), for the phone report. */
     fun profileText(ctx: Context): String = try { DeviceProfiles.current(ctx).encode().trimEnd() } catch (e: Throwable) { "device profile: $e" }
 
+    /** The player's filters without AI as the person set them ([VideoFx]). */
+    fun filters(p: android.content.SharedPreferences): com.aib.media.Filters {
+        fun on(i: Int) = VideoFx.has(p, i)
+        return com.aib.media.Filters(chroma = on(0), deband = on(1), deinterlace = on(2), deflicker = on(3), local = on(4), dehaze = on(5), grain = on(6), fusion = on(7), smooth = on(8), steady = on(9))
+    }
+
     /** Settings: player mode + «المعالج العصبي» (device profile, NPU pack in builds made with -Ppacks=true). */
     fun settings(a: Activity, col: LinearLayout) {
         val prefs = a.getSharedPreferences("enhance", Context.MODE_PRIVATE)

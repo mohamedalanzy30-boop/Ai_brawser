@@ -38,13 +38,14 @@ class TabManager(private val dir: File, private val listFile: File, private val 
         if (title != null) t.title = title
     }
 
-    /** Reads tabs.json; none yet (first start after the update) = one tab, the page of the old single-page session. */
-    fun load(sessUrl: String?) {
-        list = (try { TabList.fromJson(listFile.takeIf { it.exists() }?.readText()) } catch (e: Exception) { null })
-            ?: TabList().apply { add(sessUrl ?: "", select = true) }
+    /** Reads tabs.json (true); none yet (first start after the update) = one tab, the page of the old single-page session (false). */
+    fun load(sessUrl: String?): Boolean {
+        val saved = try { TabList.fromJson(listFile.takeIf { it.exists() }?.readText()) } catch (e: Exception) { null }
+        list = saved ?: TabList().apply { add(sessUrl ?: "", select = true) }
         // a sleeping tab whose state file is gone still has its address
         dir.mkdirs()
         dir.listFiles()?.forEach { f -> if (f.name.removeSuffix(".bin").toLongOrNull()?.let { list.byId(it) } == null) f.delete() } // closed tabs
+        return saved != null
     }
     fun persist() { try { val tmp = File(listFile.path + ".tmp"); tmp.writeText(list.toJson()); tmp.renameTo(listFile) } catch (e: Exception) { log("[AIB] tabs save failed: $e") } }
 
@@ -98,9 +99,23 @@ class TabManager(private val dir: File, private val listFile: File, private val 
     /** The old single-page session file becomes the saved state of tab [id] (the tab is put to sleep, e.g. when a link from another app opens a new tab at start). */
     fun adoptState(id: Long, f: File) { try { if (f.exists()) f.copyTo(stateFile(id), overwrite = true) } catch (e: Exception) { } }
 
+    /**
+     * [f] (session.bin) holds the page of tab [of], the one on screen when the browser last went to the background. It was closed
+     * without that since (a crash, no memory), or a private tab was on screen then, and the tab on screen now has another page or
+     * a newer one of its own: [f] goes back to its tab, unless that has a newer one, and becomes the page of the tab on screen
+     * (it is removed when that tab has none saved: its address opens). Returns true when [f] changed.
+     */
+    fun settle(of: Long, f: File): Boolean {
+        val cur = list.cur() ?: return false; val own = stateFile(cur.id)
+        if (of == cur.id && own.lastModified() <= f.lastModified()) return false
+        if (of != cur.id && list.byId(of) != null && f.lastModified() > stateFile(of).lastModified()) adoptState(of, f)
+        try { if (own.exists()) own.copyTo(f, overwrite = true) else f.delete() } catch (e: Exception) { log("[AIB] session not settled: $e"); f.delete() }
+        return true
+    }
+
     fun destroyAll() { for (id in live.keys.toList()) release(id) }
 
-    fun stateFile(id: Long) = File(dir, "$id.bin")
+    private fun stateFile(id: Long) = File(dir, "$id.bin")
 
     companion object {
         fun bundleToBytes(b: Bundle): ByteArray { val p = Parcel.obtain(); try { b.writeToParcel(p, 0); return p.marshall() } finally { p.recycle() } }

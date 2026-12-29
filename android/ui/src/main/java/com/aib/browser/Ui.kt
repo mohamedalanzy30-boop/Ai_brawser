@@ -37,7 +37,6 @@ object Ui {
     /** Glass bars: dark navy tint that keeps white text readable on white pages (about 6.5:1 over white). */
     const val GLASS = 0xB8141B2E.toInt()
     const val CARD = 0x1AFFFFFF
-    const val FIELD = 0x1FFFFFFF
     const val SEPARATOR = 0x24FFFFFF
     const val LABEL = 0xFFFFFFFF.toInt()
     const val SECONDARY = 0xFFAEAEB2.toInt()     // 4.8:1 on CARD
@@ -187,6 +186,13 @@ object Ui {
     /** The insets are used up (children do not pad again). */
     fun consumed(i: android.view.WindowInsets): android.view.WindowInsets =
         if (Build.VERSION.SDK_INT >= 30) android.view.WindowInsets.CONSUMED else @Suppress("DEPRECATION") i.consumeSystemWindowInsets()
+
+    /** [run] gets the field's text after every change */
+    fun onText(f: EditText, run: (String) -> Unit) = f.addTextChangedListener(object : android.text.TextWatcher {
+        override fun afterTextChanged(e: android.text.Editable?) = run(e?.toString() ?: "")
+        override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+        override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+    })
 
     /** Icon (button when [onClick] is set). [desc] is what TalkBack reads and what a long press shows. */
     fun icon(a: Activity, res: Int, tint: Int = LABEL, desc: String? = null, onClick: (() -> Unit)? = null) = ImageView(a).apply {

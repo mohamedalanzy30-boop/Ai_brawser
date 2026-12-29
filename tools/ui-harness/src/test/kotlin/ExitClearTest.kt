@@ -2,7 +2,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.widget.Switch
-import android.widget.TextView
 import com.aib.browser.EXIT_CLEARS
 import com.aib.browser.History
 import com.aib.browser.MainActivity
@@ -23,7 +22,6 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
-import java.io.File
 
 /**
  * «مسح عند الخروج» (plan 5.7): site data, history, tabs and «أكمل المشاهدة», each its own switch. Cleared when the browser is
@@ -38,7 +36,7 @@ class ExitClearTest {
     private val cookies get() = CookieManager.getInstance()
 
     @Before fun fresh() {
-        File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete(); File(app.filesDir, "tabs").deleteRecursively()
+        App.forgetTabs()
         prefs.edit().clear().putBoolean("welcomed", true).putString("webViewWarned", "?").commit() // (no start notes in the way)
         app.getSharedPreferences("resume", 0).edit().clear().commit()
         History(app.filesDir) { }.clear()
@@ -113,9 +111,7 @@ class ExitClearTest {
         val a = App.start().get()
         fun row(): View {
             App.call(a, "showSettings"); ShadowLooper.idleMainLooper()
-            fun find(v: View): View? = if (v.isClickable && v is ViewGroup && App.texts(v).firstOrNull() == "مسح عند الخروج") v
-                else if (v is ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) } else null
-            return find(ShadowDialog.getLatestDialog().window!!.decorView)!!
+            return App.row("مسح عند الخروج")!!
         }
         assertEquals(listOf("مسح عند الخروج", "إيقاف"), App.texts(row()))
         row().performClick(); ShadowLooper.idleMainLooper()

@@ -1,7 +1,5 @@
-import android.app.AlertDialog
 import android.content.DialogInterface
 import android.content.Intent
-import android.widget.TextView
 import androidx.webkit.WebViewFeature
 import com.aib.browser.MainActivity
 import com.aib.browser.WEBVIEW_NEEDS
@@ -10,7 +8,6 @@ import com.aib.browser.webViewGaps
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -22,7 +19,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
-import java.io.File
 
 /**
  * An old «Android System WebView» (plan 5.6): what does not work with it is said at start, once for each WebView version,
@@ -37,7 +33,7 @@ class OldWebViewTest {
     private val note = "نسخة WebView على هاتفك قديمة: بعض الحماية لا تعمل"
 
     @Before fun fresh() {
-        File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete()
+        App.forgetTabs()
         prefs.edit().clear().putBoolean("welcomed", true).commit()
         WebViewFeature.supported.clear(); WebViewFeature.supported += WebViewFeature.defaults
     }
@@ -47,13 +43,6 @@ class OldWebViewTest {
     private fun start(): MainActivity { val a = App.start(scripts = true).get(); ShadowLooper.idleMainLooper(); return a }
     private fun noted(a: MainActivity) = App.texts(a.window.decorView).contains(note)
     private fun log(a: MainActivity) = App.call(a, "logText") as String
-    private fun clickAction(a: MainActivity, text: String) {
-        fun find(v: android.view.View): TextView? =
-            if (v is TextView && v.text.toString() == text && v.isClickable) v
-            else if (v is android.view.ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) } else null
-        val b = find(a.window.decorView); assertNotNull("no «$text» on screen: ${App.texts(a.window.decorView)}", b); b!!.performClick()
-        ShadowLooper.idleMainLooper()
-    }
 
     @Test fun whatAnOldWebViewLacksIsSaidOnceForEachVersionWithTheStore() {
         val a = start()
@@ -61,7 +50,7 @@ class OldWebViewTest {
         assertEquals("(the stand-in names no WebView package)", "?", prefs.getString("webViewWarned", null))
         assertTrue(log(a).contains("[AIB] old WebView ?: missing DOCUMENT_START_SCRIPT, PROXY_OVERRIDE, MULTI_PROFILE"))
 
-        clickAction(a, "التفاصيل")
+        App.clickAction(a, "التفاصيل")
         val d = ShadowAlertDialog.getLatestAlertDialog()
         val text = shadowOf(d).message.toString()
         for (gap in listOf("• حماية الصفحات من داخلها: حارس النقر وإخفاء نوافذ الكوكيز وزر AI ▶ في الصفحة", "• الوسيط", "• العلامات الخاصة"))

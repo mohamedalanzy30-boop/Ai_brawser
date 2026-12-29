@@ -520,7 +520,10 @@ class MainActivity : Activity() {
         if (exitPending && on("clearTabsOnExit")) forgetTabs()
         tabs = TabManager(java.io.File(filesDir, "tabs"), java.io.File(filesDir, "tabs.json"), { t -> newWebView(t.private).also { fileAccessFor(it, t.url) } }, ::disposeWebView, ::addLog)
         tabs.limit = liveTabLimit()
-        tabs.load(prefs.getString("sessUrl", null))
+        val cur = if (tabs.load(prefs.getString("sessUrl", null))) tabs.list.cur() else null
+        // the saved session is another tab's page, or an older one than this tab's own
+        if (cur != null && tabs.settle(prefs.getLong("sessTab", cur.id), sessFile))
+            prefs.edit().putLong("sessTab", cur.id).putString("sessUrl", cur.url.ifEmpty { null }).remove("sessSeek").apply()
         web = tabs.open(tabs.list.cur()!!, restore = false).first
         // the pages sit in one frame inside the pull-to-refresh layout, so switching tabs swaps only the WebView in it
         pages = FrameLayout(this).apply { addView(web, FrameLayout.LayoutParams(-1, -1)) }
@@ -884,25 +887,16 @@ class MainActivity : Activity() {
             e.apply()
         } catch (x: Exception) { addLog("[AIB] session save failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "حفظ الجلسة", ActionLog.describe(x)) }
     }
-    /** session.bin holds the pages of the tab that was on screen when it was written: is that tab [id]? (Written by an earlier
-     *  version: it does not say, and is taken as the tab on screen's, as before.) */
-    internal fun sessionOf(id: Long) = prefs.getLong("sessTab", id) == id
     private fun restoreSession(): Boolean {
-        // another tab may be on screen now (a private one was, or the app died after a switch): that tab comes back from its
-        // own saved pages or its address, never with the pages of the tab session.bin is about
-        val cur = tabs.list.cur()!!
-        val mine = sessionOf(cur.id)
-        val saved = if (mine) sessFile else tabs.stateFile(cur.id)
-        val address = if (mine) prefs.getString("sessUrl", null) else cur.url.ifEmpty { null }
         val seek = prefs.getString("sessSeek", null)?.split("|", limit = 2)
         if (seek != null && seek.size == 2) seek[0].toDoubleOrNull()?.let { pendingSeek = seek[1] to it }
         try {
-            if (saved.exists()) {
-                val bytes = saved.readBytes(); val p = android.os.Parcel.obtain()
+            if (sessFile.exists()) {
+                val bytes = sessFile.readBytes(); val p = android.os.Parcel.obtain()
                 try {
                     p.unmarshall(bytes, 0, bytes.size); p.setDataPosition(0)
                     val b = Bundle.CREATOR.createFromParcel(p)
-                    fileAccessFor(web, address) // a saved page: WebView reads it as the state goes back
+                    fileAccessFor(web, prefs.getString("sessUrl", null)) // a saved page: WebView reads it as the state goes back
                     if (web.restoreState(b) != null && web.copyBackForwardList().size > 0) {
                         applySite(web, Uri.parse(web.url ?: "").host) // a restored page asks no shouldOverrideUrlLoading: its site's rules (JavaScript) before it commits
                         fileAccessFor(web, web.url)
@@ -911,7 +905,8 @@ class MainActivity : Activity() {
                 } finally { p.recycle() }
             }
         } catch (x: Exception) { addLog("[AIB] session restore failed: $x"); ActionLog.problem(ActionLog.Kind.FAIL, "استعادة الجلسة", ActionLog.describe(x)) }
-        openAddress(address ?: return false); return true
+        val u = prefs.getString("sessUrl", null) ?: return false
+        openAddress(u); return true
     }
     /** once the restored page has loaded: put its film back where it was (paused; the page or the native player continues on play) */
     internal fun seekRestored(url: String) {

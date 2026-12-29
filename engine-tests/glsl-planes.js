@@ -8,32 +8,21 @@
 //      upload (no flip), alpha 255
 //  (d) the chain the player runs: planes -> unpack into the RGBA8 texture -> NPU pass on the screen equals RGBA8 upload -> NPU pass,
 //      pixel for pixel, with denoise and scene tone on
-// Run: npm test glsl   (GLPRESENTER=<file> tests another copy of GlPresenter.kt)
-const { run, check, newPage } = require('./lib')
-const fs = require('fs'); const path = require('path')
-const KT = process.env.GLPRESENTER || path.resolve(__dirname, '../android/media-engine/src/main/java/com/aib/media/GlPresenter.kt')
-const src = fs.readFileSync(KT, 'utf8')
-const raw = (re) => { const m = src.match(re); if (!m) throw new Error('GlPresenter.kt: no match for ' + re); return m }
-// Kotlin string templates ($NAME) expanded with the file's own constants, as in glsl-output10.js
-const KC = {}
-for (const m of src.matchAll(/const val (\w+) = """([\s\S]*?)"""/g)) KC[m[1]] = m[2]
-for (const m of src.matchAll(/const val (\w+) = (-?\d[\d.]*)f?\b/g)) KC[m[1]] = m[2]
-const kt = (s) => s.replace(/\$([A-Za-z_]\w*|\{)/g, (_, n) => { if (!(n in KC)) throw new Error('GlPresenter.kt: template $' + n + ' is not a constant of the file'); return KC[n] })
-const vsUnpack = kt(raw(/val vsUnpack = """([\s\S]*?)"""/)[1])
-const unpackFs = kt(raw(/val unpackFs = """([\s\S]*?)"""/)[1])
-const vsPlanes = kt(raw(/val vsPlanes = """([\s\S]*?)"""/)[1])
-const planes8 = kt(raw(/if \(!planes10\) progPlanes = program\(vsPlanes, """([\s\S]*?)"""\)/)[1])
+// Run: npm test glsl   (GLPRESENTER=<file>: see glsl-lib.js)
+const { run, check } = require('./lib')
+const { shader, glslPage } = require('./glsl-lib')
+const vsUnpack = shader(/val vsUnpack = """([\s\S]*?)"""/)
+const unpackFs = shader(/val unpackFs = """([\s\S]*?)"""/)
+const vsPlanes = shader(/val vsPlanes = """([\s\S]*?)"""/)
+const planes8 = shader(/if \(!planes10\) progPlanes = program\(vsPlanes, """([\s\S]*?)"""\)/)
 const SHIPPED = [0.006354895886033773, 38] // tools/srq/models/x4v3-w8a8-qat-64.onnx, output QuantizeLinear
 
 const PAGE = ({ S, encodings }) => {
   const c = document.createElement('canvas'); c.width = 4; c.height = 4
   const gl = c.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true }); const out = { err: [] }
-  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o }
-  const prog = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p)
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p }
   let U, P8
-  try { U = prog(S.vsUnpack, S.unpackFs) } catch (e) { out.err.push('unpack: ' + String(e.message).slice(0, 300)) }
-  try { P8 = prog(S.vsPlanes, S.planes8) } catch (e) { out.err.push('planes8: ' + String(e.message).slice(0, 300)) }
+  try { U = glProgram(gl, S.vsUnpack, S.unpackFs) } catch (e) { out.err.push('unpack: ' + String(e.message).slice(0, 300)) }
+  try { P8 = glProgram(gl, S.vsPlanes, S.planes8) } catch (e) { out.err.push('planes8: ' + String(e.message).slice(0, 300)) }
   if (out.err.length) return out
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
   const quad = (p) => { const l = gl.getAttribLocation(p, 'pos'); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) }
@@ -93,7 +82,7 @@ const PAGE = ({ S, encodings }) => {
 }
 
 run('8-bit planes shader (GlPresenter.kt)', async (browser) => {
-  const page = await newPage(browser, '<!doctype html><title>glsl</title>')
+  const page = await glslPage(browser)
   let seed = 11; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff }
   const random = Array.from({ length: 24 }, () => [0.0015 + rnd() * 0.02, Math.floor(rnd() * 256)])
   const encodings = [SHIPPED, [1 / 255, 0], ...random]

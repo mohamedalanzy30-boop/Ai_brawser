@@ -9,7 +9,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.io.File
 
 /**
  * DASH (plan 4): a page that plays a DASH film (dash.js, Shaka: the video's source is a blob:) loads its .mpd manifest and then
@@ -22,7 +21,7 @@ class NativeDashTest {
     private val app get() = RuntimeEnvironment.getApplication()
 
     @Before fun fresh() {
-        File(app.filesDir, "tabs.json").delete(); File(app.filesDir, "session.bin").delete()
+        App.forgetTabs()
         app.getSharedPreferences("enhance", 0).edit().clear().putBoolean("welcomed", true).commit()
     }
 
