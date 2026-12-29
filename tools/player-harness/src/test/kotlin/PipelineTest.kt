@@ -28,11 +28,14 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** the NPU's place taken by the desktop CPU */
 @Implements(Npu::class) class CpuNpu {
-    companion object { @Volatile var saved: File? = null; @Volatile var full = false; val opened = AtomicInteger(); @Volatile var starting: java.util.concurrent.CountDownLatch? = null }
+    companion object { @Volatile var saved: File? = null; @Volatile var full = false; val opened = AtomicInteger(); @Volatile var starting: java.util.concurrent.CountDownLatch? = null
+        /** a compile waits here, deaf to interrupts like the NPU's own */
+        @Volatile var compiling: java.util.concurrent.CountDownLatch? = null }
     @Implementation fun prepare(ctx: android.content.Context) { starting?.await() }
     @Implementation fun hasLibs(ctx: android.content.Context) = true
     @Implementation fun sessionOptions(b: Npu.Backend, contextFile: File?, allowCpuFallback: Boolean, cpuThreads: Int, backendPath: String): OrtSession.SessionOptions {
         saved = contextFile; opened.incrementAndGet()
+        compiling?.let { l -> while (l.count > 0) try { l.await() } catch (e: InterruptedException) { } }
         // ONNX Runtime refuses the model when it cannot write the compiled copy (tried with the QNN build on a full disk: INVALID_PROTOBUF)
         return OrtSession.SessionOptions().apply { if (full && contextFile != null) addConfigEntry("session.load_model_format", "ORT") }
     }
@@ -42,6 +45,19 @@ import java.util.concurrent.atomic.AtomicInteger
     @Implementation fun modelBytes(ctx: android.content.Context, name: String): ByteArray? = model(name)
 }
 
+/** an S25 Ultra for the media engine: its chip, an EGL that answers, room on the disk, and a tiny model in the place of the 640x360 one */
+object FakePhone {
+    fun bytes(n: String) = javaClass.getResource("/$n")!!.readBytes()
+    fun fresh() {
+        ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MODEL", "SM8750"); ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MANUFACTURER", "QTI")
+        for ((n, c) in listOf("EGL_NO_DISPLAY" to android.opengl.EGLDisplay::class.java, "EGL_NO_CONTEXT" to android.opengl.EGLContext::class.java, "EGL_NO_SURFACE" to android.opengl.EGLSurface::class.java)) // (made by native code on a phone)
+            ReflectionHelpers.setStaticField(android.opengl.EGL14::class.java, n, ReflectionHelpers.callConstructor(c, ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 0L)))
+        GlSaysYes.floatTargets = true; Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; CpuNpu.starting = null; CpuNpu.compiling = null; storage(true)
+        TinyPack.model = { if (it == "realesr-x4v3-640x360-w8a8qat.onnx") bytes("tiny-u8.onnx") else null }
+    }
+    fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
+}
+
 /** SrPipeline and NpuEnhancer as the player runs them, on their own threads: loading, hand-over, paused redraws, the kept model. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Player.MANIFEST, shadows = [Screen::class, GlSaysYes::class, CpuNpu::class, TinyPack::class], instrumentedPackages = ["com.aib.media"])
@@ -49,16 +65,10 @@ class PipelineTest {
     private val log = Collections.synchronizedList(ArrayList<String>()); private val status = Collections.synchronizedList(ArrayList<String>())
     private val runs = Collections.synchronizedList(ArrayList<String>())
     private lateinit var p: SrPipeline
-    private fun bytes(n: String) = javaClass.getResource("/$n")!!.readBytes()
+    private fun bytes(n: String) = FakePhone.bytes(n)
 
-    @Before fun chip() {
-        ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MODEL", "SM8750"); ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MANUFACTURER", "QTI")
-        for ((n, c) in listOf("EGL_NO_DISPLAY" to android.opengl.EGLDisplay::class.java, "EGL_NO_CONTEXT" to android.opengl.EGLContext::class.java, "EGL_NO_SURFACE" to android.opengl.EGLSurface::class.java)) // (made by native code on a phone)
-            ReflectionHelpers.setStaticField(android.opengl.EGL14::class.java, n, ReflectionHelpers.callConstructor(c, ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 0L)))
-        GlSaysYes.floatTargets = true; Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; storage(true)
-        TinyPack.model = { if (it == "realesr-x4v3-640x360-w8a8qat.onnx") bytes("tiny-u8.onnx") else null }
-    }
-    private fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
+    @Before fun chip() = FakePhone.fresh()
+    private fun storage(room: Boolean) = FakePhone.storage(room)
     private val pid = android.os.Process.myPid()
     @After fun end() { org.robolectric.shadows.ShadowProcess.setPid(pid); if (::p.isInitialized) p.stop(); NpuWarm.drop("test over"); println(log.joinToString("\n")) }
 

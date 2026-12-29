@@ -1,13 +1,10 @@
 import android.app.ActivityManager
 import android.content.Context
-import android.media.MediaCodecInfo
-import android.media.MediaFormat
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import com.aib.browser.FilmBuffer
 import com.aib.browser.PlayerActivity
-import com.sun.net.httpserver.HttpServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -19,14 +16,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.MediaCodecInfoBuilder
 import org.robolectric.shadows.ShadowLooper
-import org.robolectric.shadows.ShadowMediaCodecList
-import java.io.IOException
-import java.net.InetSocketAddress
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** What the real player holds in memory while it loads a long film from a server faster than the film plays. */
@@ -34,31 +24,14 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [34], qualifiers = "w892dp-h412dp-land-xxhdpi", manifest = Player.MANIFEST)
 class FilmBufferTest {
     private lateinit var c: ActivityController<PlayerActivity>
-    private lateinit var server: HttpServer
-    private val threads = Executors.newCachedThreadPool()
+    private lateinit var server: FilmServer
     private val player: ExoPlayer get() = Player.get(c.get(), "player")
     private val allocator: DefaultAllocator get() = DefaultLoadControl::class.java.getDeclaredField("allocator").apply { isAccessible = true }.get(Player.get(Player.get(player, "internalPlayer"), "loadControl")) as DefaultAllocator
 
-    /** /<Mbps>: up to an hour of sound without compression at that rate (its bytes are its bitrate, no video encoder needed) */
-    @Before fun films() {
-        Player.decoders()
-        val raw = MediaFormat().apply { setString(MediaFormat.KEY_MIME, "audio/raw"); setInteger(MediaFormat.KEY_CHANNEL_COUNT, 4); setInteger(MediaFormat.KEY_SAMPLE_RATE, 48000) }
-        ShadowMediaCodecList.addCodec(MediaCodecInfoBuilder.newBuilder().setName("test.raw").setCapabilities(MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder().setMediaFormat(raw).setProfileLevels(arrayOf(MediaCodecInfo.CodecProfileLevel())).build()).build())
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); server.executor = threads
-        server.createContext("/") { x ->
-            val rate = (x.requestURI.path.drop(1).toDouble() * 1e6 / (4 * 24)).toInt(); val frame = 12; val size = minOf(3600L * rate, 1_900_000_000L / frame) * frame // (a WAV file says its size in 32 bits)
-            val head = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).put("RIFF".toByteArray()).putInt((36 + size).toInt()).put("WAVEfmt ".toByteArray())
-                .putInt(16).putShort(1).putShort(4).putInt(rate).putInt(rate * frame).putShort(frame.toShort()).putShort(24).put("data".toByteArray()).putInt(size.toInt()).array()
-            val from = x.requestHeaders.getFirst("Range")?.let { Regex("bytes=(\\d+)-").find(it)!!.groupValues[1].toLong() } ?: 0L
-            x.responseHeaders.add("Content-Type", "audio/wav"); x.responseHeaders.add("Accept-Ranges", "bytes"); x.responseHeaders.add("Content-Range", "bytes $from-${43 + size}/${44 + size}")
-            x.sendResponseHeaders(if (x.requestHeaders.containsKey("Range")) 206 else 200, 44 + size - from)
-            try { x.responseBody.use { o -> if (from < 44) o.write(head, from.toInt(), 44 - from.toInt()); val b = ByteArray(1 shl 16); while (true) o.write(b) } } catch (e: IOException) { } // the player has enough, or closed
-        }
-        server.start()
-    }
-    @After fun close() { c.pause().stop().destroy(); server.stop(0); threads.shutdownNow() }
+    @Before fun films() { server = FilmServer() }
+    @After fun close() { c.pause().stop().destroy(); server.close() }
 
-    private fun open(mbps: Int) { c = Player.open("http://127.0.0.1:${server.address.port}/$mbps"); player.playWhenReady = false }
+    private fun open(mbps: Int) { c = Player.open(server.film(mbps)); player.playWhenReady = false }
     private fun held() = (allocator.totalBytesAllocated.toLong() + allocator.unusedBytesAllocated) shr 20
     private fun ahead() = player.totalBufferedDuration / 1000
     /** the phone's free memory, over the 500 MB under which Android closes apps */
