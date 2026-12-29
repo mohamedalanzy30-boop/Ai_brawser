@@ -1,5 +1,5 @@
 # The video model at sizes above 640x360 (the APK carries that one), for the phones that download the model pack (plan 3.6), in
-# `sha256sum` format: "<sha256>  <file>", one per line. <file> is efrlfn-<W>x<H>-w8a8.onnx (the only name the player looks for,
+# `sha256sum` format: "<sha256>  <file>", one per line. <file> is lsdir-<W>x<H>-w8a8.onnx (the only name the player looks for,
 # SrPolicy.modelFiles), in time/ of ladder-pack.zip on this repository's release named sr-ladder, and <sha256> is that file's own
 # SHA-256 there: CI checks it with `sha256sum -c` and stops if the release now holds another file.
 # Add a size only after SR Bench passed it on the phone (plan 3.4): at most 41.7 ms per frame, squares at most 1.0, PSNR at least

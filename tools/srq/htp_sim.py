@@ -18,4 +18,5 @@ def session(model, htp=True, arch=__import__('os').environ.get('HTP_ARCH', '79')
 
 def run(s, x):
     """x: HxWx3 float 0..1 -> 1x3x4Hx4W output."""
-    return s.run(None, {s.get_inputs()[0].name: x.transpose(2, 0, 1)[None].astype(np.float32)})[0]
+    i = s.get_inputs()[0]; x = x.transpose(2, 0, 1)[None]
+    return s.run(None, {i.name: np.round(x * 255).astype(np.uint8) if i.type == 'tensor(uint8)' else x.astype(np.float32)})[0]

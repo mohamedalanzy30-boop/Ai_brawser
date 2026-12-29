@@ -2,7 +2,7 @@
 """Builds the NPU packs of the lean AI Browser build (-Ppacks=true): one zip per Hexagon HTP version.
 
 Each pack = the Qualcomm HTP libraries for that version from the qnn-runtime AAR (the same files the normal APK carries
-for V68 / V79) under lib/, plus the EfRLFN video models under model/ (chip-independent ONNX; the NPU-compiled copy is
+for V68 / V79) under lib/, plus the LSDIR video models under model/ (chip-independent ONNX; the NPU-compiled copy is
 made per chip on the phone, as today). Also writes packs.txt ("htp size sha256 file" per line), which the app build
 embeds (-PpacksList=packs.txt) so the app only accepts these exact files.
 
@@ -23,7 +23,7 @@ import sys
 import zipfile
 
 LIBS = ["libQnnSystem.so", "libQnnHtpPrepare.so", "libQnnHtpV{v}Stub.so", "libQnnHtp.so", "libQnnHtpV{v}Skel.so"]  # = PackCatalog.libsFor
-MODEL_PREFIX = "efrlfn-"  # the NPU video models; any other file in the folder is not packed
+MODEL_PREFIX = "lsdir-"  # the NPU video models; any other file in the folder is not packed
 STAMP = (1980, 1, 1, 0, 0, 0)
 
 

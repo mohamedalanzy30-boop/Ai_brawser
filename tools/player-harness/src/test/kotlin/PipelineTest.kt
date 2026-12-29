@@ -53,7 +53,7 @@ object FakePhone {
         for ((n, c) in listOf("EGL_NO_DISPLAY" to android.opengl.EGLDisplay::class.java, "EGL_NO_CONTEXT" to android.opengl.EGLContext::class.java, "EGL_NO_SURFACE" to android.opengl.EGLSurface::class.java)) // (made by native code on a phone)
             ReflectionHelpers.setStaticField(android.opengl.EGL14::class.java, n, ReflectionHelpers.callConstructor(c, ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 0L)))
         GlSaysYes.floatTargets = true; GlSaysYes.finishMs = 0; Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; CpuNpu.starting = null; CpuNpu.compiling = null; storage(true)
-        TinyPack.model = { if (it == "efrlfn-640x360-w8a8.onnx") bytes("tiny-u8.onnx") else null }
+        TinyPack.model = { if (it == "lsdir-640x360-w8a8.onnx") bytes("tiny-u8.onnx") else null }
     }
     fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
     /** waits for the pipeline's threads; its clock runs at a fifth of the real one, so a slow test machine does not make a slow model */
@@ -108,7 +108,7 @@ class PipelineTest {
         play(40)
         assertTrue("$status", "NPU 8bit" in status.last())
         assertEquals("NPU 8bit", model().label)
-        p.stop(); assertTrue(until { runs.size == 1 }); println(runs[0]); assertTrue(runs[0], "640x360 NPU 8bit efrlfn" in runs[0])
+        p.stop(); assertTrue(until { runs.size == 1 }); println(runs[0]); assertTrue(runs[0], "640x360 NPU 8bit lsdir" in runs[0])
     }
 
     /** paused: no frame comes from the decoder, so every change has to draw the last one again */
@@ -163,7 +163,7 @@ class PipelineTest {
         assertEquals("opened again after it killed the app: $log", 0, CpuNpu.opened.get())
         assertTrue("the film goes on, and says why: $status", status.last().endsWith("النموذج العصبي موقوف بعد عطل → تحسين GPU"))
         assertTrue("its compiled copy may be what crashed", !CpuNpu.saved!!.exists()); assertTrue("$marks", marks.isEmpty())
-        assertEquals(listOf("efrlfn-640x360-w8a8.onnx"), com.aib.media.ModelGuard.stopped(app))
+        assertEquals(listOf("lsdir-640x360-w8a8.onnx"), com.aib.media.ModelGuard.stopped(app))
         // Settings: the person allows it again
         com.aib.media.ModelGuard.allow(app); closed(); open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().ready })
         first.stop()
@@ -201,7 +201,7 @@ class PipelineTest {
     }
 
     @Test fun theFloatModelRunsToo() {
-        TinyPack.model = { if (it == "efrlfn-640x360-w8a8.onnx") bytes("tiny-float.onnx") else null }
+        TinyPack.model = { if (it == "lsdir-640x360-w8a8.onnx") bytes("tiny-float.onnx") else null }
         open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().ready })
         play(20)
         assertEquals("NPU 8bit", model().label); assertTrue("$log", log.none { "render error" in it || "NPU error" in it })

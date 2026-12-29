@@ -17,7 +17,6 @@ import com.aib.media.ThermalWatch
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.FloatBuffer
 import java.util.concurrent.locks.LockSupport
 import kotlin.math.abs
 import kotlin.math.log10
@@ -54,7 +53,7 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
     /** Seconds of one battery measurement: longer when only two models share the time. */
     private var windowS = 40
     private val env by lazy { OrtEnvironment.getEnvironment() }
-    private val inputs = HashMap<String, FloatBuffer>()
+    private val inputs = HashMap<String, ByteBuffer>()
     /** Names the model being opened or run; still there at the next start if it took the app down, and then that model is left out. */
     private val running by lazy { File(filesDir, "modeltest_running.txt") }
     /** Set when the screen is left: another app's work would be measured as the model's. */
@@ -135,12 +134,13 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
     private inner class Opened(val m: Model, source: File, compiled: File, extra: Map<String, String>) : AutoCloseable {
         private val options = Npu.sessionOptions(m.backend, contextFile = if (m.ahead || compiled.isFile) null else compiled, allowCpuFallback = m.player, extra = extra)
         private val session = try { env.createSession((if (compiled.isFile) compiled else source).absolutePath, options) } catch (e: Throwable) { options.close(); throw e }
-        private val inShape = (session.inputInfo.values.first().info as TensorInfo).shape
+        private val inInfo = session.inputInfo.values.first().info as TensorInfo
+        private val inShape = inInfo.shape
         private val outInfo = session.outputInfo.values.first().info as TensorInfo
         val h = outInfo.shape[2].toInt(); val w = outInfo.shape[3].toInt()
         val bytes = outInfo.type == OnnxJavaType.UINT8
         val out: ByteBuffer = ByteBuffer.allocateDirect(3 * w * h * if (bytes) 1 else 4).order(ByteOrder.nativeOrder())
-        private val tin = OnnxTensor.createTensor(env, input(inShape[3].toInt(), inShape[2].toInt()), inShape)
+        private val tin = input(inShape[3].toInt(), inShape[2].toInt(), inInfo.type == OnnxJavaType.UINT8).let { if (inInfo.type == OnnxJavaType.UINT8) OnnxTensor.createTensor(env, it, inShape, OnnxJavaType.UINT8) else OnnxTensor.createTensor(env, it.asFloatBuffer(), inShape) }
         private val tout = if (bytes) OnnxTensor.createTensor(env, out, outInfo.shape, OnnxJavaType.UINT8) else OnnxTensor.createTensor(env, out.asFloatBuffer(), outInfo.shape)
         private val feed = mapOf(session.inputNames.first() to tin); private val into = mapOf(session.outputNames.first() to tout)
         val size = "${inShape[3]}x${inShape[2]} to ${w}x$h"
@@ -176,9 +176,10 @@ class ModelTestActivity : ReportActivity("NPU models: speed and battery") {
 
     private fun pixels(b: Bitmap) = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
 
-    private fun input(w: Int, h: Int) = inputs.getOrPut("${w}x$h") {
+    /** The film frame as the model takes it: its own 0..255 ([bytes]), or 0..1. */
+    private fun input(w: Int, h: Int, bytes: Boolean) = inputs.getOrPut("${w}x$h $bytes") {
         val px = pixels(picture("in-${w}x$h.png"))
-        ByteBuffer.allocateDirect(3 * w * h * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { for (s in intArrayOf(16, 8, 0)) for (p in px) put((p shr s and 255) / 255f); rewind() }
+        ByteBuffer.allocateDirect(3 * w * h * if (bytes) 1 else 4).order(ByteOrder.nativeOrder()).apply { for (s in intArrayOf(16, 8, 0)) for (p in px) (p shr s and 255).let { if (bytes) put(it.toByte()) else putFloat(it / 255f) }; rewind() }
     }
 
     /** The centre of the picture against the same model's on a computer. */

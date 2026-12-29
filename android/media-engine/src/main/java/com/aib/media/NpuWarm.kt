@@ -7,7 +7,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
-import java.nio.FloatBuffer
+import java.nio.ByteBuffer
 
 /**
  * One NPU model kept open between films (plan 2.7): opening the compiled copy took 4 s on the S25 Ultra at every film start.
@@ -17,7 +17,7 @@ import java.nio.FloatBuffer
  * owner at a time: [take] removes it from here. The player leaves it on a low NPU power vote before handing it over (NpuEnhancer.close).
  */
 object NpuWarm {
-    class Model(val key: String, val session: OrtSession, val inBuf: FloatBuffer, val inTensor: OnnxTensor, val quant: Pair<Float, Int>?) {
+    class Model(val key: String, val session: OrtSession, val inBuf: ByteBuffer, val inTensor: OnnxTensor, val quant: Pair<Float, Int>?) {
         fun close() { try { session.close() } catch (e: Exception) { }; try { inTensor.close() } catch (e: Exception) { } }
     }
     const val KEEP_MS = 10 * 60_000L

@@ -19,11 +19,11 @@ object SrPolicy {
 
     /** The video model's file for one size: [family] names it in the log, the per-film line, the device profile and the compiled copy. */
     data class ModelFile(val family: String, val backend: Npu.Backend, val file: String)
-    /** The one video model: EfRLFN x4, fine-tuned on compressed film frames (tools/srq/efrlfn), W8A8 with 8-bit output. */
-    const val EFRLFN = "efrlfn"
+    /** The one video model: 4xLSDIRCompactC3 (tools/srq/lsdir), 8-bit weights and output, 8-bit activations but for the last layer (16). */
+    const val LSDIR = "lsdir"
 
     /** The files tried for one model size: one. The APK carries 640x360; the same network at another size can come from an NPU pack. */
-    fun modelFiles(w: Int, h: Int) = listOf(ModelFile(EFRLFN, Npu.Backend.W8A8, "$EFRLFN-${w}x$h-w8a8.onnx"))
+    fun modelFiles(w: Int, h: Int) = listOf(ModelFile(LSDIR, Npu.Backend.W8A8, "$LSDIR-${w}x$h-w8a8.onnx"))
 
     /** Blank-frame test at load time: a model slower than this per frame is never used (24 fps movie = 41.7 ms + margin). */
     const val LOAD_TEST_MAX_MS = 55L

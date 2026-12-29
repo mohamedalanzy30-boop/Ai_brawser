@@ -114,9 +114,9 @@ android {
             if (packs) excludes += "**/libQnn*.so" // lean build: every HTP library comes from the pack
         }
     }
-    // lean build: the NPU video models (efrlfn-<size>-w8a8.onnx) come from the pack
+    // lean build: the NPU video models (lsdir-<size>-w8a8.onnx) come from the pack
     // (aapt's default patterns are listed again: a non-empty list replaces them)
-    if (packs) androidResources { ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "<dir>_*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~", "!efrlfn-*") }
+    if (packs) androidResources { ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "<dir>_*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~", "!lsdir-*") }
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21) } }

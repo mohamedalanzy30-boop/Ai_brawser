@@ -86,7 +86,8 @@ def run(path, frame):
     """The model's output as it is (8-bit numbers or float), and the same as pixels 0..255."""
     so = ort.SessionOptions(); so.add_session_config_entry('session.x64quantprecision', '1')  # exact 8-bit sums on a processor without VNNI (CI)
     o = ort.InferenceSession(path, so, providers=['CPUExecutionProvider'])
-    y = o.run(None, {o.get_inputs()[0].name: (frame.astype(np.float32) / 255).transpose(2, 0, 1)[None]})[0][0].transpose(1, 2, 0)
+    i = o.get_inputs()[0]; x = frame if i.type == 'tensor(uint8)' else frame.astype(np.float32) / 255
+    y = o.run(None, {i.name: x.transpose(2, 0, 1)[None]})[0][0].transpose(1, 2, 0)
     assert y.shape in ((OUT_H, OUT_W, 3), (1080, 1920, 3)), (path, y.shape)
     meta = o.get_modelmeta().custom_metadata_map  # a W8A8 output is not a pixel yet: u8_output.py wrote how to get there
     scale, zero = float(meta.get('aib.out_scale', 1 / 255)), int(meta.get('aib.out_zero', 0))
@@ -111,7 +112,7 @@ def add_first(path):
 
 
 def pixels(path):
-    """A16W8 model -> 8-bit output whose numbers are the pixels (scale 1/255, zero 0, cut off at 0 and 255).
+    """A16W8 model -> 8-bit output whose numbers are the pixels (scale 1/255, zero 0, cut off at 0 and 255; written where the player reads them).
 
     The step from 16 to 8 bits comes before the last DepthToSpace. After it, ONNX Runtime's change of layout for the NPU leaves a
     Transpose with 16 bits in and 8 out, which the NPU refuses (seen on the phone, 2026-12-29).
@@ -132,9 +133,35 @@ def pixels(path):
                    helper.make_node('DequantizeLinear', ['px_8bit', 'px_scale', 'px_zero'], ['px'], name='from_pixels'), d2s,
                    helper.make_node('QuantizeLinear', ['px_spread', 'px_scale', 'px_zero'], [out], name='pixels')])
     g.output[0].type.tensor_type.elem_type = TensorProto.UINT8
+    for k, v in (('aib.out_scale', repr(1 / 255)), ('aib.out_zero', '0')):
+        m.metadata_props.add(key=k, value=v)
     used = {i for n in g.node for i in n.input}
     for i in [i for i in g.initializer if i.name not in used]:
         g.initializer.remove(i)
+    onnx.checker.check_model(m); onnx.save(m, path)
+
+
+def bytes_in(path):
+    """The model takes the frame's own numbers, 0..255 in 8 bits, instead of 0..1.
+
+    ONNX Runtime turned those floats into the same 8 bits on the phone's ordinary processor, 24 times a second: 0.85 W more than with that step
+    on the NPU (S25 Ultra, 2026-12-29). Now there is no such step.
+    """
+    m = onnx.load(path); g = m.graph; name = g.input[0].name; init = {i.name: i for i in g.initializer}
+    first, = [n for n in g.node if name in n.input]
+    assert first.op_type == 'QuantizeLinear', path
+    for i, v in ((1, np.array(1 / 255, np.float32)), (2, np.array(0, np.uint8))):  # measured on films, so already within 0.1 % of it
+        was = numpy_helper.to_array(init[first.input[i]])
+        assert abs(float(was) - float(v)) <= 1e-5, (path, was)
+        init[first.input[i]].CopyFrom(numpy_helper.from_array(v, first.input[i]))
+    g.node.remove(first)
+    for n in g.node:
+        for k, x in enumerate(n.input):
+            if x == first.output[0]:
+                n.input[k] = name
+    for v in [v for v in g.value_info if v.name == first.output[0]]:
+        g.value_info.remove(v)
+    g.input[0].type.tensor_type.elem_type = TensorProto.UINT8
     onnx.checker.check_model(m); onnx.save(m, path)
 
 

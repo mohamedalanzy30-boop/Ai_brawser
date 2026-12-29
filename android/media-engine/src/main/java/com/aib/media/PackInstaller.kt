@@ -8,7 +8,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 /**
- * NPU packs: one zip per HTP version (68, 69, 73, 75, 79) with the Qualcomm HTP libraries (lib/) and the EfRLFN video
+ * NPU packs: one zip per HTP version (68, 69, 73, 75, 79) with the Qualcomm HTP libraries (lib/) and the LSDIR video
  * models (model/). Only in builds made with -Ppacks=true; the normal build keeps both inside the APK, and can have a model pack
  * ([Pack.modelsOnly]: the model at bigger sizes only, the same file for every HTP version).
  * The list of packs (size + SHA-256 of each zip) is built into the app at build time; a download that does not match it

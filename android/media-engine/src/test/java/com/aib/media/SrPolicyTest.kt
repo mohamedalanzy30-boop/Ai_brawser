@@ -224,7 +224,7 @@ class SrPolicyTest {
 
     /** One video model in the app: a size has one file, and no two sizes share one. */
     @Test fun oneModelForEverySize() {
-        assertEquals(listOf(SrPolicy.ModelFile("efrlfn", Npu.Backend.W8A8, "efrlfn-640x360-w8a8.onnx")), SrPolicy.modelFiles(640, 360))
+        assertEquals(listOf(SrPolicy.ModelFile("lsdir", Npu.Backend.W8A8, "lsdir-640x360-w8a8.onnx")), SrPolicy.modelFiles(640, 360))
         val all = SrPolicy.SIZES.flatMap { (w, h) -> SrPolicy.modelFiles(w, h).map { it.file } }
         assertEquals(SrPolicy.SIZES.size, all.toSet().size); assertEquals(all.size, all.toSet().size)
         assertEquals(1280 to 720, SrPolicy.MAX_IN_W to SrPolicy.MAX_IN_H)

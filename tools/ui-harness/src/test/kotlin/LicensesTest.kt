@@ -63,13 +63,13 @@ class LicensesTest {
 
     @Test fun eachPartHasItsLicenseAndCopyright() {
         val page = html("licenses")
-        for (s in listOf("ONNX Runtime", "Copyright (c) Microsoft Corporation", "Qualcomm QNN Runtime", "Qualcomm Technologies, Inc.", "EfRLFN",
-                "Copyright (c) 2026 MSU Graphics &amp; Media Lab", "Apache License 2.0", "StevenBlack hosts", "Copyright © 2026 Steven Black", "HaGeZi DNS Blocklists",
+        for (s in listOf("ONNX Runtime", "Copyright (c) Microsoft Corporation", "Qualcomm QNN Runtime", "Qualcomm Technologies, Inc.",
+                "4xLSDIRCompactC3", "Philip Hofmann", "CC BY 4.0", "<bdi>https://creativecommons.org/licenses/by/4.0/</bdi>", "https://huggingface.co/Phips/4xLSDIRCompactC3", "Apache License 2.0", "StevenBlack hosts", "Copyright © 2026 Steven Black", "HaGeZi DNS Blocklists",
                 "GNU GPL v3.0", "EasyPrivacy", "The EasyList authors (https://easylist.to/)", "Liste AR", "CC BY-SA 3.0",
                 "<bdi>https://creativecommons.org/licenses/by-sa/3.0/</bdi>", "Tears of Steel", "Elephants Dream", "Caminandes: Gran Dillama", "Netherlands Media Art Institute"))
             assertTrue(s, page.contains(s))
         // the copyright lines are the license files' own
-        for ((file, line) in listOf("mit-onnxruntime.txt" to "Copyright (c) Microsoft Corporation", "mit-efrlfn.txt" to "Copyright (c) 2026 MSU Graphics & Media Lab",
+        for ((file, line) in listOf("mit-onnxruntime.txt" to "Copyright (c) Microsoft Corporation",
                 "mit-stevenblack.txt" to "Copyright © 2026 Steven Black"))
             assertTrue(file, java.io.File(dir, file).readText().contains(line))
         assertTrue("the Qualcomm notices file is the AAR's (CI compares it byte for byte)", java.io.File(dir, "qualcomm-notice.txt").readText()

@@ -10,7 +10,7 @@ class NpuCacheTest {
     private val tag = NpuCache.tag("npu-w8a8", 640, 360, "SM8750")
 
     @Test fun tagNamesBackendModelSizeAndChip() {
-        assertEquals("sr_ctx_npu-w8a8-efrlfn_640x360_SM8750_", tag)
+        assertEquals("sr_ctx_npu-w8a8-lsdir_640x360_SM8750_", tag)
     }
 
     @Test fun keyIsAShortContentHash() {
@@ -37,7 +37,7 @@ class NpuCacheTest {
         assertTrue(NpuCache.stale("${tag}2541837.onnx", tag, keep)) // size-named copy of an older app version
         assertTrue(NpuCache.stale("${tag}2541837_QNNExecutionProvider_QNN_1234_1_0.bin", tag, keep)) // its separate compiled graph
         assertFalse(NpuCache.stale("sr_ctx_npu-a16w8_640x360_SM8750_2541837.onnx", tag, keep)) // other backend: its own copy
-        assertFalse(NpuCache.stale("sr_ctx_npu-w8a8-efrlfn_854x480_SM8750_2541837.onnx", tag, keep)) // other size
+        assertFalse(NpuCache.stale("sr_ctx_npu-w8a8-lsdir_854x480_SM8750_2541837.onnx", tag, keep)) // other size
         assertFalse(NpuCache.stale("device_profile.txt", tag, keep))
     }
 
@@ -68,7 +68,7 @@ class NpuCacheTest {
 
     @Test fun foreignFilesAtPlayerStart() {
         assertFalse(NpuCache.foreign(NpuCache.fileName(tag, ByteArray(10)), "SM8750"))
-        assertTrue(NpuCache.foreign("sr_ctx_npu-w8a8-efrlfn_640x360_SM8350_0123456789abcdef_${Npu.RUNTIME}.onnx", "SM8750")) // other chip
+        assertTrue(NpuCache.foreign("sr_ctx_npu-w8a8-lsdir_640x360_SM8350_0123456789abcdef_${Npu.RUNTIME}.onnx", "SM8750")) // other chip
         assertTrue(NpuCache.foreign("sr_ctx_npu_640x360_1234.onnx", "SM8750")) // before the chip was in the name
         assertTrue(NpuCache.foreign("sr_ctx_npu-a16w8.onnx", "SM8750")) // one name per model, before the size classes
         assertTrue(NpuCache.foreign("${tag}2541837.onnx_QNN_1_0.bin", "SM8750")) // graph outside the copy (embed mode 0)

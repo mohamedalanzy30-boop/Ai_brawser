@@ -50,12 +50,12 @@ jobs:
           set -e
           cd android/app/src/main/assets
           mkdir -p model
-          # the player's one video model: EfRLFN x4 trained and quantized in this repository (tools/srq/efrlfn says how), so the build makes
+          # the player's one video model: 4xLSDIRCompactC3 as tools/srq/lsdir made it for the NPU; the build makes
           # nothing of it: the file is copied and must be the one its .sha256 names. 640x360 only (the bigger sizes are not measured on
           # the phones yet); it hands back its 8-bit output as it is (plan 2.1)
           M="$GITHUB_WORKSPACE/tools/srq/models"
-          (cd "$M" && sha256sum --strict -c efrlfn-640x360-w8a8.onnx.sha256)
-          cp "$M/efrlfn-640x360-w8a8.onnx" model/
+          (cd "$M" && sha256sum --strict -c lsdir-640x360-w8a8.onnx.sha256)
+          cp "$M/lsdir-640x360-w8a8.onnx" model/
           { echo "### App assets"; echo "- models in the APK: $(cd model && echo *.onnx)"; } >> "$GITHUB_STEP_SUMMARY"
           # ad/tracker host list (StevenBlack/hosts, MIT), bundled so blocking needs no network at runtime
           # + HaGeZi Pro (GPL-3.0): covers the pop-under / redirect ad networks used by movie sites

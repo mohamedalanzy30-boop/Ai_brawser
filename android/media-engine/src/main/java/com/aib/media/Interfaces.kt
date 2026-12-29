@@ -54,6 +54,15 @@ interface Enhancer {
         companion object {
             /** q -> 0..255 exactly as the float output was converted before (plan 2.1): (q - zero) * scale, then * 255 + 0.5, cut to 0..255. */
             fun pixel(q: Int, scale: Float, zero: Int): Int = (((q - zero) * scale) * 255f + 0.5f).toInt().coerceIn(0, 255)
+
+            /**
+             * Pixels [lo] until [hi] of an RGBA8 frame, read as ints ([little]: byte order of that read), as the model takes them: [out] has the
+             * [n] reds, then the greens, then the blues, each the frame's own 0..255. No arithmetic, so none for the processor or the NPU either.
+             */
+            fun split(rgba: IntArray, out: ByteArray, n: Int, lo: Int, hi: Int, little: Boolean) {
+                val r = if (little) 0 else 24; val g = if (little) 8 else 16; val b = if (little) 16 else 8
+                for (i in lo until hi) { val c = rgba[i]; out[i] = (c ushr r).toByte(); out[n + i] = (c ushr g).toByte(); out[2 * n + i] = (c ushr b).toByte() }
+            }
         }
     }
 

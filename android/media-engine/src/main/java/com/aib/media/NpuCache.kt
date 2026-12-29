@@ -13,7 +13,7 @@ object NpuCache {
      * Start of every file name of one model: backend (Npu.Backend.tag), model family (SrPolicy.ModelFile), input size and chip (a compiled
      * graph only runs on the chip it was compiled for).
      */
-    fun tag(backend: String, w: Int, h: Int, soc: String, family: String = SrPolicy.EFRLFN) = "$PREFIX$backend-${family}_${w}x${h}_${soc}_"
+    fun tag(backend: String, w: Int, h: Int, soc: String, family: String = SrPolicy.LSDIR) = "$PREFIX$backend-${family}_${w}x${h}_${soc}_"
 
     /**
      * First 16 hex digits of the model's SHA-256. The name used to carry the byte size: a re-calibrated or re-trained quantized
@@ -37,5 +37,5 @@ object NpuCache {
      * of a model the app no longer has (x4v3, whose copies had no family in the name), and the separate .bin files ONNX Runtime wrote
      * before the graph was embedded in the copy.
      */
-    fun foreign(name: String, soc: String) = name.startsWith(PREFIX) && (!name.contains("-${SrPolicy.EFRLFN}_") || !name.contains("_${soc}_") || !name.endsWith("_${Npu.RUNTIME}.onnx"))
+    fun foreign(name: String, soc: String) = name.startsWith(PREFIX) && (!name.contains("-${SrPolicy.LSDIR}_") || !name.contains("_${soc}_") || !name.endsWith("_${Npu.RUNTIME}.onnx"))
 }

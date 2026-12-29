@@ -40,11 +40,11 @@ class BuildPacks(unittest.TestCase):
                 for l in LIBS:
                     z.writestr("jni/arm64-v8a/" + l.format(v=v), b"lib " + l.format(v=v).encode())
         self.models = os.path.join(self.t, "assets")
-        write(os.path.join(self.models, "efrlfn-640x360-w8a8.onnx"), b"360p")
+        write(os.path.join(self.models, "lsdir-640x360-w8a8.onnx"), b"360p")
         write(os.path.join(self.models, "source.onnx"), b"not an NPU video model: never packed")
         self.extra = os.path.join(self.t, "students")
-        write(os.path.join(self.extra, "efrlfn-854x480-w8a8.onnx"), b"480p")
-        write(os.path.join(self.extra, "efrlfn-1280x720-w8a8.onnx"), b"720p")
+        write(os.path.join(self.extra, "lsdir-854x480-w8a8.onnx"), b"480p")
+        write(os.path.join(self.extra, "lsdir-1280x720-w8a8.onnx"), b"720p")
 
     def test_full_packs_carry_libraries_and_every_model(self):
         out = os.path.join(self.t, "out")
@@ -58,7 +58,7 @@ class BuildPacks(unittest.TestCase):
             names = zipfile.ZipFile(p).namelist()
             self.assertEqual(sorted(n for n in names if n.startswith("lib/")), sorted("lib/" + l.format(v=v) for l in LIBS))
             self.assertEqual(sorted(n for n in names if n.startswith("model/")),
-                             ["model/efrlfn-1280x720-w8a8.onnx", "model/efrlfn-640x360-w8a8.onnx", "model/efrlfn-854x480-w8a8.onnx"])
+                             ["model/lsdir-1280x720-w8a8.onnx", "model/lsdir-640x360-w8a8.onnx", "model/lsdir-854x480-w8a8.onnx"])
 
     def test_model_pack_is_one_reproducible_file_for_every_htp(self):
         a, b = os.path.join(self.t, "a"), os.path.join(self.t, "b")
@@ -74,11 +74,11 @@ class BuildPacks(unittest.TestCase):
         p = os.path.join(a, name)
         self.assertEqual(digest, sha(p)); self.assertEqual(int(size), os.path.getsize(p))
         z = zipfile.ZipFile(p)
-        self.assertEqual(z.namelist(), ["model/efrlfn-1280x720-w8a8.onnx", "model/efrlfn-854x480-w8a8.onnx"])  # no lib/, no 640x360
-        self.assertEqual(z.read("model/efrlfn-854x480-w8a8.onnx"), b"480p")
+        self.assertEqual(z.namelist(), ["model/lsdir-1280x720-w8a8.onnx", "model/lsdir-854x480-w8a8.onnx"])  # no lib/, no 640x360
+        self.assertEqual(z.read("model/lsdir-854x480-w8a8.onnx"), b"480p")
         self.assertEqual(sorted(os.listdir(a)), sorted([name, "packs.txt"]))  # no temporary file left
         # another list of models makes another file
-        write(os.path.join(self.extra, "efrlfn-960x540-w8a8.onnx"), b"540p")
+        write(os.path.join(self.extra, "lsdir-960x540-w8a8.onnx"), b"540p")
         c = os.path.join(self.t, "c")
         self.assertEqual(run("--models-only", "--extra", self.extra, "--out", c).returncode, 0)
         self.assertNotEqual(packs_txt(c)[0][3], name)
@@ -87,7 +87,7 @@ class BuildPacks(unittest.TestCase):
         out = os.path.join(self.t, "out")
         self.assertNotEqual(run("--models-only", "--out", out).returncode, 0)  # nothing to pack
         self.assertNotEqual(run("--models", self.models, "--out", out).returncode, 0)  # full packs need the AAR
-        write(os.path.join(self.extra, "efrlfn-640x360-w8a8.onnx"), b"another 360p")
+        write(os.path.join(self.extra, "lsdir-640x360-w8a8.onnx"), b"another 360p")
         r = run("--aar", self.aar, "--models", self.models, "--extra", self.extra, "--out", out, "--htp", "79")
         self.assertNotEqual(r.returncode, 0)  # the same file name twice would be one entry hiding the other
         self.assertIn("repeats", r.stderr)

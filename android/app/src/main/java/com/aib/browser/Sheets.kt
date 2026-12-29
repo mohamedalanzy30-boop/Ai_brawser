@@ -139,7 +139,7 @@ internal fun MainActivity.showSettings() {
         fun set(k: String, v: Boolean) { prefs.edit().putBoolean(k, v).apply() }
         Ui.Group(this, col, "تحسين الفيديو والصور بالذكاء الاصطناعي", "يعمل على جهازك بدون إنترنت إضافي. الأفلام تُحسَّن في المشغّل الأصلي، والصفحة تحسّن صورها.").apply {
             toggle("تفعيل التحسين على كل المواقع", on("enabled")) { set("enabled", it); applyConfig() }
-            toggle("رفع الدقة العصبي في المشغّل (EfRLFN)", on("neural")) { set("neural", it); applyConfig() }
+            toggle("رفع الدقة العصبي في المشغّل (LSDIR)", on("neural")) { set("neural", it); applyConfig() }
             toggle("HDR ديناميكي لكل مشهد في المشغّل (فكرة HDR10+)", on("tone")) { set("tone", it); applyConfig() }
             toggle("تحسين الصور", on("images")) { set("images", it); applyConfig() }
         }
