@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger
         @Volatile var compiling: java.util.concurrent.CountDownLatch? = null }
     @Implementation fun prepare(ctx: android.content.Context) { starting?.await() }
     @Implementation fun hasLibs(ctx: android.content.Context) = true
-    @Implementation fun sessionOptions(b: Npu.Backend, contextFile: File?, allowCpuFallback: Boolean, cpuThreads: Int, backendPath: String): OrtSession.SessionOptions {
+    @Implementation fun sessionOptions(b: Npu.Backend, contextFile: File?, allowCpuFallback: Boolean, cpuThreads: Int, backendPath: String, extra: Map<String, String>): OrtSession.SessionOptions {
         saved = contextFile; opened.incrementAndGet()
         compiling?.let { l -> while (l.count > 0) try { l.await() } catch (e: InterruptedException) { } }
         // ONNX Runtime refuses the model when it cannot write the compiled copy (tried with the QNN build on a full disk: INVALID_PROTOBUF)

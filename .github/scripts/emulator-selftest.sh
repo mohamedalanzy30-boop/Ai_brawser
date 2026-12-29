@@ -28,11 +28,24 @@ adb logcat -c || true
 # plan 2.6: each film's line in files/films.txt carries the battery at its start and end (read from the sticky battery broadcast).
 # The emulator's battery is set to a known state for the self-test's film and the line is read back after it (reset below)
 echo "battery for the self-test: $(adb shell dumpsys battery unplug 2>&1 | tr -d '\r')$(adb shell dumpsys battery set level 77 2>&1 | tr -d '\r') $(adb shell dumpsys battery | tr -d '\r' | grep -E '^ *(AC powered|USB powered|level):' | tr -s ' ' | tr '\n' ' ')"
-adb shell am start -W -n "$PKG/.ShellStart" --ez aib_selftest true
+start_selftest() { adb shell am start -W -n "$PKG/.ShellStart" --ez aib_selftest true; }
+start_selftest
 
-done=0
+done=0; again=""
 for ((t = 0; t < TIMEOUT; t += 5)); do
   if adb logcat -d -v raw -s AIBSelfTest:V | grep -q 'SELFTEST DONE'; then done=1; break; fi
+  # Android could not start WebView's own process, seconds after the boot, and ended every app that had WebView open with it, ours
+  # among them («Killing ...: stop com.google.android.webview due to start failure», run 250). Nothing of the app is at fault or
+  # tested by that: the self-test is started again, once, and the run says so. A crash or an ANR of the app has another reason
+  # there, and is not started again.
+  if [ -z "$again" ]; then
+    again=$(adb logcat -d -v time -s ActivityManager:I | tr -d '\r' | grep -m 1 -E "Killing [0-9]+:$PKG/.*: stop com\.google\.android\.webview due to start failure" || true)
+    if [ -n "$again" ]; then
+      echo "::warning::Android failed to start WebView's process and ended the app with it; the self-test starts again, once: $again"
+      adb logcat -d -v time -s ActivityManager:E | tr -d '\r' | grep -A 12 'Failure starting process' | head -n 40
+      start_selftest
+    fi
+  fi
   sleep 5
 done
 
