@@ -34,25 +34,26 @@ object ModelGuard {
             fun of(s: String): Mark? = s.split("|").takeIf { it.size == 4 }?.let { (p, t, f, c) -> Mark(p.toIntOrNull() ?: return null, t.toLongOrNull() ?: return null, f, c) }
         }
     }
-    /** How a process ended: ApplicationExitInfo's time, reason and status. */
-    class End(val at: Long, val reason: Int, val status: Int)
+    /** How a process ended: when, and whether in a crash of native code ([crash]). */
+    class End(val at: Long, val crash: Boolean)
+    /** ApplicationExitInfo's REASON_CRASH_NATIVE, or REASON_SIGNALED and its [status], the signal */
+    fun crash(native: Boolean, signaled: Boolean, status: Int) = native || signaled && status in CRASH_SIGNALS
     enum class Verdict { STOP, CLEAR, WAIT }
 
     /** What [m] means, from the ends Android remembers for its process id. [known] false: this Android version does not keep them (before 11). */
     fun verdict(m: Mark, ends: List<End>, now: Long, known: Boolean): Verdict {
         val end = ends.filter { it.at >= m.at }.minByOrNull { it.at } ?: return if (known && now - m.at <= WAIT_MS) Verdict.WAIT else Verdict.CLEAR
-        val crash = end.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || end.reason == ApplicationExitInfo.REASON_SIGNALED && end.status in CRASH_SIGNALS
-        return if (crash) Verdict.STOP else Verdict.CLEAR
+        return if (end.crash) Verdict.STOP else Verdict.CLEAR
     }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private fun version(ctx: Context) = "${DeviceProfiles.appVersion(ctx)}|"
 
     /** Before native code gets model [file]: the mark is on the disk when this returns. Its key, for [end]. */
-    @android.annotation.SuppressLint("ApplySharedPref") // the process may end in the next call
     fun begin(ctx: Context, file: String, copy: String): String {
         val key = "$MARK${Process.myPid()}.${opened.incrementAndGet()}"
-        prefs(ctx).edit().putString(key, Mark(Process.myPid(), System.currentTimeMillis(), file, copy).toString()).commit()
+        // commit: the process may end in the next call
+        if (!prefs(ctx).edit().putString(key, Mark(Process.myPid(), System.currentTimeMillis(), file, copy).toString()).commit()) android.util.Log.w("AIB", "[player] no mark on the disk for $file: a crash in it would not be noticed")
         return key
     }
 
@@ -60,7 +61,6 @@ object ModelGuard {
     fun end(ctx: Context, key: String) = prefs(ctx).edit().remove(key).apply()
 
     /** Marks of processes that are gone: the model files stopped because of them just now. */
-    @android.annotation.SuppressLint("ApplySharedPref") // must be there before the next model opens
     @Synchronized fun check(ctx: Context): List<String> {
         val p = prefs(ctx); val me = Process.myPid(); val now = System.currentTimeMillis(); val v = version(ctx)
         val stop = ArrayList<Mark>(); val e = p.edit(); var changed = false
@@ -79,12 +79,12 @@ object ModelGuard {
         for (m in stop) if (m.copy.startsWith(NpuCache.PREFIX)) File(ctx.filesDir, m.copy).delete()
         val files = stop.map { it.file }.distinct()
         if (files.isNotEmpty()) e.putStringSet(OFF, (p.getStringSet(OFF, null).orEmpty().filter { it.startsWith(v) } + files.map { v + it }).toSet())
-        e.commit()
+        if (!e.commit()) android.util.Log.w("AIB", "[player] models stopped after a crash not saved: $files") // commit: there before the next model opens
         return files
     }
 
     private fun ends(ctx: Context, pid: Int): List<End> = if (Build.VERSION.SDK_INT < 30) emptyList() else
-        try { ctx.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, pid, 0).map { End(it.timestamp, it.reason, it.status) } }
+        try { ctx.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, pid, 0).map { End(it.timestamp, crash(it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE, it.reason == ApplicationExitInfo.REASON_SIGNALED, it.status)) } }
         catch (e: RuntimeException) { android.util.Log.w("AIB", "[player] why process $pid ended: $e"); emptyList() } // asked again at the next film
 
     /** Model files this version of the app does not open. */
