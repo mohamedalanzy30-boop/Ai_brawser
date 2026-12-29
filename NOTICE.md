@@ -76,7 +76,7 @@ Other network use that does not store third-party content: Google/DuckDuckGo/Sta
 - **Min browser** (https://github.com/minbrowser/min, Apache-2.0, `package.json` author PalmerAL, version 1.35.7 in the copy found): the first Android-era commits say "Min fork prototype" (bad94cf, 2026-11-12) and added a full copy under `desktop-min-prototype/` (with its `LICENSE.txt` Apache-2.0, `ext/abp-filter-parser-modified`, Readability, `easylist+easyprivacy-noelementhiding.txt`, public-suffix list). That directory was **deleted in commit 90ebf57** ("remove unused features"); `git ls-tree -r HEAD` has no `desktop-min-prototype`, no Min files and no Min license header. The Android app (`MainActivity.kt` first written in 3ab2c2d) is Kotlin/WebView code, not Min's Electron/JavaScript. What remains are names only (`appassets.min.local`, `window.__minEnhanceSet`). The code stays in git history, so anyone with the repository's history has Min's files under Apache-2.0. A line-by-line proof that no Min snippet was retyped is not possible from here.
 - **Real-ESRGAN / BasicSR code**: `tools/srq/net.py` re-implements `SRVGGNetCompact` and `RRDBNet` ("same layout as xinntao/Real-ESRGAN", "xinntao/BasicSR layout and parameter names") in PyTorch so that official weights load. It has no copyright header. The layer layout/parameter names follow BSD-3 code (Real-ESRGAN, Copyright (c) 2021 Xintao Wang; BasicSR is Apache-2.0, not verified here). Not shipped in the APK.
 - **EfRLFN** (`tools/srq/ladder/efrlfn.py`): re-implementation with "the same layer names as the official code"; its docstring says the official repo is MIT. The repo's `LICENSE` reads "MIT License, Copyright (c) 2026 MSU Graphics & Media Lab" (read from GitHub). No code was found copied verbatim; no weights are in this repository. Not shipped.
-- **Other models in git**: `tools/srq/models/x4v3-w8a8-qat-64.onnx` (derived from x4v3, BSD-3; **its training/calibration data is not documented in the repo**), `android/media-engine/src/test/resources/meta-props.onnx` (a test file).
+- **Other models in git**: `android/media-engine/src/test/resources/meta-props.onnx` (a test file).
 - No fonts, no sound files and no third-party images are in the app sources (checked with `git ls-files`).
 
 ## 4. Development and CI only (not shipped)
@@ -127,7 +127,7 @@ Other network use that does not store third-party content: Google/DuckDuckGo/Sta
 **Could not be confirmed**
 - Which Qualcomm license name applies to the Maven artifact (POM vs PDF), and the PDF at the POM URL itself.
 - Which of ONNX Runtime's third-party components are inside the Android QNN `libonnxruntime.so`.
-- Training/calibration data of `tools/srq/models/x4v3-w8a8-qat-64.onnx` (SR Bench only, no longer in the app), and the terms of the pictures 4xLSDIRCompactC3 was trained on (the LSDIR dataset, named in its model card).
+- The terms of the pictures 4xLSDIRCompactC3 was trained on (the LSDIR dataset, named in its model card).
 - Origin of the 24 vector icons and of the five surrogate scripts beyond what their headers and the commit message say.
 - Whether any snippet was retyped from Min browser sources during the first Android commits (only file-level absence at HEAD was verified).
 - BasicSR's license (referenced by `tools/srq/net.py`, tools only).

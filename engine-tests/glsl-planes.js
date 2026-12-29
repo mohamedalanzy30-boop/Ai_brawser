@@ -16,7 +16,7 @@ const unpackFs = shader(/val unpackFs = """([\s\S]*?)"""/)
 const vsPlanes = shader(/val vsPlanes = """([\s\S]*?)"""/)
 const planes8 = shader(/if \(!planes10\) progPlanes = program\(vsPlanes, """([\s\S]*?)"""\)/)
 const SHIPPED = [1 / 255, 0] // tools/srq/candidates.py, pixels()
-const X4V3 = [0.006354895886033773, 38] // tools/srq/models/x4v3-w8a8-qat-64.onnx, output QuantizeLinear: the app's model until 0.2.166
+const X4V3 = [0.006354895886033773, 38] // x4v3's output QuantizeLinear: the app's model until 0.2.166
 
 const PAGE = ({ S, encodings }) => {
   const c = document.createElement('canvas'); c.width = 4; c.height = 4
