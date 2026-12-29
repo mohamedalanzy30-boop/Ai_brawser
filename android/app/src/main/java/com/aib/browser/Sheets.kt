@@ -188,7 +188,7 @@ internal fun MainActivity.showSettings() {
         Ui.Group(this, col, "محرك البحث", "محرّكا DuckDuckGo و Startpage لا يبنيان ملفاً عن عمليات بحثك.").segmented(engineLabels, engine()) { i -> prefs.edit().putInt("engine", i).apply() }
         Ui.Group(this, col, "بدون إنترنت").apply {
             link("حفظ هذه الصفحة") { dlg.dismiss(); savePage() }
-            media.lastOrNull { !it.hls }?.let { m -> link("تحميل الفيديو الحالي") { dlg.dismiss(); download(m.url, web.settings.userAgentString, null, "video/mp4") } }
+            pageMedia().lastOrNull { !it.hls }?.let { m -> link("تحميل الفيديو الحالي") { dlg.dismiss(); download(m.url, web.settings.userAgentString, null, "video/mp4") } }
             link("التحميلات") { dlg.dismiss(); showDownloads() }
             link("الصفحات المحفوظة", "${savedDir.listFiles()?.size ?: 0}") { dlg.dismiss(); showSaved() }
         }

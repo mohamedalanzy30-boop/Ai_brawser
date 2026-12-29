@@ -20,28 +20,52 @@ internal fun isLocalHost(host: String?): Boolean {
     return p[0] == 10 || p[0] == 127 || p[0] == 0 || (p[0] == 169 && p[1] == 254) || (p[0] == 172 && p[1] in 16..31) || (p[0] == 192 && p[1] == 168) || (p[0] == 100 && p[1] in 64..127)
 }
 
-/** A stream or file the page loaded: [hls] an HLS playlist, [dash] a DASH manifest (.mpd), neither = a whole file. */
-internal data class Media(val url: String, val referer: String?, val hls: Boolean, val dash: Boolean = false)
+/** A stream or file the page loaded: [hls] an HLS playlist, [dash] a DASH manifest (.mpd), neither = a whole file; [at] uptime of the request. */
+internal data class Media(val url: String, val referer: String?, val hls: Boolean, val dash: Boolean = false, val at: Long = 0)
 /** an address's path ends in .mpd (a DASH manifest; its query may carry anything) */
 internal fun isDashUrl(url: String): Boolean = Uri.parse(url).path?.endsWith(".mpd", true) == true
 private val mediaExt = Regex("\\.(mp4|m4v|webm|mkv|mov)$", RegexOption.IGNORE_CASE)
 private val subExt = Regex("\\.(vtt|webvtt|srt)$", RegexOption.IGNORE_CASE)
 private val subSegment = Regex("(?i)(seg|segment|chunk|frag)[^/]*$|[_-]\\d{1,5}\\.(vtt|webvtt)$") // pieces of an HLS subtitle stream, not whole files
 
+/** Uptime from which a request of [view] is its present page's own ([pageBegan]). The lists live on through the pages of a site, so
+ *  without this a page got the film (or the subtitles) of the one before. */
+internal fun MainActivity.ownSince(view: WebView) = ownAt[view] ?: 0L
+
+/** WebView says that a page of [view] began. It says so on the screen's thread, seconds late when that is busy, while the page's
+ *  requests come on another: what the page loads itself counts from the request for the page ([askedAt]). A page nobody asked the
+ *  app for (about:, blob:): from now, and half a second before. */
+internal fun MainActivity.pageBegan(view: WebView) {
+    val now = android.os.SystemClock.uptimeMillis()
+    docStartAt[view] = now; ownAt[view] = askedAt.remove(view) ?: (now - 500)
+}
+
+/** The page that just began in [view] is of another site: the films of the one left behind are forgotten (not what this page asked for already). */
+internal fun MainActivity.leftSite(view: WebView) { val since = ownSince(view); mediaOf(view).removeIf { it.at < since }; subsOf(view).removeIf { it.at < since } }
+
+/** What the page on screen loaded itself; nothing (it plays what the page before it loaded): everything the site's pages loaded. */
+internal fun MainActivity.pageMedia(): List<Media> { val since = ownSince(web); return media.filter { it.at >= since }.ifEmpty { media } }
+
+/** Adds [m]; an address that only an earlier page asked for counts as this page's now. False: this page has it already. */
+private fun MainActivity.note(list: MutableList<Media>, m: Media, view: WebView, most: Int): Boolean {
+    if (list.any { it.url == m.url && it.at >= ownSince(view) }) return false
+    list.removeIf { it.url == m.url }; list.add(m); while (list.size > most) list.removeAt(0)
+    return true
+}
+
 internal fun MainActivity.noteMedia(view: WebView, req: WebResourceRequest) {
     val media = mediaOf(view); val subs = subsOf(view)
     val u = req.url; val path = u.path ?: ""
     if (subExt.containsMatchIn(path)) {
-        val s = u.toString()
-        if (!subSegment.containsMatchIn(path) && s !in subs) { subs.add(s); while (subs.size > 8) subs.removeAt(0) }
+        if (!subSegment.containsMatchIn(path)) note(subs, Media(u.toString(), null, false, at = android.os.SystemClock.uptimeMillis()), view, 8)
         return
     }
     val hls = path.endsWith(".m3u8", true) || path.endsWith(".m3u", true)
     val dash = path.endsWith(".mpd", true)
     if (!hls && !dash && !mediaExt.containsMatchIn(path)) return
-    mediaAt[view] = android.os.SystemClock.uptimeMillis() // (the click-hijack guard asks whether the page it is on has loaded a film: TapGate.kt)
-    val s = u.toString()
-    if (media.none { it.url == s }) { if (media.isEmpty()) ui.post { if (view === web) filmFound() }; media.add(Media(s, req.requestHeaders["Referer"], hls, dash)); while (media.size > 30) media.removeAt(0) }
+    val now = android.os.SystemClock.uptimeMillis()
+    val first = media.isEmpty()
+    if (note(media, Media(u.toString(), req.requestHeaders["Referer"], hls, dash, now), view, 30) && first) ui.post { if (view === web) filmFound() }
 }
 
 /** The page's bridge may open the native player only while the browser is in front (Android may drop a start from the
@@ -71,6 +95,7 @@ internal fun MainActivity.openNative(src: String, posSec: Double, durSec: Double
     useCookiesOf(web) // the playlist probes below ask java.net too
     val cookies = WebViewCookies.private // each probe keeps them, even after this tab is left
     // the address the page player has: the Referer its frame sent for it (an embedded player of another site), else the page's origin
+    val media = pageMedia()
     val direct = if (src.startsWith("http")) Media(src, media.lastOrNull { it.url == src }?.referer ?: originOf(web.url), src.contains(".m3u8", true), isDashUrl(src)) else null
     val hls = media.filter { it.hls }
     // a DASH page (dash.js, Shaka: a blob: source) loads its manifest and then pieces of the film (.m4s, or .mp4 that are not whole
@@ -134,6 +159,7 @@ internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
         addLog("[AIB] native player: no video address found (src=${src.take(40)}, seen=${media.size})")
         snack("لم أجد رابط الفيديو الحقيقي (قد يكون محمياً)"); return
     }
+    val own = ownSince(web); val ownFilm = src.startsWith("http") || m.at >= own // (its subtitles are this page's too, or there are none)
     val page = pageUrl ?: web.url ?: "" // the address the page player saves «أكمل المشاهدة» under (Bridge.position)
     if (isLocalHost(Uri.parse(m.url).host) && !isLocalHost(Uri.parse(page).host)) { // a page of the internet cannot reach into the phone's own network
         addLog("[AIB] native player: refused a local address from ${logUrl(web, pageHost ?: "?")}"); snack("هذا الفيديو على شبكة محلية، لن يُفتح من صفحة على الإنترنت"); return
@@ -145,7 +171,7 @@ internal fun MainActivity.launchNative(m: Media?, src: String, posSec: Double) {
     filmView = java.lang.ref.WeakReference(web); filmPage = page; nativePrivate = isPrivate(web)
     useCookiesOf(web)
     startActivityForResult(Intent(this, PlayerActivity::class.java)
-        .putStringArrayListExtra("subs", ArrayList(subs))
+        .putStringArrayListExtra("subs", ArrayList(subs.filter { !ownFilm || it.at >= own }.map { it.url }))
         .putExtra("url", m.url).putExtra("hls", m.hls).putExtra("dash", m.dash).putExtra("referer", m.referer ?: originOf(page) ?: "")
         .putExtra("ua", web.settings.userAgentString)
         .putExtra("pos", pos).putExtra("title", web.title ?: "").putExtra("page", page)

@@ -25,11 +25,16 @@ Pages come from a small server here (port 8780), reached from the phone through 
 request and every report a page sends (/r/<key>/<value>). A small HTTP proxy (port 8781) serves the proxy checks and records
 what it carried; it can be stopped to check that pages fail closed.
 
-Usage: app-tour.py <apk> <output dir> <media dir: long.mp4, clip360.mp4, tour.vtt>
+With --release the APK is the release build (after R8, not debuggable) and only RELEASE_CHECKS run: start, a page, Back and
+Forward, the page bridge, and a film as a file, as HLS and as DASH. Nothing in it needs a debuggable app (no DevTools, no run-as).
+
+Usage: app-tour.py [--release] <apk> <output dir> <media dir: long.mp4, clip360.mp4, tour.vtt; with --release also the HLS and
+       DASH films: film.m3u8, hls-video.m3u8, hls-*.ts, film.mpd, *.m4s>
        (EMU_OPTIONS = the options the running emulator was started with; AVD_NAME = its AVD, default «test»)
        app-tour.py --serve <media dir>      (the two servers alone, to try them without an emulator)
 """
 import base64
+import colorsys
 import contextlib
 import glob
 import hashlib
@@ -56,6 +61,7 @@ PORT, PROXY_PORT = 8780, 8781
 BASE = f"http://localhost:{PORT}"
 OTHER = f"http://127.0.0.1:{PORT}"  # another site for the browser (same server)
 MEDIA = OUT = APK = ""
+RELEASE = False  # --release: the APK is the release build
 
 # ----------------------------------------------------------------------------------------------------------------- server
 
@@ -87,6 +93,28 @@ ARTICLE = [
     "Nobody at the meeting disputed that the old structure was unsafe, only how quickly it should be replaced. The mayor promised a public meeting in the autumn, where the plans and the timetable would be shown in full.",
     "Work could start before the end of the spring, the council said, and the old bridge would stay open to walkers until the new one is ready, so that nobody has to take the long way round.",
 ]
+
+
+
+def stream_page(kind, manifests):
+    """a film as hls.js and dash.js play one: the page reads the [manifests] and feeds the pieces to a video whose own address is a
+    blob:, so only the manifest it asked for can tell the app what the film is. This page's own pieces are the picture of the DASH
+    film's first 24 s; a request for sound or for a .ts piece comes from the native player"""
+    return page(f"AIB Tour {kind.upper()}", f"<h1>{kind.upper()} film</h1><video id=v controls playsinline "
+                "style='position:fixed;left:0;top:14vh;width:100vw;height:56.25vw;background:#000'></video><script>"
+                "var v=document.getElementById('v'),m=new MediaSource();v.src=URL.createObjectURL(m);"
+                f"v.addEventListener('playing',function(){{beacon('{kind}','playing')}});"
+                "m.addEventListener('sourceopen',async function(){try{"
+                f"for(var f of {json.dumps(manifests)})await (await fetch('/media/'+f)).text();"
+                f"m.duration={FILM_SECONDS};var b=m.addSourceBuffer('video/mp4; codecs=\"{FILM_CODEC}\"');"
+                "for(var p of ['init-stream0','chunk-stream0-00001','chunk-stream0-00002','chunk-stream0-00003']){"
+                "b.appendBuffer(await (await fetch('/media/'+p+'.m4s')).arrayBuffer());"
+                "await new Promise(function(ok){b.addEventListener('updateend',ok,{once:true})})}"
+                f"beacon('{kind}','ready '+Math.round(v.duration))}}catch(e){{beacon('{kind}','error '+e)}}}},{{once:true}})</script>")
+
+
+# the tour's long film (long.mp4, and the HLS and DASH films cut from it): its length and its picture's codec
+FILM_SECONDS, FILM_CODEC = 640, "avc1.42c01e"
 
 PAGES = {
     "home": page("AIB Tour Home", "<h1>Tour home</h1><p>zebra one, zebra two and zebra three.</p>"
@@ -124,6 +152,12 @@ PAGES = {
     "short": page("AIB Tour Short", "<h1>Short film</h1><video id=v src='/media/clip360.mp4' controls playsinline preload=metadata loop "
                   "style='position:fixed;left:0;top:14vh;width:100vw;height:56.25vw;background:#000'></video>"
                   "<script>var v=document.getElementById('v');v.addEventListener('playing',function(){beacon('short','playing')})</script>"),
+    # the release check (--release): the page's own share button, answered by the app's bridge
+    "share": page("AIB Tour Share", "<h1>Share</h1><button class=blk style='background:#0369a1' "
+                  "onclick=\"navigator.share({title:'tour',text:'tour shares this'}).then(function(){beacon('share','sent')},"
+                  "function(e){beacon('share',e.name)})\">Share</button><script>beacon('share',typeof navigator.share)</script>"),
+    "hls": stream_page("hls", ["film.m3u8", "hls-video.m3u8"]),
+    "dash": stream_page("dash", ["film.mpd"]),
     # reading mode: four paragraphs, a picture with its caption and a heading, between a menu, a sidebar and a footer
     "article": page("AIB Tour Article | The Tour Site",
                     "<nav><a href='/p/home'>Tour menu link</a> <a href='/p/two'>Another menu link</a></nav><main><article><h1>The tour bridge opens</h1>"
@@ -218,7 +252,8 @@ class PageServer(http.server.BaseHTTPRequestHandler):
         if f is None or not os.path.isfile(f):
             return self.send(404, b"no such file", with_body=with_body)
         size = os.path.getsize(f)
-        ctype = {"mp4": "video/mp4", "vtt": "text/vtt; charset=utf-8"}.get(name.rsplit(".", 1)[-1], "application/octet-stream")
+        ctype = {"mp4": "video/mp4", "vtt": "text/vtt; charset=utf-8", "m3u8": "application/vnd.apple.mpegurl", "ts": "video/mp2t",
+                 "mpd": "application/dash+xml", "m4s": "video/iso.segment"}.get(name.rsplit(".", 1)[-1], "application/octet-stream")
         start, end, code = 0, size - 1, 200
         m = re.match(r"bytes=(\d*)-(\d*)$", self.headers.get("Range", "") or "")
         if m and (m.group(1) or m.group(2)):
@@ -403,7 +438,8 @@ def wait_got(key, since, timeout=20.0, want=None):
         if v and (want is None or any(want(x) for x in v)):
             return v
         time.sleep(0.4)
-    return got(key, since)
+    v = got(key, since)
+    return v if want is None or any(want(x) for x in v) else []  # reports that are not the wanted one are no answer
 
 
 def proxied(part, since):
@@ -2074,9 +2110,8 @@ def ai_selftest_run():
     return "INFO", "report shown: " + " | ".join(report[:6])
 
 
-@check("Share the phone report (Android share sheet)")
-def phone_report():
-    settings("مشاركة تقرير الهاتف", exact=True)
+def share_sheet():
+    """the screen's nodes once Android's share sheet has had 3 s to open; the sheet is closed again. Fails when it is not there"""
     time.sleep(3)
     top = resumed()
     nodes = dump()
@@ -2085,8 +2120,15 @@ def phone_report():
     back()
     home()
     if any(p in pk for p in ("android", "com.android.intentresolver")) or "ChooserActivity" in top or "intentresolver" in top:
-        return "PASS", "the system share sheet opened with the report"
+        return nodes
     raise Fail(f"no share sheet; on top {top}; packages on screen {sorted(pk)}")
+
+
+@check("Share the phone report (Android share sheet)")
+def phone_report():
+    settings("مشاركة تقرير الهاتف", exact=True)
+    share_sheet()
+    return "PASS", "the system share sheet opened with the report"
 
 
 def tech_log(shot_name=None):
@@ -2130,6 +2172,89 @@ def logs():
     home()
     return "INFO", f"tech log {len(text)} chars, problems log on screen: {len(probs)} lines"
 
+
+# ----------------------------------------------------------------------------------------------- the release build (--release)
+
+
+def page_share():
+    """navigator.share() is the app's stand-in: it exists only when the script found the bridge's share method by its name"""
+    t0 = open_url(f"{BASE}/p/share", "/p/share")
+    if not wait_got("share", t0, 12, lambda v: v == "function"):
+        raise Fail(f"the page has no navigator.share: the app's script did not find its bridge (typeof says {got('share', t0)})")
+    tap_page(*BLK)
+    if not wait_got("share", t0, 8, lambda v: v == "sent"):
+        raise Fail(f"the button's navigator.share() did not finish: {got('share', t0)}")
+    words = find("tour shares this", share_sheet())
+    return "PASS", "the page's share button opened Android's share sheet" + (" with the page's words" if words else "")
+
+
+BARS = {0: "red", 1: "yellow", 2: "green", 3: "cyan", 4: "blue", 5: "magenta"}
+
+
+def colour_bars(png):
+    """which of the test film's six colour bars a screenshot shows: a player whose picture stays black has none"""
+    rc, out, _ = run(["ffmpeg", "-v", "error", "-i", png or "", "-vf", "scale=32:18:flags=area,format=rgb24", "-f", "rawvideo", "-"])
+    found = {}
+    for i in range(0, len(out) - 2, 3):
+        h, s, v = colorsys.rgb_to_hsv(*(x / 255 for x in out[i:i + 3]))
+        if s > 0.6 and v > 0.3:
+            name = BARS[round(h * 6) % 6]
+            found[name] = found.get(name, 0) + 1
+    return {k for k, n in found.items() if n >= 4}  # (a button of the player is smaller than that)
+
+
+def film_plays(kind, own=None):
+    """The page's film opens in the native player by itself (engine.js asks for it over the bridge), shows its picture, and its
+    clock runs. [own]: a part of the address of what only the player asks the server for"""
+    films_ready()
+    t0 = open_url(f"{BASE}/p/{kind}", f"/p/{kind}")
+    if own and not wait_got(kind, t0, 25, lambda v: v.startswith("ready")):
+        raise Fail(f"the page could not feed its own video: {got(kind, t0)}")
+    time.sleep(4)  # (the file's page reads the film's length first)
+    b = page_box()
+    tap_xy(b.cx, b.y1 + 0.14 * b.h + 0.28125 * b.w)  # the middle of the video
+    if not player_up(25):
+        diag(f"the native player did not open for {kind}")
+        raise Fail(f"the native player did not open (page video: {got(kind, t0)}); on top: {resumed()}")
+    time.sleep(8)
+    bars = colour_bars(shot(f"release {kind} playing"))
+    key(127)
+    time.sleep(2)
+    nodes = dump()
+    start = film_seconds(nodes)
+    shot(f"release {kind} paused")
+    if start is None:
+        diag(f"the player shows no film clock for {kind}")
+        raise Fail("the player shows no film clock; on screen: " + " | ".join(labels(nodes)[:20]))
+    key(126)
+    end = watch_until(start + 10, start)
+    asked = len(seen(own, t0)) if own else None
+    leave_player()
+    if "MainActivity" not in resumed():
+        raise Fail(f"Back did not return to the browser; on top: {resumed()}")
+    said = f"the film went from second {start} to {end}; colour bars seen: {', '.join(sorted(bars)) or 'none'}" + ("" if asked is None else f"; {asked} requests for «{own}»")
+    if end < start + 10 or len(bars) < 4 or asked == 0:
+        diag(f"{kind} did not play")
+        raise Fail(said)
+    return "PASS", said
+
+
+def film_check(kind, own=None):
+    def fn():
+        with sampling():
+            return film_plays(kind, own)
+    return fn
+
+
+RELEASE_CHECKS = [
+    ("First start: welcome sheet and start page", first_start, False),
+    ("Typed address: http page through the https try and the http fallback", typed_address, False),
+    ("A tapped link, then Back and Forward", link_back_forward, False),
+    ("The page bridge: a page's share button opens Android's share sheet", page_share, False),
+    ("Film as a file (MP4) in the native player, then Back", film_check("film"), True),
+    ("Film as HLS in the native player, then Back", film_check("hls", "/media/hls-0"), True),
+    ("Film as DASH in the native player, then Back", film_check("dash", "/media/chunk-stream1-"), True),
+]
 
 # ------------------------------------------------------------------------------------------------- the emulator and its log
 
@@ -2270,6 +2395,23 @@ def crash_scan():
         aside += re.findall(pat, after)
     return tuple(list(dict.fromkeys(x)) for x in (mine, anr, aside))
 
+def system_death():
+    """Why Android itself went down and took every app with it («DeadSystemException»): its watchdog's lines, or the kernel's."""
+    pat = r".*(?:WATCHDOG KILLING SYSTEM|Blocked in (?:handler|monitor)|WATCHDOG GOODBYE|Out of memory: Kill|system_server.*signal).*"
+    return list(dict.fromkeys(x[:600] for entry in LOGS for x in re.findall(pat, open(entry["path"], encoding="utf-8", errors="replace").read())))[:12]
+
+def anr_stacks():
+    """What the app's main thread was doing when Android called the app «not responding»: from Android's dropbox, which keeps the
+    reason and every thread's stack (the log has one line). For each entry: its Subject line and the main thread's stack."""
+    found = []
+    for entry in re.split(r"\n={20,}\n", sh("dumpsys dropbox --print data_app_anr", timeout=60).replace("\r", "")):
+        if not re.search(r"^Process: %s$" % re.escape(PKG), entry, re.M):
+            continue
+        own = re.split(r"^Cmd line: %s$" % re.escape(PKG), entry, maxsplit=1, flags=re.M)
+        main_thread = re.search(r'^"main" .*?(?=\n\n|\Z)', own[-1], re.M | re.S)
+        found.append("\n".join(re.findall(r"^(?:Subject|Reason|Load): .*", entry, re.M)[:3] + (main_thread[0] if main_thread else "no main thread in the entry").splitlines()[:60]))
+    return found
+
 def native_crashes():
     """The app's crashes in native code, from the same logs: they write no «FATAL EXCEPTION», only libc's «Fatal signal» line and
     crash_dump's tombstone (tag DEBUG)."""
@@ -2291,7 +2433,7 @@ def native_crashes():
 
 
 def main():
-    global APK, OUT, MEDIA
+    global APK, OUT, MEDIA, RELEASE
     if sys.argv[1] == "--serve":
         MEDIA = sys.argv[2]
         start_servers()
@@ -2301,7 +2443,8 @@ def main():
                 time.sleep(3600)
         except KeyboardInterrupt:
             return 0
-    APK, OUT, MEDIA = sys.argv[1], sys.argv[2], sys.argv[3]
+    RELEASE = sys.argv[1] == "--release"
+    APK, OUT, MEDIA = sys.argv[2 if RELEASE else 1:][:3]
     os.makedirs(os.path.join(OUT, "jpg"), exist_ok=True)
     start_servers()
     adb("wait-for-device", timeout=300)
@@ -2310,7 +2453,8 @@ def main():
         return 1
     threading.Thread(target=sampler, daemon=True).start()
     # the checks that play a film come last: the emulator can freeze or die under them, and then everything before them still counts
-    gone = run_checks([c for c in CHECKS if not c[2]] + [c for c in CHECKS if c[2]])
+    checks = RELEASE_CHECKS if RELEASE else CHECKS
+    gone = run_checks([c for c in checks if not c[2]] + [c for c in checks if c[2]])
     if not gone:
         end_log()
     LOGS[-1]["proc"].kill()
@@ -2453,11 +2597,16 @@ def report(gone):
             RESULTS.append(("No crash and no freeze in the whole tour", "PASS", "no FATAL EXCEPTION or ANR for the app in logcat", 0))
         for c in mine:
             log("----- crash -----\n" + c)
+        if any("DeadSystemException" in c for c in mine):
+            log("----- Android itself went down -----\n" + ("\n".join(system_death()) or "no reason in the log"))
+        for x in anr_stacks() if anr and not gone else []:
+            log("----- not responding -----\n" + x)
         natives = native_crashes()
         if natives:
-            # reported, not failed: every tour since run 163 at least has one, on main too, and failing would hold back releases
+            # reported, not failed: every tour since run 163 at least has one, on main too, and failing would hold back releases.
+            # The release check is new and short, and opens none of the windows those came from: there it fails
             what = [x for x in natives[0].splitlines() if "Fatal signal" in x or ">>>" in x or "#00 pc" in x]
-            RESULTS.append(("A crash of the app in native code", "INFO", f"{len(natives)}: " + " / ".join(x[-130:] for x in what[:3]), 0))
+            RESULTS.append(("A crash of the app in native code", "FAIL" if RELEASE else "INFO", f"{len(natives)}: " + " / ".join(x[-130:] for x in what[:3]), 0))
             log(f"::warning::App tour: {len(natives)} crash(es) of the app in native code")
         for c in natives:
             log("----- native crash -----\n" + c)
@@ -2472,7 +2621,7 @@ def report(gone):
         f.write(table + "\n")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-            f.write("## App tour on the emulator\n\n" + table + "\n")
+            f.write(("## The release build on the emulator" if RELEASE else "## App tour on the emulator") + "\n\n" + table + "\n")
     failed = [r for r in RESULTS if r[1] == "FAIL"]
     for r in failed:
         log(f"::error::App tour: {r[0]}: {r[2][:300]}")

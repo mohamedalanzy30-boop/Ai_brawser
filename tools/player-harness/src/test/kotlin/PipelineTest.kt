@@ -28,8 +28,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** the NPU's place taken by the desktop CPU */
 @Implements(Npu::class) class CpuNpu {
-    companion object { @Volatile var saved: File? = null; @Volatile var full = false; val opened = AtomicInteger() }
-    @Implementation fun prepare(ctx: android.content.Context) {}
+    companion object { @Volatile var saved: File? = null; @Volatile var full = false; val opened = AtomicInteger(); @Volatile var starting: java.util.concurrent.CountDownLatch? = null }
+    @Implementation fun prepare(ctx: android.content.Context) { starting?.await() }
     @Implementation fun hasLibs(ctx: android.content.Context) = true
     @Implementation fun sessionOptions(b: Npu.Backend, contextFile: File?, allowCpuFallback: Boolean, cpuThreads: Int, backendPath: String): OrtSession.SessionOptions {
         saved = contextFile; opened.incrementAndGet()
@@ -55,7 +55,7 @@ class PipelineTest {
         ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MODEL", "SM8750"); ReflectionHelpers.setStaticField(android.os.Build::class.java, "SOC_MANUFACTURER", "QTI")
         for ((n, c) in listOf("EGL_NO_DISPLAY" to android.opengl.EGLDisplay::class.java, "EGL_NO_CONTEXT" to android.opengl.EGLContext::class.java, "EGL_NO_SURFACE" to android.opengl.EGLSurface::class.java)) // (made by native code on a phone)
             ReflectionHelpers.setStaticField(android.opengl.EGL14::class.java, n, ReflectionHelpers.callConstructor(c, ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 0L)))
-        GlSaysYes.floatTargets = true; Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; storage(true)
+        GlSaysYes.floatTargets = true; GlSaysYes.finishMs = 0; Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; storage(true)
         TinyPack.model = { if (it == "realesr-x4v3-640x360-w8a8qat.onnx") bytes("tiny-u8.onnx") else null }
     }
     private fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
@@ -157,6 +157,28 @@ class PipelineTest {
         p.stop(); assertTrue(until { runs.size == 1 }); assertTrue(runs[0], "filters chroma+deband" in runs[0])
     }
 
+    /** the film's first frames can come before ONNX Runtime is up: whether a model will draw them is not known yet, so the filters wait */
+    @Test fun theFiltersWaitUntilTheNeuralPathHasStarted() {
+        val up = java.util.concurrent.CountDownLatch(1); CpuNpu.starting = up
+        try {
+            open(); p.filters = Filters(chroma = true, deband = true); p.setVideoSize(640, 360, 1f); play(5)
+            assertTrue("filters on a film the model is about to draw: $log", log.none { "[player] filters" in it })
+            p.setVideoSize(1920, 1080, 1f); play(2)
+            assertTrue("no model takes 1080p, so nothing to wait for: $log", log.any { "filters: chroma+deband (1920x1080" in it })
+        } finally { up.countDown(); CpuNpu.starting = null }
+    }
+
+    /** ONNX Runtime can come up while a frame is being drawn: the answer about that frame stays the one its model was picked with */
+    @Test fun aNeuralPathThatStartsInTheMiddleOfAFrameLeavesItUndecided() {
+        val up = java.util.concurrent.CountDownLatch(1); CpuNpu.starting = up
+        try {
+            open(); val e = p.enhancer
+            assertEquals(null, e.select(640f, 360f)); up.countDown(); assertTrue(until { e.available }); Thread.sleep(200)
+            assertTrue("this frame was drawn without its model, and with the filters", e.undecided(640f, 360f))
+            assertTrue("the next one has its model", e.select(640f, 360f) != null)
+        } finally { up.countDown(); CpuNpu.starting = null }
+    }
+
     /** a picture in between: two for every frame of the decoder, and the frame itself last */
     @Test fun smoothMotionDrawsTwoForOne() {
         open(); p.aiWanted = false; p.setVideoSize(1280, 720, 1f); p.filters = Filters(smooth = true)
@@ -184,5 +206,18 @@ class PipelineTest {
         open(); p.aiWanted = false; p.setVideoSize(640, 360, 1f); play(3)
         var line = ""; p.timeFilters { line = it }
         assertTrue(until { line.isNotEmpty() }); assertTrue(line, Regex("filters at 1920x1080, ms per frame: none [0-9.]+ chroma [0-9.]+ .*steady [0-9.]+ all [0-9.]+").matches(line))
+    }
+
+    /** an emulator's GPU took 5 s a frame: five frames of every filter held it for 77 s without a pause, and Android restarts itself after 60 */
+    @Test fun theSelfTestDoesNotHoldASlowGpuForLong() {
+        fun frames(ms: Long): Pair<Int, String> {
+            var line = ""; GlSaysYes.finishes.set(0); GlSaysYes.finishMs = ms; p.timeFilters { line = it }
+            assertTrue(until { line.isNotEmpty() }); GlSaysYes.finishMs = 0; return GlSaysYes.finishes.get() to line
+        }
+        open(); p.aiWanted = false; p.setVideoSize(640, 360, 1f); play(3)
+        val (slow, line) = frames(2000)
+        assertEquals("one frame that makes the filter's shaders and one that counts, for each of the 12", 24, slow)
+        assertTrue(line, Regex("none 20[0-9]{2}[.].* all 20[0-9]{2}[.][0-9]").containsMatchIn(line))
+        assertEquals("a phone's GPU still draws all 16", 12 * 16, frames(20).first)
     }
 }

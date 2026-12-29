@@ -109,7 +109,13 @@ class NpuEnhancer(
         (0 until 4).map { j -> pool.submit(Runnable { val lo = j * step; val hi = Math.min(n, lo + step); if (lo < hi) body(j, lo, hi) }) }.forEach { it.get() }
     }
 
-    override fun prepare() { loader.execute { initOrt(); loaded() } }
+    /** ONNX Runtime is up, or it is known that it will not be ([prepare] ended). */
+    @Volatile private var prepared = false
+    override fun prepare() { loader.execute { initOrt(); prepared = true; loaded() } }
+    /** Render thread, when [select] gave nothing: only because [prepare] has not ended yet, and a model may take this picture then. */
+    fun undecided(dw: Float, dh: Float) = early && SrPolicy.pick(SrPolicy.SIZES, buckets.map { it.state }, dw, dh) >= 0
+    /** [prepare] had not ended when [select] looked: it can end between the two questions about one frame. */
+    private var early = true
     private fun loaded() { render.post { if (!closed) onLoaded() } }
 
     private fun initOrt() {
@@ -134,6 +140,7 @@ class NpuEnhancer(
 
     /** Render thread. Picks the model for this picture and starts loading it if needed. */
     override fun select(dw: Float, dh: Float): Bucket? {
+        early = !prepared // (before [env]: once it is true, env does not change any more)
         val b = if (env != null && !closed) SrPolicy.pick(SrPolicy.SIZES, buckets.map { it.state }, dw, dh).let { if (it < 0) null else buckets[it] } else null
         if (b != null && b.state == State.IDLE) { b.state = State.LOADING; loader.execute { load(b); loaded() } }
         cur = b

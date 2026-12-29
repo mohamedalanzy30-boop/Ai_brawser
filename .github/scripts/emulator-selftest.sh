@@ -19,16 +19,33 @@ for p in com.google.android.gms com.google.android.gsf com.android.vending; do
   echo "pm disable-user $p: $(adb shell pm disable-user --user 0 "$p" 2>&1 | tr -d '\r' | head -n 1)"
 done
 echo "disabled packages: $(adb shell pm list packages -d | tr -d '\r' | tr '\n' ' ')"
+# No window of another app in front of these tests, as in the tour (app-tour.py, prepare()): one that stops answering is ended at
+# once instead of behind «... isn't responding», which takes the keys and taps meant for our app; and the «Enable Google Play
+# services» cards that follow from the lines above stay in the shade. Our own app's ANR is still in Android's dropbox (below).
+adb shell "settings put global hide_error_dialogs 1; settings put global heads_up_notifications_enabled 0"
 adb install -r -g "$APK" || { echo "::error::install failed"; exit 1; }
 adb logcat -c || true
 # plan 2.6: each film's line in files/films.txt carries the battery at its start and end (read from the sticky battery broadcast).
 # The emulator's battery is set to a known state for the self-test's film and the line is read back after it (reset below)
 echo "battery for the self-test: $(adb shell dumpsys battery unplug 2>&1 | tr -d '\r')$(adb shell dumpsys battery set level 77 2>&1 | tr -d '\r') $(adb shell dumpsys battery | tr -d '\r' | grep -E '^ *(AC powered|USB powered|level):' | tr -s ' ' | tr '\n' ' ')"
-adb shell am start -W -n "$PKG/.ShellStart" --ez aib_selftest true
+start_selftest() { adb shell am start -W -n "$PKG/.ShellStart" --ez aib_selftest true; }
+start_selftest
 
-done=0
+done=0; again=""
 for ((t = 0; t < TIMEOUT; t += 5)); do
   if adb logcat -d -v raw -s AIBSelfTest:V | grep -q 'SELFTEST DONE'; then done=1; break; fi
+  # Android could not start WebView's own process, seconds after the boot, and ended every app that had WebView open with it, ours
+  # among them («Killing ...: stop com.google.android.webview due to start failure», run 250). Nothing of the app is at fault or
+  # tested by that: the self-test is started again, once, and the run says so. A crash or an ANR of the app has another reason
+  # there, and is not started again.
+  if [ -z "$again" ]; then
+    again=$(adb logcat -d -v time -s ActivityManager:I | tr -d '\r' | grep -m 1 -E "Killing [0-9]+:$PKG/.*: stop com\.google\.android\.webview due to start failure" || true)
+    if [ -n "$again" ]; then
+      echo "::warning::Android failed to start WebView's process and ended the app with it; the self-test starts again, once: $again"
+      adb logcat -d -v time -s ActivityManager:E | tr -d '\r' | grep -A 12 'Failure starting process' | head -n 40
+      start_selftest
+    fi
+  fi
   sleep 5
 done
 
@@ -71,12 +88,22 @@ fi
 # plan 2.6: Back closes the self-test's player (its report panel is up; PlayerActivity.onDestroy stops the pipeline), which writes the
 # film's line on its render thread: on battery at 77% from start to end, the line must say so
 if [ "$done" = 1 ]; then
+  in_front() { adb shell dumpsys window | tr -d '\r' | sed -n 's/^ *mCurrentFocus=//p' | tail -n 1; }
+  for ((t = 0; t < 20; t++)); do front=$(in_front); [[ "$front" == *" $PKG/"* ]] && break; sleep 1; done
+  echo "in front as Back is pressed: ${front:-nothing}"
   adb shell input keyevent 4; film=""
   for ((t = 0; t < 20; t++)); do
     film=$(adb shell run-as "$PKG" cat files/films.txt 2> /dev/null | tr -d '\r' | grep ' selftest ' | tail -n 1)
     [ -n "$film" ] && break; sleep 1
   done
   echo "the self-test's film line: ${film:-none in files/films.txt}"
+  if [ -z "$film" ]; then # did Back not reach the player, or did the player not close?
+    echo "in front now: $(in_front)"
+    echo "----- the log since the report -----"
+    adb logcat -d -v time | tr -d '\r' | sed '0,/SELFTEST DONE/d' | tee "$OUT/logcat-back.txt" | grep -E "$PKG|AIB|ActivityManager|ActivityTaskManager|InputDispatcher|WindowManager|AndroidRuntime|DEBUG" | tail -n 80
+    echo "----- not responding -----"; adb shell dumpsys dropbox --print data_app_anr | tr -d '\r' | grep -A 45 -E '^Process: |^"main" ' | head -n 120
+    adb exec-out screencap -p > "$OUT/after-back.png" || true
+  fi
   case "$film" in
     *", battery 77->77% (on battery)"*) echo "battery in the film line passed" ;;
     *) echo "::error::the self-test's film line does not say 'battery 77->77% (on battery)': ${film:-no selftest line in files/films.txt}"; status=1 ;;
@@ -94,6 +121,12 @@ webtest() { # <label> [more am arguments]
   local label=$1; shift
   local lines="$OUT/webtest-$label.txt" size w h
   adb shell am force-stop "$PKG"; adb logcat -c || true
+  # The build has a block list of two hosts, but the app opened for the self-test above also downloads the full lists (313,000
+  # hosts). Reading those at a cold start can take a busy emulator longer than the 3 s the first page waits for them
+  # (awaitAdList), and then the ad request goes out: the likely cause of "ad status=404" in run 208, once in about 40 runs.
+  # Whether the guard works must not hang on that: each start here reads the list of the build.
+  echo "block list the app had downloaded: $(adb shell run-as "$PKG" wc -l files/adhosts.txt 2>&1 | tr -d '\r')"
+  adb shell run-as "$PKG" rm -f files/adhosts.txt files/adhosts.tmp files/adhosts.txt.tmp || true
   adb shell am start -W -n "$PKG/.ShellStart" --ez aib_webtest true "$@" > /dev/null
   said() { adb logcat -d -v raw -s AIBWebTest:V | grep -q "webtest $1"; }
   for ((t = 0; t < 60; t++)); do said "ready" && break; sleep 1; done
