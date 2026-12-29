@@ -1,5 +1,5 @@
-"""Compile a quantized video model for the two phones' NPUs ahead of time (the phone does this itself today, with libQnnHtpPrepare.so:
-39 of the APK's 76 MB, 90 MB once installed). Linux x86, no phone needed.
+"""Compile a quantized video model for the two phones' NPUs ahead of time (until 0.2.166 the phone did this itself, with libQnnHtpPrepare.so:
+39 of the APK's 76 MB and 90 more once installed). Linux x86, no phone needed. The app's own files: tools/srq/models, each with its .sha256.
 
   python precompile.py MODEL.onnx OUT_DIR [--htp 79,68] [--whole]      -> OUT_DIR/<MODEL>-v79.onnx, OUT_DIR/<MODEL>-v68.onnx
   needs its own venv: pip install onnxruntime==1.29.0 onnxruntime-qnn==2.8.0 onnx numpy
@@ -52,7 +52,8 @@ def compile_for(src, dst, htp, whole=False):
         'offload_graph_io_quantization': '0' if whole else '1'})
     if os.path.exists(dst):
         os.remove(dst)  # ONNX Runtime refuses to write over an existing file
-    ort.InferenceSession(src, sess_options=so)
+    # as bytes: from a path the compiled graph's name is made of that path, and the same model gave another file in every folder
+    ort.InferenceSession(open(src, 'rb').read(), sess_options=so)
 
 
 def for_app(m, src):

@@ -41,6 +41,7 @@ class BuildPacks(unittest.TestCase):
                     z.writestr("jni/arm64-v8a/" + l.format(v=v), b"lib " + l.format(v=v).encode())
         self.models = os.path.join(self.t, "assets")
         write(os.path.join(self.models, "lsdir-640x360-w8a8.onnx"), b"360p")
+        write(os.path.join(self.models, "lsdir-640x360-w8a8-v79.onnx"), b"compiled for one chip: the normal APK's")
         write(os.path.join(self.models, "source.onnx"), b"not an NPU video model: never packed")
         self.extra = os.path.join(self.t, "students")
         write(os.path.join(self.extra, "lsdir-854x480-w8a8.onnx"), b"480p")
@@ -61,6 +62,8 @@ class BuildPacks(unittest.TestCase):
                              ["model/lsdir-1280x720-w8a8.onnx", "model/lsdir-640x360-w8a8.onnx", "model/lsdir-854x480-w8a8.onnx"])
 
     def test_model_pack_is_one_reproducible_file_for_every_htp(self):
+        for f in os.listdir(self.extra):
+            os.rename(os.path.join(self.extra, f), os.path.join(self.extra, f.replace(".onnx", "-v79.onnx")))
         a, b = os.path.join(self.t, "a"), os.path.join(self.t, "b")
         for d in (a, b):
             r = run("--models-only", "--extra", self.extra, "--out", d, "--htp", "68,69,73,75,79")
@@ -74,11 +77,11 @@ class BuildPacks(unittest.TestCase):
         p = os.path.join(a, name)
         self.assertEqual(digest, sha(p)); self.assertEqual(int(size), os.path.getsize(p))
         z = zipfile.ZipFile(p)
-        self.assertEqual(z.namelist(), ["model/lsdir-1280x720-w8a8.onnx", "model/lsdir-854x480-w8a8.onnx"])  # no lib/, no 640x360
-        self.assertEqual(z.read("model/lsdir-854x480-w8a8.onnx"), b"480p")
+        self.assertEqual(z.namelist(), ["model/lsdir-1280x720-w8a8-v79.onnx", "model/lsdir-854x480-w8a8-v79.onnx"])  # no lib/, no 640x360
+        self.assertEqual(z.read("model/lsdir-854x480-w8a8-v79.onnx"), b"480p")
         self.assertEqual(sorted(os.listdir(a)), sorted([name, "packs.txt"]))  # no temporary file left
         # another list of models makes another file
-        write(os.path.join(self.extra, "lsdir-960x540-w8a8.onnx"), b"540p")
+        write(os.path.join(self.extra, "lsdir-960x540-w8a8-v79.onnx"), b"540p")
         c = os.path.join(self.t, "c")
         self.assertEqual(run("--models-only", "--extra", self.extra, "--out", c).returncode, 0)
         self.assertNotEqual(packs_txt(c)[0][3], name)
@@ -87,6 +90,8 @@ class BuildPacks(unittest.TestCase):
         out = os.path.join(self.t, "out")
         self.assertNotEqual(run("--models-only", "--out", out).returncode, 0)  # nothing to pack
         self.assertNotEqual(run("--models", self.models, "--out", out).returncode, 0)  # full packs need the AAR
+        r = run("--models-only", "--extra", self.extra, "--out", out)  # the normal APK has no compiler for them
+        self.assertNotEqual(r.returncode, 0); self.assertIn("not compiled", r.stderr)
         write(os.path.join(self.extra, "lsdir-640x360-w8a8.onnx"), b"another 360p")
         r = run("--aar", self.aar, "--models", self.models, "--extra", self.extra, "--out", out, "--htp", "79")
         self.assertNotEqual(r.returncode, 0)  # the same file name twice would be one entry hiding the other

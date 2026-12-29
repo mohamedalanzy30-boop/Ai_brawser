@@ -50,12 +50,12 @@ jobs:
           set -e
           cd android/app/src/main/assets
           mkdir -p model
-          # the player's one video model: 4xLSDIRCompactC3 as tools/srq/lsdir made it for the NPU; the build makes
-          # nothing of it: the file is copied and must be the one its .sha256 names. 640x360 only (the bigger sizes are not measured on
-          # the phones yet); it hands back its 8-bit output as it is (plan 2.1)
+          # the player's one video model: 4xLSDIRCompactC3 as tools/srq/lsdir made it, compiled for the two phones' NPUs (v79, v68) by
+          # tools/srq/precompile.py; the build makes nothing of it: the files are copied and must be the ones their .sha256 names.
+          # 640x360 only (the bigger sizes are not measured on the phones yet); it hands back its 8-bit output as it is (plan 2.1)
           M="$GITHUB_WORKSPACE/tools/srq/models"
-          (cd "$M" && sha256sum --strict -c lsdir-640x360-w8a8.onnx.sha256)
-          cp "$M/lsdir-640x360-w8a8.onnx" model/
+          (cd "$M" && sha256sum --strict -c lsdir-640x360-w8a8-v68.onnx.sha256 lsdir-640x360-w8a8-v79.onnx.sha256)
+          cp "$M"/lsdir-640x360-w8a8-v68.onnx "$M"/lsdir-640x360-w8a8-v79.onnx model/
           { echo "### App assets"; echo "- models in the APK: $(cd model && echo *.onnx)"; } >> "$GITHUB_STEP_SUMMARY"
           # ad/tracker host list (StevenBlack/hosts, MIT), bundled so blocking needs no network at runtime
           # + HaGeZi Pro (GPL-3.0): covers the pop-under / redirect ad networks used by movie sites
@@ -91,11 +91,7 @@ jobs:
           unzip -q "$D/release/ladder-pack.zip" 'time/*' -d "$D/release"
           # each is the very file SR Bench measured: a release that now holds another file stops the build here
           (cd "$D/release/time" && echo "$LIST" | sha256sum --strict -c -)
-          while read -r F; do
-            cp "$D/release/time/$F" "$D/model/$F"
-            # the 8-bit output the player hands to the GPU as it is (plan 2.1); one that does not take it keeps a float output
-            python3 tools/srq/u8_output.py "$D/model/$F" > /dev/null || echo "::warning::$F keeps its float output"
-          done < <(echo "$LIST" | awk '{print $2}')
+          while read -r F; do cp "$D/release/time/$F" "$D/model/$F"; done < <(echo "$LIST" | awk '{print $2}')
           python3 tools/packs/build_packs.py --models-only --extra "$D/model" --out "$RUNNER_TEMP/model-pack"
           echo "list=$RUNNER_TEMP/model-pack/packs.txt" >> "$GITHUB_OUTPUT"
           { echo "### Model pack (bigger sizes)"; echo '```'; ls -l "$RUNNER_TEMP"/model-pack/*.zip; cat "$RUNNER_TEMP/model-pack/packs.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -216,7 +212,7 @@ jobs:
           AAR=$(find ~/.gradle/caches/modules-2/files-2.1/com.qualcomm.qti/qnn-runtime -name 'qnn-runtime-*.aar' | sort | tail -1)
           test -n "$AAR"
           # the ladder's students, when the step above fetched any, ride in these packs too
-          python3 tools/packs/build_packs.py --aar "$AAR" --models android/app/src/main/assets/model --extra "$RUNNER_TEMP/students/model" --out "$RUNNER_TEMP/packs"
+          python3 tools/packs/build_packs.py --aar "$AAR" --models tools/srq/models --extra "$RUNNER_TEMP/students/model" --out "$RUNNER_TEMP/packs"
           # packaging is incremental: over the normal APK it took the libraries out of the file but left their bytes in it
           # (a 74.6 MB file for 19.1 MB of content until 2026-12-21), so the lean APK is packaged into an empty folder
           rm -rf android/app/build/outputs/apk/debug android/app/build/intermediates/incremental/packageDebug

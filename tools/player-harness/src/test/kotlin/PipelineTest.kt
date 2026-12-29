@@ -53,7 +53,7 @@ object FakePhone {
         for ((n, c) in listOf("EGL_NO_DISPLAY" to android.opengl.EGLDisplay::class.java, "EGL_NO_CONTEXT" to android.opengl.EGLContext::class.java, "EGL_NO_SURFACE" to android.opengl.EGLSurface::class.java)) // (made by native code on a phone)
             ReflectionHelpers.setStaticField(android.opengl.EGL14::class.java, n, ReflectionHelpers.callConstructor(c, ReflectionHelpers.ClassParameter.from(Long::class.javaPrimitiveType, 0L)))
         GlSaysYes.floatTargets = true; GlSaysYes.finishMs = 0; Screen.swaps.set(0); CpuNpu.opened.set(0); CpuNpu.saved = null; CpuNpu.starting = null; CpuNpu.compiling = null; storage(true)
-        TinyPack.model = { if (it == "lsdir-640x360-w8a8.onnx") bytes("tiny-u8.onnx") else null }
+        TinyPack.model = { if (it == "lsdir-640x360-w8a8-v79.onnx") bytes("tiny-u8.onnx") else null }
     }
     fun storage(room: Boolean) { CpuNpu.full = !room; val n = if (room) 500_000 else 5; ShadowStatFs.registerStats(RuntimeEnvironment.getApplication().filesDir.path, 1_000_000, n, n) }
     /** waits for the pipeline's threads; its clock runs at a fifth of the real one, so a slow test machine does not make a slow model */
@@ -155,7 +155,19 @@ class PipelineTest {
     }
     private fun closed() { val t = ReflectionHelpers.getField<Thread>(p, "thread"); p.stop(); assertTrue(until { !t.isAlive }) }
 
+    /** the model of an NPU pack (the lean build): not compiled for this chip yet, so the phone does it and keeps the copy */
+    private fun packModel() { TinyPack.model = { if (it == "lsdir-640x360-w8a8.onnx") FakePhone.bytes("tiny-u8.onnx") else null } }
+
+    /** the APK's model is compiled for this phone's NPU: nothing is compiled or written, on a full phone too; a copy the phone made of an older one goes */
+    @Test fun theModelMadeForThisNpuOpensAsItIs() {
+        storage(false); val old = File(app.filesDir, com.aib.media.NpuCache.fileName(com.aib.media.NpuCache.tag("npu-w8a8", 640, 360, "SM8750"), ByteArray(9))).apply { writeText("x") }
+        open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().ready })
+        assertEquals(1, CpuNpu.opened.get()); assertEquals("nothing to save", null, CpuNpu.saved); assertTrue("the old copy stays: $log", !old.exists())
+        assertTrue("$log", log.any { "session on npu-w8a8 (lsdir-640x360-w8a8-v79.onnx)" in it } && log.none { "MB free" in it })
+    }
+
     @Test fun aModelThatKilledTheAppIsNotOpenedForTheNextFilm() {
+        packModel()
         open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue(until { model().ready }); play(5)
         assertEquals("$marks", 1, marks.size); CpuNpu.saved!!.writeBytes(ByteArray(10))
         val first = p; processDies(android.app.ApplicationExitInfo.REASON_CRASH_NATIVE)
@@ -188,7 +200,7 @@ class PipelineTest {
     }
 
     @Test fun aFullPhoneStillGetsItsModel() {
-        storage(false); open(); p.setVideoSize(640, 360, 1f); frame()
+        packModel(); storage(false); open(); p.setVideoSize(640, 360, 1f); frame()
         assertTrue(until { model().ready || model().state == SrPolicy.State.FAILED })
         assertTrue("no neural path on a full phone: $log", model().ready); assertEquals(null, CpuNpu.saved)
     }
@@ -197,11 +209,11 @@ class PipelineTest {
         TinyPack.model = { n -> if (n.contains("640x360")) ByteArray(2000) { 7 } else null } // a corrupt file, for every kind tried
         open(); p.setVideoSize(640, 360, 1f); frame()
         assertTrue(until { model().state == SrPolicy.State.FAILED }); val n = Screen.swaps.get()
-        frame(); assertTrue(until { Screen.swaps.get() > n }); assertEquals("every file of that size", SrPolicy.modelFiles(640, 360).size, log.count { "SR 640x360 on " in it })
+        frame(); assertTrue(until { Screen.swaps.get() > n }); assertEquals("every file of that size", SrPolicy.modelFiles(640, 360, 79).size, log.count { "SR 640x360 on " in it })
     }
 
     @Test fun theFloatModelRunsToo() {
-        TinyPack.model = { if (it == "lsdir-640x360-w8a8.onnx") bytes("tiny-float.onnx") else null }
+        TinyPack.model = { if (it == "lsdir-640x360-w8a8-v79.onnx") bytes("tiny-float.onnx") else null }
         open(); p.setVideoSize(640, 360, 1f); frame(); assertTrue("$log", until { model().ready })
         play(20)
         assertEquals("NPU 8bit", model().label); assertTrue("$log", log.none { "render error" in it || "NPU error" in it })

@@ -160,7 +160,7 @@ class NpuEnhancer(
         // the self-test measures what a film start costs without a model kept from the last film
         if (!useProfile) NpuWarm.drop("the self-test measures a cold start")
         // one model per size (SrPolicy.modelFiles). No CPU: seconds per frame. The APK ships 640x360 only; a missing file is skipped.
-        val tries = SrPolicy.modelFiles(b.width, b.height)
+        val tries = SrPolicy.modelFiles(b.width, b.height, DeviceProfiles.htp())
         for (m in tries) {
             val be = m.backend; val t = be.tag
             val bytes = modelBytes(m.file) ?: continue
@@ -180,9 +180,9 @@ class NpuEnhancer(
             var mark: String? = null
             try {
                 // the few layers the NPU cannot run (seen on the phone: the float model) run on the CPU instead of failing the whole model
-                // first run compiles the graph for the NPU (slow) and saves it; later runs load the saved one
-                val room = android.os.StatFs(ctx.filesDir.path).availableBytes >= NpuCache.ROOM
-                if (!room) log("[player] SR ${b.width}x${b.height}: under ${NpuCache.ROOM shr 20} MB free on the phone, the compiled model is not saved")
+                // a file compiled for this NPU opens as it is. Any other: the first run compiles the graph (slow) and saves it; later runs load the saved one
+                val room = !m.ready && android.os.StatFs(ctx.filesDir.path).availableBytes >= NpuCache.ROOM
+                if (!room && !m.ready) log("[player] SR ${b.width}x${b.height}: under ${NpuCache.ROOM shr 20} MB free on the phone, the compiled model is not saved")
                 fun opts(dump: Boolean) = Npu.sessionOptions(be, contextFile = if (dump && room) ctxFile else null)
                 var openMs = 0L
                 // one compile at a time in the app: a second player (surface recreated mid-compile: back to the app, PiP) or the frame
