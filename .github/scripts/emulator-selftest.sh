@@ -94,6 +94,12 @@ webtest() { # <label> [more am arguments]
   local label=$1; shift
   local lines="$OUT/webtest-$label.txt" size w h
   adb shell am force-stop "$PKG"; adb logcat -c || true
+  # The build has a block list of two hosts, but the app opened for the self-test above also downloads the full lists (313,000
+  # hosts). Reading those at a cold start can take a busy emulator longer than the 3 s the first page waits for them
+  # (awaitAdList), and then the ad request goes out: the likely cause of "ad status=404" in run 208, once in about 40 runs.
+  # Whether the guard works must not hang on that: each start here reads the list of the build.
+  echo "block list the app had downloaded: $(adb shell run-as "$PKG" wc -l files/adhosts.txt 2>&1 | tr -d '\r')"
+  adb shell run-as "$PKG" rm -f files/adhosts.txt files/adhosts.tmp files/adhosts.txt.tmp || true
   adb shell am start -W -n "$PKG/.ShellStart" --ez aib_webtest true "$@" > /dev/null
   said() { adb logcat -d -v raw -s AIBWebTest:V | grep -q "webtest $1"; }
   for ((t = 0; t < 60; t++)); do said "ready" && break; sleep 1; done
