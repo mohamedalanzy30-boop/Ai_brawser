@@ -60,6 +60,8 @@ class BenchActivity : Activity() {
         // phase 2 experiment: can ONNX Runtime QNN load the HTP libraries from the app's own data folder? (own process, see LibDirTestActivity)
         root.addView(Button(this).apply { text = "اختبار تحميل مكتبات NPU من مجلد التطبيق"; setAllCaps(false)
             setOnClickListener { startActivity(Intent(this@BenchActivity, LibDirTestActivity::class.java)) } })
+        root.addView(Button(this).apply { text = "اختبار النموذج المترجَم مسبقاً"; setAllCaps(false)
+            setOnClickListener { startActivity(Intent(this@BenchActivity, CompileTestActivity::class.java)) } })
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         // targetSdk 35+ draws edge to edge: keep the buttons below the status bar / camera cutout and above the navigation bar
         root.setOnApplyWindowInsetsListener { v, ins ->

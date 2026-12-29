@@ -73,12 +73,13 @@ object Npu {
      * @param allowCpuFallback the few layers the NPU cannot run go to the CPU instead of failing the whole model (browser default)
      * @param cpuThreads threads for [Backend.CPU]
      * @param backendPath libQnnHtp.so to open (SR Bench's library-folder test passes a full path)
+     * @param extra more QNN provider options (SR Bench's compile test: the chip and its fast memory, which the player does not name)
      */
-    fun sessionOptions(b: Backend, contextFile: File? = null, allowCpuFallback: Boolean = true, cpuThreads: Int = 4, backendPath: String = backendPath()) = OrtSession.SessionOptions().apply {
+    fun sessionOptions(b: Backend, contextFile: File? = null, allowCpuFallback: Boolean = true, cpuThreads: Int = 4, backendPath: String = backendPath(), extra: Map<String, String> = emptyMap()) = OrtSession.SessionOptions().apply {
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         if (b == Backend.CPU) { setIntraOpNumThreads(cpuThreads); return@apply }
         if (!allowCpuFallback) addConfigEntry("session.disable_cpu_ep_fallback", "1")
         if (contextFile != null) { addConfigEntry("ep.context_enable", "1"); addConfigEntry("ep.context_file_path", contextFile.absolutePath); addConfigEntry("ep.context_embed_mode", "1") }
-        addQnn(qnnOptions(b, backendPath))
+        addQnn(qnnOptions(b, backendPath) + extra)
     }
 }

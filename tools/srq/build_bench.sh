@@ -40,6 +40,13 @@ for S in 640x360 854x480 960x540 1174x660; do w=${S%x*}; h=${S#*x}
   $Q --act 16 "$T/float-$S.onnx:$T/a16w8-$S.onnx"
   $Q --act 8  "$T/float-$S.onnx:$T/a8w8-$S.onnx"
 done
+# SR Bench's compile test: the 640x360 W8A8 model with 8-bit output (as the browser runs it), and the same model compiled ahead of time for
+# both phones. PRE_PY = python of the venv tools/srq/precompile.py names; without it the package has no models/ctx
+if [ -n "${PRE_PY:-}" ]; then
+  mkdir -p "$OUT/models/ctx"
+  "$PRE_PY" "$HERE/u8_output.py" "$T/a8w8-640x360.onnx" "$OUT/models/ctx/a8w8u8-640x360.onnx"
+  "$PRE_PY" "$HERE/precompile.py" "$OUT/models/ctx/a8w8u8-640x360.onnx" "$OUT/models/ctx"
+fi
 python3 - "$OUT" <<'PY'
 import json, sys, os, time
 out = sys.argv[1]
