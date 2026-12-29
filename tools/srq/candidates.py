@@ -1,7 +1,7 @@
 """The candidate video models for SR Bench's speed and battery test (ModelTestActivity), from Hugging Face to files the NPU runs.
 
   python candidates.py --today a8w8-640x360.onnx --film film_x2-1280x720-a16w8.onnx --frames calib.rgb --out android/srbench/src/main/assets/models
-                       [--only efrlfn,wdn]
+                       [--only efrlfn,lsdir]
 
 --today is x4v3 as the player runs it at 360p, --film Basil's film x2 (tools/srq/filmx2 of pull request 48), --frames 640x360 rgb24
 film frames. Every other model is downloaded at a fixed version (checked by SHA-256), exported at a fixed size with a 2560x1440 picture,
@@ -21,34 +21,36 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, 'ladder')]
 CREDITS = '''Models in this test app, and where they come from:
-today (x4v3), wdn: Real-ESRGAN, Copyright (c) 2021 Xintao Wang, BSD 3-Clause, https://github.com/xinntao/Real-ESRGAN
+today (x4v3): Real-ESRGAN, Copyright (c) 2021 Xintao Wang, BSD 3-Clause, https://github.com/xinntao/Real-ESRGAN
 film_x2: trained by the app's owner on Tears of Steel and Sintel ((c) Blender Foundation, CC BY 3.0) and Urban100 (CC BY 4.0)
-lsdir, lsdir540: 4xLSDIRCompactC3 by Philip Hofmann, CC BY 4.0, https://huggingface.co/Phips/4xLSDIRCompactC3
-efrlfn: EfRLFN by Evgeney Bogatyrev, MIT, https://github.com/EvgeneyBogatyrev/EfRLFN
-span: 4xNomosUni_span_multijpg by Philip Hofmann, CC BY 4.0, https://huggingface.co/Phips/4xNomosUni_span_multijpg
+lsdir*: 4xLSDIRCompactC3 by Philip Hofmann, CC BY 4.0, https://huggingface.co/Phips/4xLSDIRCompactC3
+efrlfn*: EfRLFN by Evgeney Bogatyrev, MIT, https://github.com/EvgeneyBogatyrev/EfRLFN
 compact2x: 2xNomosUni_compact_multijpg_ldl by Philip Hofmann, CC BY 4.0, https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl
 All were given a fixed size and 8-bit or 16-bit numbers for the phone's NPU.
 '''
 OUT_W, OUT_H = 2560, 1440
 CROP_W, CROP_H = 640, 360
-MODELS = {  # name: repository, version, file, SHA-256, input size, activation bits
-    'wdn': ('Mitroshenkov87/meais-mirror-realesr-general-wdn-x4v3', 'bcca186dc4a1f389ac115c33e7d0dfd98e742f49', 'realesr-general-wdn-x4v3.pth',
-            '1641f8c4464b9f097c9fdda5589273713f67cf59f3d909e0bd688f0cee269dca', (640, 360), (8,)),
-    'lsdir': ('Phips/4xLSDIRCompactC3', '1262beb82b90401e3826912c3d4243c0babe1822', '4xLSDIRCompactC3.safetensors',
-              '8828f49814650bf2a3fe3f347b126323e9e2f2b35eaff5d9bdb0a3e6f16fbd18', (640, 360), (8, 16)),
-    'lsdir540': ('Phips/4xLSDIRCompactC3', '1262beb82b90401e3826912c3d4243c0babe1822', '4xLSDIRCompactC3.safetensors',
-                 '8828f49814650bf2a3fe3f347b126323e9e2f2b35eaff5d9bdb0a3e6f16fbd18', (960, 540), (8,)),
-    'efrlfn': ('mlx-community/EfRLFN-x4', '829c23539b5ceef3c2ad1e40d352e66e95e7b6bb', 'model.safetensors',
-               '742940547cd93bfc8b66627056a08081acbff37c0f5d773ab273f8d2f4ee31ad', (640, 360), (8,)),
-    'span': ('Phips/4xNomosUni_span_multijpg', 'eb7c9845fb088203dcc9b5d94735c2a5f6b6213a', '4xNomosUni_span_multijpg.safetensors',
-             '3bedff643a1ba51b12e0174ebca62649a930ae3e7b0868be9706d8659d4d32a2', (640, 360), (8,)),
-    'compact2x': ('Phips/2xNomosUni_compact_multijpg_ldl', '65a50da3ae0ca7dc89cbea49d913b510405483ee', '2xNomosUni_compact_multijpg_ldl.safetensors',
-                  'dec25af2672783ce2214c38d6a70caf8c3d8a640d6f4d87b543b264cafd74110', (1280, 720), (8,)),
+LSDIR = ('Phips/4xLSDIRCompactC3', '1262beb82b90401e3826912c3d4243c0babe1822', '4xLSDIRCompactC3.safetensors',
+         '8828f49814650bf2a3fe3f347b126323e9e2f2b35eaff5d9bdb0a3e6f16fbd18')
+EFRLFN = ('mlx-community/EfRLFN-x4', '829c23539b5ceef3c2ad1e40d352e66e95e7b6bb', 'model.safetensors',
+          '742940547cd93bfc8b66627056a08081acbff37c0f5d773ab273f8d2f4ee31ad')
+COMPACT2X = ('Phips/2xNomosUni_compact_multijpg_ldl', '65a50da3ae0ca7dc89cbea49d913b510405483ee', '2xNomosUni_compact_multijpg_ldl.safetensors',
+             'dec25af2672783ce2214c38d6a70caf8c3d8a640d6f4d87b543b264cafd74110')
+# name: repository, version, file, SHA-256; input size; activation bits; how it reaches 2560x1440: 'x4', 'x2', or 'fast' (x4 whose
+# shrinking is part of the last layer, fold.py). lsdir540 and lsdir540_fast are one network with the two endings.
+# x4v3's wdn weights (12.9 ms, the time of x4v3) and 4xNomosUni_span_multijpg (11.1 ms) were here until 2026-12-29: worse pictures
+MODELS = {
+    'lsdir': (LSDIR, (640, 360), (8, 16), 'x4'),
+    'lsdir540': (LSDIR, (960, 540), (8,), 'x4'),
+    'lsdir540_fast': (LSDIR, (960, 540), (8,), 'fast'),
+    'efrlfn': (EFRLFN, (640, 360), (8,), 'x4'),
+    'efrlfn540_fast': (EFRLFN, (960, 540), (8,), 'fast'),
+    'compact2x': (COMPACT2X, (1280, 720), (8,), 'x2'),
 }
 
 
 def download(name, tmp):
-    repo, rev, file, sha, *_ = MODELS[name]
+    repo, rev, file, sha = MODELS[name][0]
     for left in (2, 1, 0):  # Hugging Face answers 429 when it is busy
         try:
             with urllib.request.urlopen(f'https://huggingface.co/{repo}/resolve/{rev}/{file}', timeout=120) as r:
@@ -67,7 +69,7 @@ def download(name, tmp):
 
 
 def network(name, path):
-    if name == 'efrlfn':
+    if MODELS[name][0] is EFRLFN:
         import efrlfn
         return efrlfn.load(path)
     import torch
@@ -134,6 +136,19 @@ def pixels(path):
     onnx.checker.check_model(m); onnx.save(m, path)
 
 
+def small(src, dst):
+    """The same network and tensor names for the frames' 640x360."""
+    m = onnx.load(src)
+    for v, dims in ((m.graph.input[0], (360, 640)), (m.graph.output[0], (0, 0))):
+        for d, n in zip(v.type.tensor_type.shape.dim[2:], dims):
+            d.Clear()
+            if n:
+                d.dim_value = n
+    del m.graph.value_info[:]
+    onnx.save(onnx.shape_inference.infer_shapes(m, strict_mode=True), dst)
+    return dst
+
+
 def in_size(path):
     d = onnx.load(path).graph.input[0].type.tensor_type.shape.dim
     return d[3].dim_value, d[2].dim_value
@@ -176,17 +191,20 @@ def main():
         pixels(film)
         put('01', 'film_x2', 16, film, a.film)
     from export import export_fixed, video_float
+    from fold import fold
     for name in a.only.split(','):
-        (w, h), bits = MODELS[name][4:]
+        _, (w, h), bits, ending = MODELS[name]
         net = network(name, download(name, tmp))
         fl, cal = os.path.join(tmp, name + '.onnx'), []
-        if (w, h) == (1280, 720):  # x2: the picture is already the screen's size. Ranges are measured on the same tensors at the frames' size
-            export_fixed(net, w, h, fl)
-            cal = ['--calib-model', export_fixed(net, 640, 360, os.path.join(tmp, name + '-cal.onnx'))]
-        else:  # x4, shrunk to the screen's size on the NPU like the player's x4v3; quantize.py measures on its own 640x360 copy
+        if ending == 'x4':  # shrunk to the screen's size on the NPU like the player's x4v3; quantize.py measures on its own 640x360 copy
             video_float(net, w, h, fl)
             if 16 in bits:
                 add_first(fl)
+        else:  # quantize.py knows only the endings of x4: it gets the 640x360 copy on which the ranges are measured
+            export_fixed(net, w, h, fl)
+            if ending == 'fast':
+                fold(fl, fl)
+            cal = ['--calib-model', small(fl, os.path.join(tmp, name + '-cal.onnx'))]
         for b in bits:
             q = os.path.join(tmp, f'{name}-{b}.onnx')
             tool(os.path.join(HERE, 'quantize.py'), '--act', str(b), *cal, '--frames', f'{a.frames}:640x360', f'{fl}:{q}')

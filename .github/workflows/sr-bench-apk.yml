@@ -53,7 +53,7 @@ jobs:
           "$RUNNER_TEMP/cv/bin/python" tools/srq/candidates.py --today "$RUNNER_TEMP/a8w8-640x360.onnx" --film "$RUNNER_TEMP/filmapp/film_x2-1280x720-a16w8.onnx" \
             --frames "$RUNNER_TEMP/calib.rgb" --out android/srbench/src/main/assets/models
           # every model must run whole on the NPU of the S25 Ultra (HTP simulator, v79); one that does not would only fail there.
-          # On the Snapdragon 888 (v68) film_x2 does not fit in memory yet, so that chip only warns
+          # The Snapdragon 888 (v68) only warns: film_x2 does not fit in its memory with precompile.py's settings
           mkdir "$RUNNER_TEMP/try"
           ls android/srbench/src/main/assets/models/*.onnx | xargs -P 4 -I{} "$RUNNER_TEMP/pv/bin/python" tools/srq/precompile.py {} "$RUNNER_TEMP/try" --htp 79
           for f in android/srbench/src/main/assets/models/*.onnx; do echo "$f"; done | xargs -P 4 -I{} sh -c '"$0" tools/srq/precompile.py "$1" "$2" --htp 68 > /dev/null 2>&1 || echo "::warning::$1 does not compile for HTP v68"' "$RUNNER_TEMP/pv/bin/python" {} "$RUNNER_TEMP/try"
